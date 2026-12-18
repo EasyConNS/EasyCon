@@ -462,7 +462,9 @@ public partial class MainWindowSaveTests
         public void SetCaptureProperties(int width, int height) { }
         public Task<bool> CompileAsync(string scriptText, string? fileName) => Task.FromResult(false);
         public string GetFormattedCode() => "";
-        public Task<byte[]> BuildAsync(bool autoRun) => Task.FromResult(Array.Empty<byte>());
+        public Task<byte[]> BuildAsync(bool stripDebug) => Task.FromResult(Array.Empty<byte>());
+        public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug) =>
+            Task.FromResult((false, Array.Empty<byte>()));
         public void Run(string scriptPath, string[]? args = null) { }
         public void RunFromContent(string content, string[]? args = null, string? fileName = null) { }
         public void Stop() { }
