@@ -1,7 +1,12 @@
+#nullable enable
 using EasyCon.Core.Hosting;
 using EasyCon.Script;
+using EasyCon.Script.Binding;
 using EasyCon.Script.Bytecode;
+using EasyCon.Script.Modules;
+using EasyCon.Script.Syntax;
 using EasyCon.Script.Text;
+using System.Collections.Immutable;
 
 namespace EasyCon.Core.Script;
 
@@ -30,11 +35,14 @@ public static class EcxExportService
         string source,
         string? sourcePath,
         IEnumerable<string>? externalLabels = null,
-        bool stripDebug = true)
+        bool stripDebug = true,
+        bool useDiskCache = false)
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels);
+        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels, useDiskCache: useDiskCache);
+        // .err 只保存消息，重放会丢失原始诊断的位置和错误码。
+        options.UseDiskErrorCache = false;
         CompileResult compilation = string.IsNullOrWhiteSpace(sourcePath)
             ? Compilation.CompileSource(source, options)
             : Compilation.CompileSource(source, Path.GetFullPath(sourcePath), options);
@@ -47,22 +55,10 @@ public static class EcxExportService
         if (compilation.Image is not { } image || diagnostics.HasErrors())
             return new EcxExportResult(compilation, null, diagnostics);
 
-        TextLocation location = new(compilation.MainTree?.Text ?? SourceText.From(""), new SourceSpan(0, 0));
-        string[] dependencies = DesktopDependencies(image).Distinct(StringComparer.Ordinal).ToArray();
-        if (dependencies.Length > 0)
+        Diagnostic? offline = OfflineDiagnostic(compilation, image);
+        if (offline is not null)
         {
-            diagnostics.Add(Diagnostic.Error(location,
-                $"脚本依赖 PC 宿主能力（{string.Join("、", dependencies)}），无法生成单片机离线字节码",
-                DiagnosticCodes.OfflineCapability));
-            return new EcxExportResult(compilation, null, diagnostics);
-        }
-
-        EcsFunction? oversized = image.Functions.Find(function => function.NSlots > EcsRegisters.MaxRegisters);
-        if (oversized != null)
-        {
-            diagnostics.Add(Diagnostic.Error(location,
-                $"寄存器溢出：函数 '{oversized.Name}' 需要 {oversized.NSlots} 槽，单片机离线导出上限为 {EcsRegisters.MaxRegisters} 槽",
-                DiagnosticCodes.ContainerImage));
+            diagnostics.Add(offline);
             return new EcxExportResult(compilation, null, diagnostics);
         }
 
@@ -71,33 +67,145 @@ public static class EcxExportService
             byte[] bytes = EcsContainer.WriteImage(image, stripDebug: stripDebug);
             return new EcxExportResult(compilation, bytes, diagnostics);
         }
+        catch (BytecodeException ex)
+        {
+            foreach (BytecodeDiagnostic error in ex.Diagnostics)
+            {
+                EcsFunction? function = error.FunctionContext;
+                string message = function is null || error.Instruction < 0
+                    ? error.Message
+                    : $"模块 '{function.Module}' 的函数 '{function.Name}'：{error.Message}";
+                TextLocation location = (error.StructName is { } name ? LocateStruct(compilation, name) : null)
+                    ?? LocationFor(compilation, function, error.Instruction);
+                diagnostics.Add(Diagnostic.Error(location, message, DiagnosticCodes.ContainerImage));
+            }
+        }
         catch (Exception ex)
         {
-            diagnostics.Add(Diagnostic.Error(location, ex.Message, DiagnosticCodes.ContainerImage));
-            return new EcxExportResult(compilation, null, diagnostics.DistinctStable().ToList());
+            diagnostics.Add(Diagnostic.Error(LocationFor(compilation, null, -1), ex.Message, DiagnosticCodes.ContainerImage));
+        }
+        return new EcxExportResult(compilation, null, diagnostics.DistinctStable().ToList());
+    }
+
+    static TextLocation? LocateStruct(CompileResult compilation, string name)
+    {
+        foreach (ModuleArtifact module in compilation.Artifacts)
+        {
+            if (module.Interface?.Structs.Any(declaration => declaration.Name == name) != true
+                || !compilation.ModuleSources.TryGetValue(module.Name, out SourceText? source))
+                continue;
+
+            ImmutableArray<Token> tokens = SyntaxTree.ParseTokens(source.ToString());
+            for (int i = 1; i < tokens.Length; i++)
+                if (tokens[i - 1].Type == TokenType.STRUCT && tokens[i].Type == TokenType.IDENT && tokens[i].Value == name)
+                    return new TextLocation(source, tokens[i].Span);
+        }
+        return null;
+    }
+
+    static TextLocation LocationFor(CompileResult compilation, EcsFunction? function, int instruction)
+    {
+        if (function is null || !compilation.ModuleSources.TryGetValue(function.Module, out SourceText? source))
+            return new TextLocation(compilation.MainTree?.Text ?? SourceText.From(""), new SourceSpan(0, 0));
+
+        int line = function.LineAt(instruction);
+        if (line == 0 && function.LineTable.Count >= 2)
+            line = function.LineTable[1];
+        SourceSpan span = line > 0 && line <= source.Lines.Length
+            ? source.Lines[line - 1].Span
+            : new SourceSpan(0, 0);
+        return new TextLocation(source, span);
+    }
+
+    static Diagnostic? OfflineDiagnostic(CompileResult compilation, EcxImage image)
+    {
+        (TextLocation Location, EcsFunction Function, string Name)[] dependencies = DesktopDependencies(compilation, image)
+            .Distinct()
+            .OrderBy(d => d.Location.FileName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Location.Span.Start)
+            .ToArray();
+        if (dependencies.Length == 0)
+            return null;
+
+        (TextLocation location, EcsFunction function, _) = dependencies[0];
+        string names = string.Join("、", dependencies.Select(d => d.Name).Distinct(StringComparer.Ordinal));
+        Diagnostic diagnostic = Diagnostic.Error(location,
+            $"脚本依赖 PC 宿主能力（{names}），无法生成单片机离线字节码。首处依赖位于模块 '{function.Module}' 的函数 '{function.Name}'",
+            DiagnosticCodes.OfflineCapability);
+        return diagnostic.WithNotes([.. dependencies.Where(d => d.Location != location).GroupBy(d => d.Location)
+            .Select(group => new DiagnosticNote(group.Key, string.Join("；", group.Select(d =>
+                $"模块 '{d.Function.Module}' 的函数 '{d.Function.Name}' 依赖 {d.Name}"))))]);
+    }
+
+    static IEnumerable<(TextLocation Location, EcsFunction Function, string Name)> DesktopDependencies(
+        CompileResult compilation, EcxImage image)
+    {
+        ILookup<EcsFunction, (EcsFunction Function, int Instruction)>? callers = null;
+        foreach (EcsFunction function in image.Functions)
+        {
+            for (int i = 0; i < function.Instructions.Count; i++)
+            {
+                EcsInstruction instruction = function.Instructions[i];
+                string? dependency = instruction.Op switch
+                {
+                    EcsOpcode.Img => "识图、图像采集或 OCR",
+                    EcsOpcode.CallN => UnavailableHostCall(image, instruction.Ext),
+                    _ => null,
+                };
+                if (dependency is null)
+                    continue;
+
+                IEnumerable<(EcsFunction Function, int Instruction)> origins = [(function, i)];
+                if (IsEmbedded(function))
+                {
+                    // Call.Ext 已由链接器重映射为镜像函数表下标。
+                    callers ??= (from caller in image.Functions
+                                 from index in Enumerable.Range(0, caller.Instructions.Count)
+                                 let call = caller.Instructions[index]
+                                 where call.Op == EcsOpcode.Call && call.Ext < image.Functions.Count
+                                 select (Target: image.Functions[(int)call.Ext], Function: caller, Instruction: index))
+                        .ToLookup(call => call.Target, call => (call.Function, call.Instruction));
+                    origins = FindUserCallers(function, callers).DefaultIfEmpty((function, i));
+                }
+                foreach ((EcsFunction origin, int sourceInstruction) in origins)
+                    yield return (LocationFor(compilation, origin, sourceInstruction), origin, dependency);
+            }
         }
     }
 
-    static IEnumerable<string> DesktopDependencies(EcxImage image)
+    static string? UnavailableHostCall(EcxImage image, uint target)
     {
-        if ((image.Features & EcsImageFeatures.Il) != 0)
-            yield return "识图、图像采集或 OCR";
-
-        // 名表在链接后只包含可达调用。当前单片机宿主没有按名的原生函数入口。
-        foreach (EcsNative native in image.Natives)
-            yield return native.Name;
-
-        foreach (EcsFunction function in image.Functions)
+        if ((target & EcsSyscall.CallFlag) != 0)
         {
-            foreach (EcsInstruction instruction in function.Instructions)
-            {
-                if (instruction.Op != EcsOpcode.CallN || (instruction.Ext & EcsSyscall.CallFlag) == 0)
-                    continue;
+            uint id = target & ~EcsSyscall.CallFlag;
+            if (id == 0 || id >= EcsSyscall.Names.Length || string.IsNullOrEmpty(EcsSyscall.Names[id]))
+                return $"未知系统调用 {id}";
+            string name = EcsSyscall.Names[id];
+            return BuiltinFunctions.IsMcuSyscallAvailable(name) ? null : name;
+        }
 
-                int syscall = (int)(instruction.Ext & ~EcsSyscall.CallFlag);
-                // 标准流 FWRITE/FREAD 可用于单片机日志和输入。其余文件接口依赖文件系统。
-                if (syscall is EcsSyscall.OcrConf or (>= EcsSyscall.FOpen and <= EcsSyscall.FileExists))
-                    yield return EcsSyscall.Names[syscall];
+        if (target >= image.Natives.Count || string.IsNullOrEmpty(image.Natives[(int)target].Name))
+            return $"无效原生函数索引 {target}";
+        string native = image.Natives[(int)target].Name;
+        return BuiltinFunctions.IsMcuNativeAvailable(native) ? null : native;
+    }
+
+    static bool IsEmbedded(EcsFunction function) => function.Module is ProjectCompiler.StdModule or ProjectCompiler.VisionModule;
+
+    static IEnumerable<(EcsFunction Function, int Instruction)> FindUserCallers(EcsFunction function,
+        ILookup<EcsFunction, (EcsFunction Function, int Instruction)> callers)
+    {
+        HashSet<EcsFunction> visited = [function];
+        Queue<EcsFunction> search = new();
+        search.Enqueue(function);
+        while (search.TryDequeue(out EcsFunction? target))
+        {
+            foreach ((EcsFunction Function, int Instruction) caller in callers[target])
+            {
+                if (!IsEmbedded(caller.Function))
+                    yield return caller;
+                else if (visited.Add(caller.Function))
+                    search.Enqueue(caller.Function);
             }
         }
     }

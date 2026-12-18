@@ -174,17 +174,20 @@ public static class BuiltinFunctions
 
     /// <summary>
     /// 内置函数能力清单条目（VM2.md §7 路由总表 + §9.1 特征位 + MCU 可用性的单一事实源）。
-    /// binder/encoder 消费 <see cref="Routes"/>，链接器特征扫描消费 <see cref="FeatureBit"/>。
+    /// binder/encoder 消费 <see cref="Routes"/>，链接器特征扫描消费 <see cref="FeatureBit"/>，
+    /// 离线导出消费 <see cref="McuAvailable"/>。
     /// </summary>
     /// <param name="FeatureBit">镜像特征位需求（EcsImageFeatures；0 = 无）。
     /// CAPTURE/IL 为结构位（链接器按入口可达性/NeedIL 计算），不经本清单。</param>
     /// <param name="McuAvailable">C 参考桩（ecs_main.c h_syscall / native=NULL）能否执行该函数；
-    /// 仅作 ABI 文档与差异对照，不参与桌面行为。</param>
+    /// 该标志用于离线导出校验。</param>
+    /// <param name="IsRuntimeValue">用于运行时值的 ABI 条目，不属于脚本可调用的函数。</param>
     public sealed record BuiltinDescriptor(
         FunctionSymbol Symbol,
         BuiltinRoute Route,
         uint FeatureBit = 0,
-        bool McuAvailable = false);
+        bool McuAvailable = false,
+        bool IsRuntimeValue = false);
 
     /// <summary>
     /// 能力清单。新增内置函数在此登记一行（路由 + 特征位 + MCU 标记）。
@@ -211,6 +214,11 @@ public static class BuiltinFunctions
         new(Env, BuiltinRoute.Syscall, McuAvailable: true),
         new(Amiibo, BuiltinRoute.Syscall, McuAvailable: true),
         new(Beep, BuiltinRoute.Syscall, McuAvailable: true),
+        // APP/TIME 由运行时值 __APP__/__TIME__ 发射；没有对应的根作用域函数。
+        new(new FunctionSymbol(EcsSyscall.Names[EcsSyscall.App], [], ScriptType.String),
+            BuiltinRoute.Syscall, McuAvailable: true, IsRuntimeValue: true),
+        new(new FunctionSymbol(EcsSyscall.Names[EcsSyscall.Time], [], ScriptType.Int),
+            BuiltinRoute.Syscall, McuAvailable: true, IsRuntimeValue: true),
         new(OcrConf, BuiltinRoute.Syscall),
         new(FOpen, BuiltinRoute.Syscall, EcsImageFeatures.File),
         new(FRead, BuiltinRoute.Syscall, EcsImageFeatures.File, McuAvailable: true),
@@ -262,10 +270,22 @@ public static class BuiltinFunctions
 
     /// <summary>符号 → 路由（由清单派生，binder/encoder 消费）。</summary>
     public static readonly IReadOnlyDictionary<FunctionSymbol, BuiltinRoute> Routes =
-        Manifest.ToDictionary(d => d.Symbol, d => d.Route);
+        Manifest.Where(d => !d.IsRuntimeValue).ToDictionary(d => d.Symbol, d => d.Route);
 
     public static BuiltinRoute RouteOf(FunctionSymbol fn) =>
         Routes.TryGetValue(fn, out var route) ? route : BuiltinRoute.NativeName;
+
+    private static readonly HashSet<string> McuSyscalls = Manifest
+        .Where(d => d.Route == BuiltinRoute.Syscall && d.McuAvailable)
+        .Select(d => d.Symbol.Name).ToHashSet(StringComparer.Ordinal);
+
+    private static readonly HashSet<string> McuNatives = Manifest
+        .Where(d => d.Route == BuiltinRoute.NativeName && d.McuAvailable)
+        .Select(d => d.Symbol.Name).ToHashSet(StringComparer.Ordinal);
+
+    public static bool IsMcuSyscallAvailable(string name) => McuSyscalls.Contains(name);
+
+    public static bool IsMcuNativeAvailable(string name) => McuNatives.Contains(name);
 
     // --- 内联伪函数判断（由路由表派生） ---
 

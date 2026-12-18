@@ -2,6 +2,7 @@ using EasyCon.Script.Bytecode;
 using EasyCon.Script.Ssa;
 using EasyCon.Script.Symbols;
 using EasyCon.Script.Syntax;
+using EasyCon.Script.Text;
 using System.Collections.Immutable;
 using System.Diagnostics;
 
@@ -25,12 +26,15 @@ public sealed class ModuleProjectResult
     /// <summary>进程级产物缓存命中/未命中次数（仅 UseDiskCache=false 时计数）。</summary>
     public int ProcessCacheHits;
     public int ProcessCacheMisses;
+    /// <summary>本次编译中因接口超出缓存格式而跳过进程缓存写入的模块数。</summary>
+    public int ProcessCacheStoreSkips;
     /// <summary>缓存 GC 删除的过期文件数（§7.3）。</summary>
     public int GarbageCollected;
     /// <summary>全项目编译耗时聚合（逐模块累加）。</summary>
     public CompilationTiming Timing { get; } = new();
     /// <summary>主脚本语法树（format/ToCode 用）。</summary>
     public SyntaxTree? MainTree;
+    internal ImmutableDictionary<string, SourceText> ModuleSources = ImmutableDictionary<string, SourceText>.Empty;
     /// <summary>main 模块 SSA（现编路径恒有；DumpIr 用）。</summary>
     public SsaProgram? Program;
     /// <summary>全项目 extern 符号并集（FFI 原生按名分发的类型来源）。</summary>
@@ -101,7 +105,7 @@ public static class ProjectCompiler
     {
         ModuleCache? cache = null;
         if (options.UseDiskCache && objDir.Length > 0)
-            cache = new ModuleCache(objDir);
+            cache = ModuleCache.TryCreate(objDir);
 
         // 主树语法错误：编译前短路（不建图、不触碰缓存统计）
         if (mainTree.Diagnostics.Where(d => d.IsError).ToList() is { Count: > 0 } mainTreeErrors)
@@ -162,6 +166,8 @@ public static class ProjectCompiler
         try
         {
             result.Image = EcxPipeline.Link(result.Artifacts, result.Artifacts.Any(a => a.KeyAction));
+            result.ModuleSources = graph.CompileOrder.ToImmutableDictionary(node => node.Name, node => node.Text,
+                StringComparer.OrdinalIgnoreCase);
             result.Success = true;
         }
         catch (BytecodeException ex)

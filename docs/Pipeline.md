@@ -24,9 +24,13 @@
 `EcxHost` 委托与评估桥——能力模型纯属 PC 装配层，VM 核不感知。
 
 `EcsInstruction` 保留完整的整数槽位编号。`EcxInterpreter` 按函数帧大小分配寄存器，
-直接运行链接后的指令。GUI 导出复用当前已编译的计划，CLI `compile` 使用同一套编译选项。
-`EcxExportService` 检查可达的图像标签、原生调用、OCR 和宿主文件接口，以及每函数 255 槽的离线预算。
-校验通过后，`EcsContainer.WriteImage` 调用 `InstructionCodec.Project` 生成 ECX。
+直接运行链接后的指令。GUI 烧录和固件封装各自编译一次，从本次请求取得的计划导出。
+CLI `compile` 使用同一套编译选项。
+`EcxExportService` 检查可达的图像标签和宿主调用。系统调用和命名原生调用的 MCU 可用性来自
+`BuiltinFunctions.Manifest`，未知宿主调用会阻止导出。`EcsContainer.WriteImage` 校验每函数的
+255 槽预算，再调用 `InstructionCodec.Project` 生成 ECX。
+离线诊断通过链接计划的模块名和指令行号表定位到本次编译读取的源码，包括命中缓存的模块。
+内嵌库中的宿主调用会尽量定位到用户脚本的调用处。多个依赖汇总为一个错误，其余源码位置作为附注。
 函数声明保留 254 参数限制，常量表和索引继续使用现有约束。
 
 入口函数 `<main>` = 依赖模块 `<init:module>` 调用序列按拓扑序前插 `$eval` 本体，
@@ -65,7 +69,7 @@
 | 知识 | 落点 |
 |------|------|
 | 指令格式/EXT 语义/结果槽 | `Bytecode/EcsFormat.cs`（漏登自检）+ C 侧 `ecs_op_words` |
-| 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（单一登记；`Routes`/`IsIntrinsic` 派生；链接器特征扫描消费 FeatureBit；总表见 VM2.md §7.0） |
+| 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（`Routes`/`IsIntrinsic` 派生；链接器消费 `FeatureBit`；离线导出消费 `McuAvailable`；总表见 VM2.md §7.0） |
 | syscall 编号/镜像特征位 | `Bytecode/EcsOpcode.cs`（`EcsSyscall`/`EcsImageFeatures`）+ C 侧 `ECS_SYSCALL_*`/`ECS_FEAT_*` |
 | 代码线性扫描 | `Bytecode/InstructionScanner.cs`（回调式，链接器各 pass 共享） |
 | RC 槽写 | C# `MoveToSlot/StoreFresh/OverwriteItem`（EcxInterpreter.cs）；C `move_to/store_fresh`（ecs_vm.c） |

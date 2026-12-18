@@ -93,8 +93,9 @@ Rules to respect when changing code:
 - **Use `ScriptCompileProfiles.Interactive` for GUI and CLI compilation.** The compiler produces
   one plan with full integer operands. The PC interpreter executes the plan directly.
   `EcxExportService` checks the linked plan for desktop dependencies before encoding ECX1.
-  The export service enforces the MCU's 255-slot frame budget. Cache location is a compiler
-  option independent of execution and export.
+  `EcsContainer.WriteImage` enforces the MCU's 255-slot frame budget by default before projecting
+  instructions. `ezcon compile` and `ezcon modules` explicitly enable the `obj/` disk module cache.
+  Cache location is a compiler option independent of execution and export.
 - DI *container* is deliberately absent: composition is explicit constructor passing from
   `App.axaml.cs` (GUI) and `Program.cs` (CLI).
 - **AI tool layer: runtime knows capabilities, not integrations.** Tool constructors may only depend on

@@ -59,6 +59,19 @@ public sealed class EcxExportServiceTests
         Assert.That(decoded.Features, Is.EqualTo(EcsImageFeatures.File), "PRINT 使用标准输出");
     }
 
+    [TestCase("RETURN __APP__", EcsSyscall.App)]
+    [TestCase("RETURN __TIME__", EcsSyscall.Time)]
+    [TestCase("RETURN TIME()", EcsSyscall.Time)]
+    public void Export_AllowsRuntimeValueSyscalls(string source, int syscall)
+    {
+        EcxExportResult export = EcxExportService.Export(source + "\n", null);
+        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
+        EcxImage image = EcsContainer.ReadImage(export.Bytes!);
+        IEnumerable<uint> calls = image.Functions.SelectMany(f => f.Instructions)
+            .Where(instruction => instruction.Op == EcsOpcode.CallN).Select(instruction => instruction.Ext);
+        Assert.That(calls, Does.Contain(EcsSyscall.CallFlag | (uint)syscall));
+    }
+
     [Test]
     public void Export_InvalidSourceHasNoBytesOrContainerDiagnosticLeak()
     {

@@ -88,27 +88,17 @@ internal static class ProcessModuleCache
     sealed record Entry(ModuleArtifact Plan, byte[] Interface);
     static readonly ConcurrentDictionary<(string Name, string Key), Entry> Entries = new();
 
-    static int _hits, _misses;   // M3：并行编译 → Interlocked 计数
-    public static int Hits => _hits;
-    public static int Misses => _misses;
-    public static void CountHit() => Interlocked.Increment(ref _hits);
-    public static void CountMiss() => Interlocked.Increment(ref _misses);
-
     public static ModuleArtifact? TryLoad(string moduleName, string cacheKey)
     {
         if (!Entries.TryGetValue((moduleName, cacheKey), out Entry? entry))
-        {
-            CountMiss();
             return null;
-        }
         ModuleArtifact artifact = CopyPlan(entry.Plan);
         using BinaryReader reader = new(new MemoryStream(entry.Interface, writable: false), Encoding.UTF8);
         artifact.Interface = ModuleInterfaceFormat.Read(reader);
-        CountHit();
         return artifact;
     }
 
-    public static void Store(ModuleArtifact artifact, string cacheKey)
+    public static bool TryStore(ModuleArtifact artifact, string cacheKey)
     {
         using MemoryStream stream = new();
         try
@@ -119,9 +109,10 @@ internal static class ProcessModuleCache
         catch (BytecodeException)
         {
             // 可编译的模块可能超出接口缓存的编码范围。
-            return;
+            return false;
         }
         Entries[(artifact.Name, cacheKey)] = new(CopyPlan(artifact), stream.ToArray());
+        return true;
     }
 
     static ModuleArtifact CopyPlan(ModuleArtifact artifact)
@@ -176,13 +167,8 @@ internal static class ProcessModuleCache
         };
     }
 
-    /// <summary>测试隔离用：清空全部条目与统计。</summary>
-    public static void Clear()
-    {
-        Entries.Clear();
-        _hits = 0;
-        _misses = 0;
-    }
+    /// <summary>测试隔离用：清空全部条目。</summary>
+    public static void Clear() => Entries.Clear();
 }
 
 /// <summary>
@@ -193,43 +179,36 @@ internal sealed class ModuleCache
 {
     readonly string _objDir;
 
-    public ModuleCache(string objDir)
+    ModuleCache(string objDir) => _objDir = objDir;
+
+    public static ModuleCache? TryCreate(string objDir)
     {
-        _objDir = objDir;
-        Directory.CreateDirectory(objDir);
+        try
+        {
+            Directory.CreateDirectory(objDir);
+            return new ModuleCache(objDir);
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
+            return null;
+        }
     }
 
-    int _hits, _misses, _errorHits;   // M3：波内并行编译 → Interlocked 计数
-    public int Hits => _hits;
-    public int Misses => _misses;
-    public int ErrorHits => _errorHits;
-    void CountHit() => Interlocked.Increment(ref _hits);
-    void CountMiss() => Interlocked.Increment(ref _misses);
-    void CountErrorHit() => Interlocked.Increment(ref _errorHits);
+    static bool IsUnavailable(Exception ex) => ex is IOException or UnauthorizedAccessException;
 
-    /// <summary>按 cacheKey 定位并加载模块产物；命中后做完整性校验（接口哈希自洽）。</summary>
+    /// <summary>按 cacheKey 加载模块产物并校验接口哈希。</summary>
     public ModuleArtifact? TryLoad(string moduleName, string cacheKey)
     {
         var path = Path.Combine(_objDir, ModuleCacheKeys.FileName(moduleName, cacheKey));
         if (!File.Exists(path))
-        {
-            CountMiss();
             return null;
-        }
         try
         {
             var artifact = EcsContainer.ReadModule(File.ReadAllBytes(path));
-            if (!artifact.IntegrityCheck())
-            {
-                CountMiss();   // 损坏/被篡改：按未命中重编
-                return null;
-            }
-            CountHit();
-            return artifact;
+            return artifact.IntegrityCheck() ? artifact : null;
         }
-        catch (BytecodeException)
+        catch (Exception ex) when (ex is BytecodeException || IsUnavailable(ex))
         {
-            CountMiss();
             return null;
         }
     }
@@ -255,7 +234,7 @@ internal sealed class ModuleCache
                 return null;
             return iface;
         }
-        catch (Exception ex) when (ex is IOException or BytecodeException or ArgumentException)
+        catch (Exception ex) when (ex is BytecodeException or ArgumentException || IsUnavailable(ex))
         {
             return null;
         }
@@ -267,11 +246,12 @@ internal sealed class ModuleCache
     {
         var cacheKey = ModuleCacheKeys.InterfaceKey(iface.Name, source, productFingerprint, sourceContext);
         var finalPath = Path.Combine(_objDir, ModuleCacheKeys.InterfaceFileName(iface.Name, cacheKey));
-        var tempPath = Path.Combine(_objDir, $".{ModuleCacheKeys.Sanitize(iface.Name)}-{Guid.NewGuid():N}.tmp");
-        using (var stream = File.Create(tempPath))
-        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: false))
+        TryStoreAtomically(finalPath, tempPath =>
+        {
+            using var stream = File.Create(tempPath);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: false);
             ModuleInterfaceFormat.Write(writer, iface);
-        MoveWithRetry(tempPath, finalPath);
+        });
     }
 
     /// <summary>错误缓存重放（§7.3）：同 cacheKey 的历史编译失败诊断，命中即快速失败。</summary>
@@ -280,41 +260,64 @@ internal sealed class ModuleCache
         var path = Path.Combine(_objDir, ModuleCacheKeys.ErrorFileName(moduleName, cacheKey));
         if (!File.Exists(path))
             return null;
-        var lines = File.ReadAllLines(path).Where(l => l.Length > 0).ToList();
-        if (lines.Count == 0)
+        try
+        {
+            var lines = File.ReadAllLines(path).Where(l => l.Length > 0).ToList();
+            return lines.Count == 0 ? null : lines;
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
             return null;
-        CountErrorHit();
-        return lines;
+        }
     }
 
     /// <summary>写入错误缓存（编译失败不写 .ecm，只记诊断）。</summary>
     public void StoreErrors(string moduleName, string cacheKey, IReadOnlyList<string> diagnostics)
     {
         var path = Path.Combine(_objDir, ModuleCacheKeys.ErrorFileName(moduleName, cacheKey));
-        File.WriteAllLines(path, diagnostics);
+        TryStoreAtomically(path, tempPath => File.WriteAllLines(tempPath, diagnostics));
     }
 
     /// <summary>原子写入产物；同键的历史错误 sidecar 一并清除。</summary>
     public void Store(ModuleArtifact artifact, string cacheKey)
     {
-        byte[] bytes;
+        var finalPath = Path.Combine(_objDir, ModuleCacheKeys.FileName(artifact.Name, cacheKey));
+        if (TryStoreAtomically(finalPath, tempPath => File.WriteAllBytes(tempPath, EcsContainer.WriteModule(artifact))))
+        {
+            var errPath = Path.Combine(_objDir, ModuleCacheKeys.ErrorFileName(artifact.Name, cacheKey));
+            if (File.Exists(errPath))
+                TryDelete(errPath);
+        }
+    }
+
+    bool TryStoreAtomically(string finalPath, Action<string> write)
+    {
+        var tempPath = Path.Combine(_objDir, $".{Guid.NewGuid():N}.tmp");
         try
         {
-            bytes = EcsContainer.WriteModule(artifact);
+            write(tempPath);
+            MoveWithRetry(tempPath, finalPath);
+            return true;
         }
-        catch (BytecodeException)
+        catch (Exception ex) when (ex is BytecodeException || IsUnavailable(ex))
         {
-            // 模块超出紧凑缓存格式时仍可在内存编译和链接。
-            return;
+            // 格式限制或缓存不可写时，保留本次编译的内存产物。
+            TryDelete(tempPath);
+            return false;
         }
-        var finalPath = Path.Combine(_objDir, ModuleCacheKeys.FileName(artifact.Name, cacheKey));
-        var tempPath = Path.Combine(_objDir, $".{ModuleCacheKeys.Sanitize(artifact.Name)}-{Guid.NewGuid():N}.tmp");
-        File.WriteAllBytes(tempPath, bytes);
-        MoveWithRetry(tempPath, finalPath);
+    }
 
-        var errPath = Path.Combine(_objDir, ModuleCacheKeys.ErrorFileName(artifact.Name, cacheKey));
-        if (File.Exists(errPath))
-            File.Delete(errPath);
+    static bool TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
+            return false;
+        }
     }
 
     static void MoveWithRetry(string tempPath, string finalPath)
@@ -344,17 +347,24 @@ internal sealed class ModuleCache
     {
         int removed = 0;
         var cutoff = DateTime.UtcNow - maxAge;
-        foreach (var file in Directory.EnumerateFiles(_objDir))
+        try
         {
-            var ext = Path.GetExtension(file);
-            if (ext is not (".ecm" or ".err" or ".eci"))
-                continue;
-            if (keepFileNames.Contains(Path.GetFileName(file)))
-                continue;
-            if (File.GetLastWriteTimeUtc(file) > cutoff)
-                continue;
-            File.Delete(file);
-            removed++;
+            foreach (var file in Directory.EnumerateFiles(_objDir))
+            {
+                var ext = Path.GetExtension(file);
+                if (ext is not (".ecm" or ".err" or ".eci"))
+                    continue;
+                if (keepFileNames.Contains(Path.GetFileName(file)))
+                    continue;
+                if (File.GetLastWriteTimeUtc(file) > cutoff)
+                    continue;
+                if (TryDelete(file))
+                    removed++;
+            }
+        }
+        catch (Exception ex) when (IsUnavailable(ex))
+        {
+            // 缓存目录可能在并行编译期间被移走或失去访问权限。
         }
         return removed;
     }

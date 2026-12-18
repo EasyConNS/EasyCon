@@ -139,7 +139,9 @@ public sealed class PcExtensionRuntimeTests
             Assert.That(cached.Image!.MaxSlots, Is.GreaterThan(EcsRegisters.MaxRegisters));
             string obj = Path.Combine(directory, "obj");
             string[] diskFiles = Directory.GetFiles(obj);
-            Assert.That(Directory.GetFiles(obj, "wide-*.ecm"), Is.Empty);
+            Assert.That(Directory.GetFiles(obj, "lib_wide-*.ecm"), Is.Empty);
+            Assert.That(Directory.GetFiles(obj, "main-*.ecm"), Has.Length.EqualTo(1));
+            Assert.That(Directory.GetFiles(obj, "std-*.ecm"), Has.Length.EqualTo(1));
             Assert.That(Directory.GetFiles(obj, "*.err"), Is.Empty);
             for (int i = 0; i < 2; i++)
             {

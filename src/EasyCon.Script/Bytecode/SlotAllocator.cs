@@ -822,7 +822,12 @@ public static partial class BytecodeEncoder
 
         // ---- 常量物化（块首惰性，替代函数级 prologue）----
 
-        void EmitLoadConst(SsaValue v) => EmitConstToSlot(v, Slot(v));
+        void EmitLoadConst(SsaValue v)
+        {
+            // 块首或循环外提的常量不经 EmitInst，仍需保留定义所在源码行。
+            SetEmitLine(v);
+            EmitConstToSlot(v, Slot(v));
+        }
 
         /// <summary>常量 → 指定槽（LoadBool/LoadI 短立即数/LoadK 常量池）；块首物化与常量模板构建段共用。</summary>
         void EmitConstToSlot(SsaValue v, int dst)

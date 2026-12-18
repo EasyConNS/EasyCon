@@ -74,19 +74,24 @@ interface_hash = SHA-256(CompilerVersion
 
 ## 5. 缓存系统（`Modules/ModuleCache.cs`）
 
+`ezcon compile` 和 `ezcon modules` 启用脚本目录下的 `obj/` 磁盘缓存。GUI 和 `ezcon run` 使用进程缓存。
+
 - **cacheKey** = SHA256(源码 ⊕ 文件模块的规范化源路径上下文 ⊕ Σ直接依赖接口哈希 ⊕ 编译器版本 ⊕ `CompileOptions.ProductFingerprint()`)。
-  影响产物的选项集中在 ProductFingerprint（Optimize / Target / ExtVars / syscall ABI / 产物代数）；其余选项不进键。
+  影响产物的选项集中在 ProductFingerprint（Optimize / ExtVars / syscall ABI / 产物代数）；其余选项不进键。
   源路径上下文用于保证 `EXTERN ... FROM "相对路径"` 始终按声明 `.ecs` 所在目录解析；内嵌 `std/vision` 与内存伪文件名使用空上下文，仍可跨项目共享。
   `.eci` 预声明接口缓存也包含相同路径上下文，避免复用其他项目目录解析出的原生库绝对路径。
   文件名 = `<模块名>-<key 前 8 位>.ecm`，不同版本并存免锁竞争。
-- **读**：全量校验 interface_hash（短码碰撞防御）+ `ModuleArtifact.IntegrityCheck()`（disk 与进程缓存两条 TryLoad 共享）；损坏按未命中重编。
-- **写**：`temp + rename` 原子替换；成功后删除同键 `.err`。
+- **磁盘读取**：用 `ModuleArtifact.IntegrityCheck()` 校验接口和产物；条目损坏或不可读取时重新编译。
+- **磁盘写入**：`temp + rename` 原子替换；产物写入成功后删除同键 `.err`。缓存目录或文件不可写时，仍可生成编译结果。
 - **错误缓存**：编译失败诊断持久化为 `.err` sidecar，同键命中即原样重报快速失败（ErrorHits 计数）；
-  修复后源码变 → 新键自然失效。重放诊断统一经 `DiagnosticBag.FromMessage` 构造。
+  修复后源码变 → 新键自然失效。`ezcon compile` 始终生成完整诊断，保留错误码和源码位置。
 - **进程缓存**：`UseDiskCache=false` 时可缓存完整操作数模块。存入和命中时各复制一次计划，
-  包括超过 255 槽的函数。接口元数据复用现有模块接口格式。
+  包括超过 255 槽的函数。接口元数据复用现有模块接口格式。无法序列化接口时仍使用已编译模块，并在本次编译的
+  `ModuleProjectResult.ProcessCacheStoreSkips` 中计一次跳过写入。
 - **磁盘模块缓存**：`UseDiskCache=true` 时使用紧凑的 ECM1 格式。超出格式容量的模块照常编译并链接，
-  跳过该条缓存写入。缓存键取决于源码、接口和影响编译结果的选项。
+  跳过该条缓存写入。无法序列化的预声明接口也只在内存中使用。缓存键取决于源码、接口和影响编译结果的选项。
+  产物代数 M10 使此前可能截断结构体字段数量或固定数组长度的缓存失效。
+- **命中统计**：磁盘和进程缓存均在复用模块时计为命中。需要重新生成 FFI 签名的模块以未命中计数。
 - **GC**：运行末扫描 obj/，删除引用闭包之外且 mtime 超龄（默认 30 天，可配）的 .ecm/.err。
 
 ## 6. FFI 原生库路径

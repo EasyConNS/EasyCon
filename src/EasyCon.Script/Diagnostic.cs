@@ -46,7 +46,7 @@ public sealed class Diagnostic
         not null when Code.StartsWith("ECX01", StringComparison.Ordinal)
             || Code.StartsWith("ECX02", StringComparison.Ordinal) => "bind",
         DiagnosticCodes.BytecodeEmit => "emit",
-        DiagnosticCodes.ContainerImage => "container",
+        DiagnosticCodes.ContainerImage or DiagnosticCodes.OfflineCapability => "container",
         DiagnosticCodes.Link => "link",
         not null when Code.StartsWith("ECX04", StringComparison.Ordinal) => "module",
         _ => "compile",

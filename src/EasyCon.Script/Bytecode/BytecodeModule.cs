@@ -209,7 +209,13 @@ public sealed class EcxImage
 /// <summary>编码/链接诊断。</summary>
 public readonly record struct BytecodeDiagnostic(string Message, string? Function, int Instruction)
 {
-    public override string ToString() => Function == null ? Message : $"{Function}+{Instruction}: {Message}";
+    /// <summary>编码诊断关联的函数。Instruction 为负时，诊断针对整个函数。</summary>
+    public EcsFunction? FunctionContext { get; init; }
+
+    /// <summary>类型表编码诊断关联的结构体声明名。</summary>
+    public string? StructName { get; init; }
+
+    public override string ToString() => Function == null || Instruction < 0 ? Message : $"{Function}+{Instruction}: {Message}";
 }
 
 /// <summary>编码失败异常。</summary>

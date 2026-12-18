@@ -20,30 +20,65 @@ public static class EcsContainer
 
     public const byte HeaderFlagDebug = 0x01;   // ECX1 flags：bit0=调试块在（ECM1 flags 见 WriteModule）
 
-    static void ValidateFrameSizes(IReadOnlyList<EcsFunction> functions, int maxSlots)
+    static void ValidateFrameSizes(IReadOnlyList<EcsFunction> functions, int maxSlots, string container)
     {
         foreach (EcsFunction function in functions)
             if (function.NSlots < 0 || function.NSlots > maxSlots)
                 throw new BytecodeException([new BytecodeDiagnostic(
-                    $"函数 '{function.Name}' 的帧大小 {function.NSlots} 超出容器范围 0–{maxSlots}",
-                    function.Name, 0)]);
+                    $"寄存器溢出：模块 '{function.Module}' 的函数 '{function.Name}' 的帧大小为 {function.NSlots} 槽，{container}允许 0–{maxSlots} 槽",
+                    function.Name, -1) { FunctionContext = function }]);
     }
+
+    static byte[] EncodeHeaderName(string name, int functionCount, string container)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(name);
+        if (bytes.Length > byte.MaxValue)
+            throw Err($"{container} 的模块名 '{name}' 为 {bytes.Length} UTF-8 字节，上限为 {byte.MaxValue}", null);
+        if (functionCount > ushort.MaxValue)
+            throw Err($"{container} 的函数数为 {functionCount}，上限为 {ushort.MaxValue}", null);
+        return bytes;
+    }
+
+    static BytecodeException WithFunctionContext(BytecodeException exception, EcsFunction function, int? instruction = null)
+        => new(exception.Diagnostics.Select(diagnostic => diagnostic with
+        {
+            Function = function.Name,
+            FunctionContext = function,
+            Instruction = instruction ?? diagnostic.Instruction,
+        }));
 
     /// <summary>
     /// ECX1 平铺镜像容器（v2.3 零期，2026-10-05）：无逐段框架——定长 36B 头 + 主模块名 +
     /// 自计数表依序排列（常量/类型/全局/原生/函数表/.text/可选调试块）+ 全量 CRC。
     /// 调试块 = [linesLen u32][lines][namesLen u32][names]；dbg_size=0 即省略。
     /// </summary>
-    public static byte[] WriteImage(EcxImage image, bool stripDebug = false, bool withCrc = true)
+    /// <param name="image">链接后的执行计划。</param>
+    /// <param name="stripDebug">省略调试块。</param>
+    /// <param name="withCrc">写入全量 CRC。</param>
+    /// <param name="maxSlots">每函数帧预算，默认为 MCU 的 255 槽。可指定 0–65535，指令操作数仍受线格式位宽限制。</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxSlots"/> 无法存入 ECX1 帧大小字段。</exception>
+    /// <exception cref="BytecodeException">函数帧大小超出预算范围，或执行计划无法投影为线格式。</exception>
+    public static byte[] WriteImage(EcxImage image, bool stripDebug = false, bool withCrc = true, int maxSlots = EcsRegisters.MaxRegisters)
     {
-        ValidateFrameSizes(image.Functions, ushort.MaxValue);
+        if (maxSlots < 0 || maxSlots > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(maxSlots), maxSlots, $"ECX1 帧预算范围为 0–{ushort.MaxValue} 槽");
+        ValidateFrameSizes(image.Functions, maxSlots, "ECX1 镜像");
+        byte[] nameBytes = EncodeHeaderName(image.Modules.Count > 0 ? image.Modules[^1] : "", image.Functions.Count, "ECX1 镜像");
         // .text 投影（函数 code_off 依赖字节布局）
         var codeOffsets = new uint[image.Functions.Count];
         var codeBuf = new List<byte>();
         for (int i = 0; i < image.Functions.Count; i++)
         {
+            EcsFunction function = image.Functions[i];
             codeOffsets[i] = (uint)codeBuf.Count;
-            codeBuf.AddRange(InstructionCodec.Project(image.Functions[i].Instructions));
+            try
+            {
+                codeBuf.AddRange(InstructionCodec.Project(function.Instructions));
+            }
+            catch (BytecodeException ex)
+            {
+                throw WithFunctionContext(ex, function);
+            }
         }
         var extreme = ComputeStaticExtremes(image.Functions, image.Consts, image.Structs);
 
@@ -91,13 +126,10 @@ public static class EcsContainer
         }
 
         // 各表载荷（镜像与模块共用编码：utf8 名 = u16 长度 + UTF-8，常量 = tag + 定宽负载）
-        byte[] ConstsPayload() { var p = new MemoryStream(); using var cw = new BinaryWriter(p, Encoding.UTF8, leaveOpen: true); cw.Write(image.Consts.Count); foreach (var c in image.Consts) WriteConst(cw, c); return p.ToArray(); }
-        byte[] StructsPayload() { var p = new MemoryStream(); using var sw2 = new BinaryWriter(p, Encoding.UTF8, leaveOpen: true); sw2.Write(image.Structs.Count); foreach (var st in image.Structs) { WriteUtf8(sw2, st.Name); sw2.Write((byte)st.Fields.Length); foreach (var f in st.Fields) { WriteUtf8(sw2, f.Name); sw2.Write((byte)f.Kind); sw2.Write((byte)f.Type); sw2.Write((byte)f.ElementType); sw2.Write((ushort)(f.Kind == EcsFieldKind.NestedStruct ? f.NestedSid : f.Count)); } } return p.ToArray(); }
         byte[] GlobalsPayload() { var p = new MemoryStream(); using var gw = new BinaryWriter(p, Encoding.UTF8, leaveOpen: true); gw.Write(image.Globals.Count); foreach (var g in image.Globals) { gw.Write((byte)Math.Max(0, image.Modules.IndexOf(g.Module))); gw.Write((byte)g.Type); } return p.ToArray(); }
         byte[] NativesPayload() { var p = new MemoryStream(); using var nw2 = new BinaryWriter(p, Encoding.UTF8, leaveOpen: true); nw2.Write(image.Natives.Count); foreach (var n in image.Natives) WriteUtf8(nw2, n.Name); return p.ToArray(); }
         byte[] FuncsPayload() { var p = new MemoryStream(); using var fw = new BinaryWriter(p, Encoding.UTF8, leaveOpen: true); fw.Write(image.Functions.Count); for (int i = 0; i < image.Functions.Count; i++) { fw.Write((ushort)image.Functions[i].NSlots); fw.Write(codeOffsets[i]); } return p.ToArray(); }
 
-        var nameBytes = Encoding.UTF8.GetBytes(image.Modules.Count > 0 ? image.Modules[^1] : "");
         int codeSize = codeBuf.Count;
 
         using var ms = new MemoryStream();
@@ -118,8 +150,8 @@ public static class EcsContainer
         w.Write((ushort)0);
         w.Write(0u);   // all_crc32 占位
         w.Write(nameBytes);
-        w.Write(ConstsPayload());
-        w.Write(StructsPayload());
+        WriteImageConstants(w, image);
+        WriteStructTable(w, image.Structs);
         w.Write(GlobalsPayload());
         w.Write(NativesPayload());
         w.Write(FuncsPayload());
@@ -143,7 +175,8 @@ public static class EcsContainer
     /// </summary>
     public static byte[] WriteModule(ModuleArtifact module)
     {
-        ValidateFrameSizes(module.Functions, EcsRegisters.MaxRegisters);
+        ValidateFrameSizes(module.Functions, EcsRegisters.MaxRegisters, "ECM1 模块缓存");
+        byte[] nameBytes = EncodeHeaderName(module.Name, module.Functions.Count, "ECM1 模块缓存");
         // .text 投影（函数 code_off 依赖字节布局）
         var codeOffsets = new uint[module.Functions.Count];
         var codeBuf = new List<byte>();
@@ -211,7 +244,6 @@ public static class EcsContainer
         }
         var metaBytes = meta.ToArray();
 
-        var nameBytes = Encoding.UTF8.GetBytes(module.Name);
         using var ms = new MemoryStream();
         var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
         w.Write(ModuleFlatMagic);
@@ -234,20 +266,7 @@ public static class EcsContainer
         w.Write(module.Pool.Consts.Count);
         foreach (var c in module.Pool.Consts)
             WriteConst(w, c);
-        w.Write(module.Structs.Count);
-        foreach (var st in module.Structs)
-        {
-            WriteUtf8(w, st.Name);
-            w.Write((byte)st.Fields.Length);
-            foreach (var f in st.Fields)
-            {
-                WriteUtf8(w, f.Name);
-                w.Write((byte)f.Kind);
-                w.Write((byte)f.Type);
-                w.Write((byte)f.ElementType);
-                w.Write((ushort)(f.Kind == EcsFieldKind.NestedStruct ? f.NestedSid : f.Count));
-            }
-        }
+        WriteStructTable(w, module.Structs);
         w.Write(module.Globals.Count);
         foreach (var g in module.Globals)
         {
@@ -637,9 +656,41 @@ public static class EcsContainer
         };
     }
 
-    // ---- 读取辅助 ----
+    // ---- 类型表（ECX1/ECM1 共用） ----
 
-    /// <summary>结构体类型表（ECX1/ECM1 共用布局）：u32 计数 + 每项 utf8 名 + 字段集；读后展开槽布局。</summary>
+    static void WriteStructTable(BinaryWriter writer, IReadOnlyList<EcsStructLayout> structs)
+    {
+        writer.Write(structs.Count);
+        foreach (EcsStructLayout layout in structs)
+        {
+            if (layout.Fields.Length > byte.MaxValue)
+                throw StructEncodingError(layout, $"有 {layout.Fields.Length} 个字段，格式上限为 {byte.MaxValue}");
+
+            WriteUtf8(writer, layout.Name);
+            writer.Write((byte)layout.Fields.Length);
+            foreach (EcsFieldLayout field in layout.Fields)
+            {
+                bool nested = field.Kind == EcsFieldKind.NestedStruct;
+                int payload = nested ? field.NestedSid : field.Count;
+                if ((uint)payload > ushort.MaxValue)
+                {
+                    string valueName = nested ? "嵌套类型索引" : "数组长度";
+                    throw StructEncodingError(layout, $"的字段 '{field.Name}' 的{valueName}为 {payload}，格式允许 0–{ushort.MaxValue}");
+                }
+
+                WriteUtf8(writer, field.Name);
+                writer.Write((byte)field.Kind);
+                writer.Write((byte)field.Type);
+                writer.Write((byte)field.ElementType);
+                writer.Write((ushort)payload);
+            }
+        }
+    }
+
+    static BytecodeException StructEncodingError(EcsStructLayout layout, string message)
+        => new([new BytecodeDiagnostic($"结构体 '{layout.Name}' {message}", null, -1) { StructName = layout.Name }]);
+
+    /// <summary>读取结构体类型表后展开槽布局。</summary>
     static List<EcsStructLayout> ReadStructTable(BinaryReader r)
     {
         int count = r.ReadInt32();
@@ -707,6 +758,29 @@ public static class EcsContainer
 
 
     // ---- 基础编码 ----
+
+    static void WriteImageConstants(BinaryWriter writer, EcxImage image)
+    {
+        writer.Write(image.Consts.Count);
+        for (int index = 0; index < image.Consts.Count; index++)
+        {
+            try
+            {
+                WriteConst(writer, image.Consts[index]);
+            }
+            catch (BytecodeException ex)
+            {
+                foreach (EcsFunction function in image.Functions)
+                {
+                    int instruction = function.Instructions.FindIndex(ins =>
+                        (ins.Op is EcsOpcode.LoadK or EcsOpcode.Img) && ins.B == index);
+                    if (instruction >= 0)
+                        throw WithFunctionContext(ex, function, instruction);
+                }
+                throw;
+            }
+        }
+    }
 
     internal static void WriteConst(BinaryWriter w, EcsConst c)
     {
