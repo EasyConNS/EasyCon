@@ -78,6 +78,13 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: 选择 .NET 10 SDK
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath global.json)) {
+            dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          }
+
       - name: 缓存 NuGet 包
         uses: actions/cache@v4
         with:
@@ -216,7 +223,7 @@ jobs:
 
   build-macos:
     if: github.event_name != 'workflow_run'
-    runs-on: macos-14
+    runs-on: macos-15
     needs: format
     steps:
       - uses: actions/checkout@v6
@@ -225,6 +232,12 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: 选择 .NET 10 SDK
+        shell: bash
+        run: |
+          if [ ! -f global.json ]; then
+            dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          fi
       - uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
