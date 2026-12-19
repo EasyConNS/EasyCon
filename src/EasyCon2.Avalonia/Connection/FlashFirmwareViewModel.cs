@@ -91,15 +91,13 @@ public partial class FlashFirmwareViewModel : ObservableObject
         {
             _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
 
-            // 编译脚本
-            if (!await _scriptService.CompileAsync(editorText, _getScriptPath()))
+            var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), stripDebug: true);
+            if (!compiled)
             {
                 _logService.AddLog(L10nBridge.T("Text.Msg.CompileFailFlash"));
                 return;
             }
 
-            // 组装为字节码
-            byte[] bytes = await _scriptService.BuildAsync(stripDebug: true);
             if (bytes == null || bytes.Length == 0)
             {
                 _logService.AddLog(L10nBridge.T("Text.Msg.CompileEmptyFlash"));
@@ -174,15 +172,13 @@ public partial class FlashFirmwareViewModel : ObservableObject
 
         _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
 
-        // 编译脚本
-        if (!await _scriptService.CompileAsync(editorText, _getScriptPath()))
+        var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), stripDebug: true);
+        if (!compiled)
         {
             _logService.AddLog(L10nBridge.T("Text.Msg.CompileFailFirmware"));
             return;
         }
 
-        // 组装为字节码
-        byte[] bytes = await _scriptService.BuildAsync(stripDebug: true);
         if (bytes == null || bytes.Length == 0)
         {
             _logService.AddLog(L10nBridge.T("Text.Msg.CompileEmptyFirmware"));

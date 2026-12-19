@@ -8,6 +8,7 @@ using EasyCon.Core.Maa;
 using EasyCon.Core.Script;
 using EasyCon.Core.Services;
 using EasyCon.Script;
+using EasyCon.Script.Text;
 using EasyScript;
 using System.Collections.Immutable;
 using System.Text.RegularExpressions;
@@ -16,6 +17,8 @@ namespace EasyCon2.Avalonia.Services;
 
 public class ScriptService : IScriptService
 {
+    private const int MaxExportDiagnosticNotes = 8;
+
     private readonly IDeviceService _deviceService;
     private readonly ICaptureService _captureService;
     private readonly ILogService _logService;
@@ -24,11 +27,10 @@ public class ScriptService : IScriptService
     private readonly IScriptEngine _engine = new EasyScriptEngine();
     private readonly HostRunCoordinator _runs;
     private readonly object _runGate = new();
+    private readonly object _compileGate = new();
     private IScriptSession? _session;
+    private IScriptSession? _exportSession;
     private CancellationTokenSource? _cts;
-    private string? _compiledSource;
-    private string? _compiledSourcePath;
-    private ImmutableHashSet<string> _compiledExternalLabels = ImmutableHashSet<string>.Empty;
 
     public bool IsRunning { get; private set; }
     public bool HasKeyAction => _session?.Info.KeyAction ?? false;
@@ -64,45 +66,34 @@ public class ScriptService : IScriptService
         _runs = new HostRunCoordinator(deviceService.GetDevice(), captureService.FrameHub);
     }
 
-    public async Task<bool> CompileAsync(string scriptText, string? fileName)
+    public async Task<bool> CompileAsync(string scriptText, string? fileName) =>
+        await CompileSessionAsync(scriptText, fileName) is not null;
+
+    private async Task<IScriptSession?> CompileSessionAsync(string scriptText, string? fileName)
     {
         _logService.AddLog("开始编译...");
 
         try
         {
             // 编译大脚本可达数秒，放线程池执行，避免冻结调用方所在的 UI 线程
-            var compiled = await Task.Run(() => CompileContent(scriptText, fileName));
-            _session = compiled.Session;
-            if (_session == null)
+            var (session, _) = await Task.Run(() => CompileContent(scriptText, fileName));
+            lock (_compileGate)
             {
-                ClearCompiledSnapshot();
+                _session = session;
+                _exportSession = session;
             }
-            else
-            {
-                _compiledSource = scriptText;
-                _compiledSourcePath = string.IsNullOrWhiteSpace(fileName)
-                    ? null
-                    : Path.GetFullPath(fileName);
-                _compiledExternalLabels = compiled.Labels == null
-                    ? ImmutableHashSet<string>.Empty
-                    : compiled.Labels.Selected.Select(label => label.Name).ToImmutableHashSet(StringComparer.Ordinal);
-            }
-            return _session != null;
+            return session;
         }
         catch (Exception ex)
         {
-            _session = null;
-            ClearCompiledSnapshot();
+            lock (_compileGate)
+            {
+                _session = null;
+                _exportSession = null;
+            }
             _logService.AddLog($"编译异常: {ex.Message}");
-            return false;
+            return null;
         }
-    }
-
-    void ClearCompiledSnapshot()
-    {
-        _compiledSource = null;
-        _compiledSourcePath = null;
-        _compiledExternalLabels = ImmutableHashSet<string>.Empty;
     }
 
     public string GetFormattedCode()
@@ -112,25 +103,43 @@ public class ScriptService : IScriptService
         return formattedCode;
     }
 
-    public async Task<byte[]> BuildAsync(bool stripDebug)
+    public Task<byte[]> BuildAsync(bool stripDebug)
+    {
+        CompileResult? compilation;
+        lock (_compileGate)
+            compilation = _exportSession?.Info;
+        return ExportAsync(compilation, stripDebug);
+    }
+
+    public async Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug)
+    {
+        IScriptSession? session = await CompileSessionAsync(scriptText, fileName);
+        if (session is null)
+            return (false, []);
+        return (true, await ExportAsync(session.Info, stripDebug));
+    }
+
+    private async Task<byte[]> ExportAsync(CompileResult? compilation, bool stripDebug)
     {
         try
         {
-            string? source = _compiledSource;
-            string? sourcePath = _compiledSourcePath;
-            ImmutableHashSet<string> externalLabels = _compiledExternalLabels;
-            if (source == null)
+            if (compilation == null)
             {
                 _logService.AddLog("ECX 导出失败: 没有可导出的已编译脚本");
                 return [];
             }
 
-            EcxExportResult export = await Task.Run(() => EcxExportService.Export(
-                source, sourcePath, externalLabels, stripDebug));
+            string? sourcePath = compilation.MainTree?.Text.FileName;
+            EcxExportResult export = await Task.Run(() => EcxExportService.Export(compilation, stripDebug));
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
             {
-                string location = FormatDiagnosticLocation(diagnostic, sourcePath);
+                string location = FormatDiagnosticLocation(diagnostic.Location, sourcePath);
                 _logService.AddLog($"ECX 导出失败: {location}: {diagnostic.Message}");
+                foreach (DiagnosticNote note in diagnostic.Notes.Take(MaxExportDiagnosticNotes))
+                    _logService.AddLog($"  {FormatDiagnosticLocation(note.Location, sourcePath)}: {note.Message}");
+                int omittedNotes = diagnostic.Notes.Length - MaxExportDiagnosticNotes;
+                if (omittedNotes > 0)
+                    _logService.AddLog($"  另有 {omittedNotes} 处附注。保存脚本后，用 ezcon compile --diagnostic-format json <脚本路径> 查看全部。");
             }
 
             if (!export.Success)
@@ -181,7 +190,7 @@ public class ScriptService : IScriptService
 
     // ── 私有方法 ────────────────────────────────
 
-    // 编译档位与能力装配都走组合根（EasyCon.Core.Hosting）：
+    // 编译选项与能力装配都走组合根（EasyCon.Core.Hosting）：
     // 宿主不再手写 CompileOptions / CapabilitySet 字面量，避免与 CLI 漂移。
     static ScriptHostOptions Options(ImmutableHashSet<string> extVars) => new()
     {
@@ -198,7 +207,7 @@ public class ScriptService : IScriptService
             var errors = diag.Where(d => d.IsError).DistinctStable();
             foreach (Diagnostic error in errors)
             {
-                string location = FormatDiagnosticLocation(error, sourcePath);
+                string location = FormatDiagnosticLocation(error.Location, sourcePath);
                 _logService.AddLog($"{location}: {error.Message}");
             }
             return null;
@@ -235,13 +244,13 @@ public class ScriptService : IScriptService
         return LegacyLabelCatalog.FromParents(scriptBasePath, AppPaths.DataDir);
     }
 
-    static string FormatDiagnosticLocation(Diagnostic diagnostic, string? sourcePath)
+    static string FormatDiagnosticLocation(TextLocation location, string? sourcePath)
     {
-        int line = diagnostic.Location.StartLine + 1;
-        if (string.IsNullOrWhiteSpace(diagnostic.FileName))
+        int line = location.StartLine + 1;
+        if (string.IsNullOrWhiteSpace(location.FileName))
             return $"行 {line}";
 
-        string fileName = diagnostic.FileName;
+        string fileName = location.FileName;
         if (!string.IsNullOrWhiteSpace(sourcePath))
         {
             string baseDirectory = Path.GetDirectoryName(Path.GetFullPath(sourcePath)) ?? "";

@@ -12,6 +12,7 @@ using EasyCon.Lsp;
 using EasyCon.Script;
 using EasyCon.Script.Ssa;
 using EasyCon.Script.Syntax;
+using EasyCon.Script.Text;
 using EasyCon2.CLI;
 using EasyDevice;
 using EasyScript;
@@ -43,14 +44,6 @@ EasyCon.Core.Config.ConfigManager.ConfigErrorReported += (path, msg) =>
     Console.Error.WriteLine($"[配置] {msg}");
 // 库层诊断转发（CoreLog 默认仅 Debug.WriteLine，Release 下会丢失）
 EasyCon.Core.Logging.CoreLog.Sink = msg => Console.Error.WriteLine(msg);
-
-if (!isFormatCommand && !isLspCommand && !isMcpCommand && !isLabelCommand && !isMaaCommand && !isInitCommand)
-{
-    Console.WriteLine("------------------------------------------");
-    Console.WriteLine("----    EasyCon CLI Runner v0.0.1     ----");
-    Console.WriteLine("---- 仅供内部测试，不代表最终发布表现 ----");
-    Console.WriteLine("------------------------------------------");
-}
 
 var rootCommand = new RootCommand("EasyCon CLI Runner");
 
@@ -496,12 +489,11 @@ modulesCommand.Arguments.Add(scriptOption);
 modulesCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     string file = parseResult.GetValue(scriptOption)!;
-    // MCU 分发档：8 位槽位 + obj/ 缓存；同时加载识图标签作为外部变量，
-    // 否则含 @标签 的脚本在此命令下无法通过绑定（docs/McuBytecodeDelivery.md）。
+    // 模块清单命令保留 obj/ 缓存，以便观察独立编译命中情况。
     var (label, _, _) = ECCore.LoadImgLabels(
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
-    var project = EasyCon.Script.Modules.ProjectCompiler.CompileProject(
-        file, ScriptCompileProfiles.Distributable(label.Select(il => il.name)));
+    CompileOptions options = ScriptCompileProfiles.Interactive(label.Select(il => il.name), useDiskCache: true);
+    var project = EasyCon.Script.Modules.ProjectCompiler.CompileProject(file, options);
 
     Console.WriteLine($"独立编译：{(project.Success ? "成功" : "失败")}  缓存命中 {project.CacheHits} / 未命中 {project.CacheMisses} / 错误重放 {project.ErrorHits} / GC 清理 {project.GarbageCollected}");
     Console.WriteLine();
@@ -545,12 +537,12 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
     string outPath = parseResult.GetValue(outOption) ?? Path.ChangeExtension(file, ".ecx");
     bool jsonDiag = parseResult.GetValue(diagFormatOption) == "json";
 
-    // MCU 分发档：obj/ 缓存 + 可分发 .ecx（单流化后全部产物同形态，容量由烧录前预检判定）。
     var (label, _, _) = ECCore.LoadImgLabels(
+        jsonDiag ? Console.Error : Console.Out,
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
     string source = File.ReadAllText(file);
     EcxExportResult export = EcxExportService.Export(
-        source, file, label.Select(il => il.name), stripDebug: strip);
+        source, file, label.Select(il => il.name), stripDebug: strip, useDiskCache: true);
     if (jsonDiag)
     {
         Console.WriteLine(EasyCon.Script.DiagnosticFormat.ToJson(export.Diagnostics));
@@ -564,15 +556,27 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
         if (!export.Success)
         {
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
-                Console.Error.WriteLine($"错误: {diagnostic}");
+            {
+                Console.Error.WriteLine($"错误: {FormatDiagnosticLocation(diagnostic.Location)}{diagnostic.Message}");
+                foreach (DiagnosticNote note in diagnostic.Notes)
+                    Console.Error.WriteLine($"  另见: {FormatDiagnosticLocation(note.Location)}{note.Message}");
+            }
             return 1;
         }
     }
     File.WriteAllBytes(outPath, export.Bytes!);
-    Console.WriteLine($"已生成 {outPath}（{new FileInfo(outPath).Length} B，{export.Compilation.Image!.Functions.Count} 函数{(strip ? "，stripDebug" : "，含调试段")}，模块: {string.Join(" → ", export.Compilation.Artifacts.Select(a => a.Name))}）");
-    Console.WriteLine($"执行: ecs-vm run {outPath}");
+    if (!jsonDiag)
+    {
+        Console.WriteLine($"已生成 {outPath}（{new FileInfo(outPath).Length} B，{export.Compilation.Image!.Functions.Count} 函数{(strip ? "，stripDebug" : "，含调试段")}，模块: {string.Join(" → ", export.Compilation.Artifacts.Select(a => a.Name))}）");
+        Console.WriteLine($"执行: ecs-vm run {outPath}");
+    }
     return 0;
 });
+
+static string FormatDiagnosticLocation(TextLocation location) =>
+    string.IsNullOrEmpty(location.FileName)
+        ? ""
+        : $"{location.FileName}:{location.StartLine + 1}:{location.StartCharacter + 1}: ";
 
 rootCommand.Subcommands.Add(compileCommand);
 
@@ -654,4 +658,14 @@ if (isMcpCommand)
     return 0;
 }
 
-return rootCommand.Parse(args).Invoke();
+ParseResult commandLine = rootCommand.Parse(args);
+bool isJsonCompile = commandLine.CommandResult.Command == compileCommand && commandLine.Errors.Count == 0 &&
+    commandLine.GetValue(diagFormatOption) == "json";
+if (!isFormatCommand && !isLspCommand && !isLabelCommand && !isMaaCommand && !isInitCommand && !isJsonCompile)
+{
+    Console.WriteLine("------------------------------------------");
+    Console.WriteLine("----    EasyCon CLI Runner v0.0.1     ----");
+    Console.WriteLine("---- 仅供内部测试，不代表最终发布表现 ----");
+    Console.WriteLine("------------------------------------------");
+}
+return commandLine.Invoke();

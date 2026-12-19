@@ -202,7 +202,7 @@ public class ArrayTemplateTests
             """;
         var result = Compile(source);
         var restored = result.Artifacts.Select(a => EcsContainer.ReadModule(EcsContainer.WriteModule(a))).ToList();
-        var image = EcxPipeline.Link(restored, restored.Any(a => a.KeyAction), restored.Any(a => a.NeedIL));
+        var image = EcxPipeline.Link(restored, restored.Any(a => a.KeyAction));
         var io = new RecordingIo();
         var host = new EcxHost();
         host.Print = (s, _) => io.Lines.Add(s);
@@ -211,13 +211,10 @@ public class ArrayTemplateTests
         Assert.That(io.Lines, Is.EqualTo(new[] { "1" }));
     }
 
-    // ---------- EcxWriter 守卫：槽位超上限响亮失败（不静默截断） ----------
-
     [Test]
-    public void OversizedSlots_SerializeAndRoundTrip()
+    public void LargerExplicitFrameBudget_SerializesAndRoundTrips()
     {
-        // 档位塌缩（SingleStreamFormat §2 R-5）：槽位字段 u16 + varint 操作数无上限，
-        // >255 槽函数可编译、可序列化、可 round-trip；容量判定移到烧录前预检（宿主档案）。
+        // 显式设置帧预算可使用 ECX1 的 u16 帧大小字段。指令仍须适合定长编码。
         var image = new EcxImage
         {
             Functions =
@@ -234,7 +231,7 @@ public class ArrayTemplateTests
             ],
             Entry = 0,
         };
-        var bytes = EcsContainer.WriteImage(image);
+        var bytes = EcsContainer.WriteImage(image, maxSlots: 300);
         var restored = EcsContainer.ReadImage(bytes);
         Assert.That(restored.Functions.Single().NSlots, Is.EqualTo(300),
             "nslots:u16 —— 大帧函数跨容器无损");

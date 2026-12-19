@@ -4,7 +4,6 @@ using EasyCon.Script.Resolution;
 using EasyCon.Script.Ssa;
 using EasyCon.Script.Symbols;
 using EasyCon.Script.Syntax;
-using EasyCon.Script.Text;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics;
@@ -15,7 +14,7 @@ namespace EasyCon.Script.Modules;
 /// 逐模块编译管线（docs/ModuleSystem.md §5 + §7 缓存三层编排）：
 /// 缓存键计算 → disk(.ecm)/process/.err(sidecar) 三路查找 → EnsureParsed（未命中才全量
 /// parse）→ CompileModuleNode（接口合成 → 急切绑定 → SSA → 优化 → 编码）→ 落缓存；
-/// 统计聚合（CacheHits/Misses、ProcessCacheHits/Misses、ErrorHits、Timing）。
+/// 统计聚合（CacheHits/Misses、ProcessCacheHits/Misses/StoreSkips、ErrorHits、Timing）。
 /// 失败（parse/绑定/编码错误或错误重放命中）时诊断写入 result 并返回 false；成功返回 true。
 /// </summary>
 internal sealed class ModuleCompilePipeline
@@ -25,8 +24,6 @@ internal sealed class ModuleCompilePipeline
     readonly CompileOptions _options;
     readonly ModuleProjectResult _result;
     readonly HashSet<FunctionSymbol> _nativeSymbols = new();
-    readonly int _procHitsBefore;
-    readonly int _procMissesBefore;
     readonly Dictionary<string, string> _cacheKeys = new(StringComparer.OrdinalIgnoreCase);
 
     public ModuleCompilePipeline(Dictionary<string, ModuleNode> nodes, ModuleCache? cache,
@@ -36,8 +33,6 @@ internal sealed class ModuleCompilePipeline
         _cache = cache;
         _options = options;
         _result = result;
-        _procHitsBefore = ProcessModuleCache.Hits;
-        _procMissesBefore = ProcessModuleCache.Misses;
     }
 
     /// <summary>缓存 GC 引用闭包所需的 模块名 → cacheKey 映射。</summary>
@@ -68,8 +63,7 @@ internal sealed class ModuleCompilePipeline
                 // node.Tree 已存在（main 由调用方加载）则复用——重 parse 会以 "main.ecs"
                 // 兜底名替换内存树的空 FileName，污染诊断位置格式
                 var swParse = Stopwatch.StartNew();
-                var tree = SyntaxTree.Parse(SourceText.From(node.Source, node.Path.Length > 0 ? node.Path : node.Name + ".ecs"),
-                    node.ImportBase);
+                var tree = SyntaxTree.Parse(node.Text, node.ImportBase);
                 lock (_stateLock)
                     _result.Timing.LexingAndParsing += swParse.Elapsed;
                 if (tree.Diagnostics.Where(d => d.IsError).ToList() is { Count: > 0 } treeErrors)
@@ -114,10 +108,7 @@ internal sealed class ModuleCompilePipeline
         foreach (var node in compileOrder)
             CompileOne(node, failedModules);
 
-        if (!failedModules.IsEmpty)
-            return Fail();
-        FillCacheStats();
-        return true;
+        return failedModules.IsEmpty;
     }
 
     /// <summary>编译单个模块（缓存键 → 三路缓存查找 → 错误重放/parse → 编码 → 落缓存）。
@@ -158,19 +149,14 @@ internal sealed class ModuleCompilePipeline
         }
 
         ModuleArtifact? artifact = null;
+        bool useProcessCache = _cache == null && _options.UseProcessCache;
         if (_cache != null)
-        {
             artifact = _cache.TryLoad(node.Name, cacheKey);
-            if (artifact != null && artifact.Interface!.Dependencies.Count != node.Dependencies.Count)
-                artifact = null;   // 依赖集合变化（防御；cacheKey 已覆盖，双保险）
-        }
-        else if (_options.UseProcessCache)
-        {
-            // 进程级产物缓存：仅现编路径（UseDiskCache=false）；命中反序列化出新实例，无别名共享
+        else if (useProcessCache)
             artifact = ProcessModuleCache.TryLoad(node.Name, cacheKey);
-            if (artifact != null && artifact.Interface!.Dependencies.Count != node.Dependencies.Count)
-                artifact = null;
-        }
+
+        if (artifact != null && artifact.Interface!.Dependencies.Count != node.Dependencies.Count)
+            artifact = null;   // 依赖集合变化（防御；cacheKey 已覆盖，双保险）
 
         // FFI 缓存限制（挂账）：.ecm 只记录原生名不带 FunctionSymbol 签名——缓存命中会使
         // NativeSymbols 缺失、运行期无法分发。检测面 = Natives 表 '!' 名（L3 名表 FFI）
@@ -180,14 +166,30 @@ internal sealed class ModuleCompilePipeline
             || artifact.Interface!.Functions.Any(f => !string.IsNullOrEmpty(f.ExternLibrary))))
             artifact = null;
 
+        if (_cache != null)
+        {
+            if (artifact == null)
+                _result.CacheMisses++;
+            else
+                _result.CacheHits++;
+        }
+        else if (useProcessCache)
+        {
+            if (artifact == null)
+                _result.ProcessCacheMisses++;
+            else
+                _result.ProcessCacheHits++;
+        }
+
         if (artifact == null)
         {
             // 错误缓存重放（§7.3）：同 cacheKey 的历史编译失败 → 不绑定/编码也不 parse
-            if (_cache != null)
+            if (_cache != null && _options.UseDiskErrorCache)
             {
                 var replay = _cache.TryLoadErrors(node.Name, cacheKey);
                 if (replay != null)
                 {
+                    _result.ErrorHits++;
                     sink.AddRange(replay.Select(line =>
                         DiagnosticBag.FromMessage(node.Tree, node.Name, line)));
                     MergeDiagnostics(sink);
@@ -215,8 +217,8 @@ internal sealed class ModuleCompilePipeline
                 return false;
             }
             _cache?.Store(artifact, cacheKey);
-            if (_cache == null && _options.UseProcessCache)
-                ProcessModuleCache.Store(artifact, cacheKey);
+            if (useProcessCache && !ProcessModuleCache.TryStore(artifact, cacheKey))
+                Interlocked.Increment(ref _result.ProcessCacheStoreSkips);
         }
         node.Artifact = artifact;
         node.Interface = artifact.Interface!;
@@ -235,40 +237,15 @@ internal sealed class ModuleCompilePipeline
 
     void StoreErrors(DiagnosticBag sink, string name, string cacheKey)
     {
-        if (_cache != null)
+        if (_cache != null && _options.UseDiskErrorCache)
             _cache.StoreErrors(name, cacheKey, sink
                 .Where(d => d.IsError)
                 .Select(d => d.Message).ToList());
     }
-    /// <summary>统计聚合（成功与失败路径共用；Cache 统计直接读缓存对象，Process 统计按差值）。</summary>
-    void FillCacheStats()
-    {
-        _result.CacheHits = _cache?.Hits ?? 0;
-        _result.CacheMisses = _cache?.Misses ?? 0;
-        _result.ErrorHits = _cache?.ErrorHits ?? 0;
-        _result.ProcessCacheHits = ProcessModuleCache.Hits - _procHitsBefore;
-        _result.ProcessCacheMisses = ProcessModuleCache.Misses - _procMissesBefore;
-    }
-
-    bool Fail()
-    {
-        FillCacheStats();
-        _result.Success = false;
-        return false;
-    }
-
-    void StoreErrors(string name, string cacheKey)
-    {
-        if (_cache != null)
-            _cache.StoreErrors(name, cacheKey, _result.Diagnostics
-                .Where(d => d.IsError)
-                .Select(d => d.Message).ToList());
-    }
-
     /// <summary>依赖接口列表（别名随 IMPORT 语句；已 parse 走 AST，未 parse 补 parse 提取语句）。</summary>
     List<ImportedInterface> ImportedList(ModuleNode node)
     {
-        var tree = node.Tree ?? SyntaxTree.Parse(SourceText.From(node.Source, node.Path), node.ImportBase);
+        var tree = node.Tree ?? SyntaxTree.Parse(node.Text, node.ImportBase);
         var importStmts = tree.Root.Members.OfType<ImportStmt>()
             .ToDictionary(i => Path.GetFullPath(i.FullFileName), i => i);
         var list = new List<ImportedInterface>();
@@ -288,7 +265,7 @@ internal sealed class ModuleCompilePipeline
     {
         // parse 耗时计入 LexingAndParsing（缓存命中路径恒为 0，是「零 parse」的可观测证据）
         var swParse = Stopwatch.StartNew();
-        var tree = SyntaxTree.Parse(SourceText.From(node.Source, node.Path), node.ImportBase);
+        var tree = SyntaxTree.Parse(node.Text, node.ImportBase);
         lock (_stateLock)
             _result.Timing.LexingAndParsing += swParse.Elapsed;
         node.Tree = tree;
@@ -306,7 +283,7 @@ internal sealed class ModuleCompilePipeline
         DiagnosticBag sink, bool isMain)
     {
         var timing = _result.Timing;
-        var moduleTree = node.Tree ?? SyntaxTree.Parse(SourceText.From(node.Source, node.Path), node.ImportBase);
+        var moduleTree = node.Tree ?? SyntaxTree.Parse(node.Text, node.ImportBase);
         node.Tree = moduleTree;
         try
         {

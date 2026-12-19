@@ -53,7 +53,7 @@ internal static class Constants
     public static readonly (string Name, string Signature, string Doc)[] BuiltinFunctions =
     [
         .. Bf.Manifest
-            .Where(d => !d.Symbol.Name.StartsWith("__", StringComparison.Ordinal))   // 内建洞函数不对用户暴露
+            .Where(d => !d.IsRuntimeValue && !d.Symbol.Name.StartsWith("__", StringComparison.Ordinal))
             .Select(d =>
             {
                 var name = d.Symbol.Name;

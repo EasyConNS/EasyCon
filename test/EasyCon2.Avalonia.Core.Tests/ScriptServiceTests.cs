@@ -120,7 +120,7 @@ public partial class ScriptServiceTests
 
     // ── fakes ────────────────────────────────
 
-    private sealed class FakeLogService : ILogService
+    private sealed class FakeLogService(Action<string>? onLog = null) : ILogService
     {
         private readonly object _lock = new();
         private readonly List<string> _messages = [];
@@ -137,6 +137,7 @@ public partial class ScriptServiceTests
             {
                 _messages.Add(message);
             }
+            onLog?.Invoke(message);
         }
 
         public void Clear()

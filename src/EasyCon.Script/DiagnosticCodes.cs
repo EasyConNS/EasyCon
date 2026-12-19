@@ -61,6 +61,7 @@ public static class DiagnosticCodes
     public const string BytecodeEmit = "ECX0301";
     public const string ContainerImage = "ECX0302";
     public const string Link = "ECX0303";
+    public const string OfflineCapability = "ECX0304";
 
     // ---- 模块系统 ----
     public const string ModuleCompileFailed = "ECX0401";

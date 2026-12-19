@@ -39,18 +39,20 @@ public sealed class CompileResult
     public bool KeyAction { get; }
     public bool NeedIL { get; }
     public CompilationTiming? Timing { get; }
-    /// <summary>链接后的可执行镜像（统一链路产物：桌面 EcxInterpreter 与 MCU .ecx 共用；失败为 null）。</summary>
+    /// <summary>链接后的内存执行计划。编译失败时为 null。</summary>
     public EcxImage? Image { get; }
     /// <summary>链接序模块产物（std → vision → 依赖拓扑序 → main）。</summary>
     public List<ModuleArtifact> Artifacts { get; }
     /// <summary>主脚本语法树（format/ToCode 用）。</summary>
     public SyntaxTree? MainTree { get; }
+    /// <summary>本次编译读取的各模块源码（含缓存命中的模块），供链接计划诊断定位。</summary>
+    public ImmutableDictionary<string, SourceText> ModuleSources { get; }
     /// <summary>全项目 extern 符号并集（FFI 原生分发的签名来源）。</summary>
     public ImmutableArray<FunctionSymbol> NativeSymbols { get; }
 
     internal CompileResult(ImmutableArray<Diagnostic> diagnostics, SsaProgram? program, bool keyAction, bool needIL, CompilationTiming? timing = null,
         EcxImage? image = null, List<ModuleArtifact>? artifacts = null, SyntaxTree? mainTree = null,
-        ImmutableArray<FunctionSymbol> nativeSymbols = default)
+        ImmutableArray<FunctionSymbol> nativeSymbols = default, ImmutableDictionary<string, SourceText>? moduleSources = null)
     {
         Diagnostics = diagnostics;
         Program = program;
@@ -60,6 +62,7 @@ public sealed class CompileResult
         Image = image;
         Artifacts = artifacts ?? [];
         MainTree = mainTree;
+        ModuleSources = moduleSources ?? ImmutableDictionary<string, SourceText>.Empty;
         NativeSymbols = nativeSymbols.IsDefault ? [] : nativeSymbols;
     }
 
@@ -82,9 +85,11 @@ public sealed class CompileOptions
 {
     /// <summary>外部变量名集合（识图标签等）。</summary>
     public ImmutableHashSet<string>? ExtVars { get; set; }
-    /// <summary>启用 obj/ 磁盘缓存（默认 true：compile/MCU 分发路径收益；现编宿主可置 false，
+    /// <summary>启用 obj/ 磁盘模块缓存（默认 true；需要纯内存编译的宿主可置 false，
     /// 由进程级 <see cref="UseProcessCache"/> 兜底，ModuleSystem.md §7）。</summary>
     public bool UseDiskCache { get; set; } = true;
+    /// <summary>启用仅含消息的磁盘错误缓存。需要完整诊断的宿主可关闭。</summary>
+    public bool UseDiskErrorCache { get; set; } = true;
     /// <summary>false 时跳过 SSA 优化（DumpIr --raw 用）。</summary>
     public bool Optimize { get; set; } = true;
     /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa（对拍/诊断用；不进 .ecm）。</summary>
@@ -96,14 +101,14 @@ public sealed class CompileOptions
     /// <summary>
     /// 进程级产物缓存（仅 UseDiskCache=false 的现编路径生效）：同源码⊕依赖接口⊕选项的模块
     /// 免重编，命中反序列化出新实例（无别名共享）。与磁盘缓存正交；统计见
-    /// ModuleProjectResult.ProcessCacheHits/Misses。
+    /// ModuleProjectResult.ProcessCacheHits/Misses/StoreSkips。
     /// </summary>
     public bool UseProcessCache { get; set; } = true;
 
     /// <summary>
     /// 影响编译产物的选项指纹（缓存键成分，docs/ModuleSystem.md §7.2）。
     /// 新增产物影响型选项时只需在此列出；KeepSsa（不写入序列化产物）与
-    /// UseDiskCache/UseProcessCache/ObjDir/GcMaxAge（与产物内容无关）恒不进键。
+    /// UseDiskCache/UseDiskErrorCache/UseProcessCache/ObjDir/GcMaxAge（与产物内容无关）恒不进键。
     /// </summary>
     public string ProductFingerprint()
     {
@@ -112,7 +117,9 @@ public sealed class CompileOptions
         // （无旧版缓存、仅开发测试；旧履历 M4–M7 删除）。M2：参数/出站窗口按函数需求分配。
         // M5：声音接口改为 AUDIO_LOAD/AUDIO_SCORE/AUDIO_UNLOAD。M6：AUDIO_SCORE 返回 INT。
         // M7：合入 SSA 全局提升修复，使旧音频分支的编译缓存失效。
-        return $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=7";
+        // M9：统一为完整操作数的执行计划，旧寄存器上限错误缓存失效。
+        // M10：ECM1 类型表字段大小不再截断，失效此前可写入但有损的缓存。
+        return $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=10";
     }
 }
 
@@ -185,6 +192,7 @@ public sealed class Compilation
             image,
             project.Artifacts,
             project.MainTree,
-            project.NativeSymbols);
+            project.NativeSymbols,
+            project.ModuleSources);
     }
 }

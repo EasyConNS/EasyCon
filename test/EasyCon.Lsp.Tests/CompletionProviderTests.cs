@@ -67,6 +67,13 @@ public class CompletionProviderTests
     }
 
     [Test]
+    public void GetCompletions_OmitsRuntimeValueSyscalls()
+    {
+        IEnumerable<string> labels = CompletionProvider.GetCompletions(null).Items.Select(item => item.Label);
+        Assert.That(labels, Does.Not.Contain("APP").And.Not.Contain("TIME"));
+    }
+
+    [Test]
     public void GetCompletions_FiltersByPrefix()
     {
         var completions = CompletionProvider.GetCompletions(null, "WH");

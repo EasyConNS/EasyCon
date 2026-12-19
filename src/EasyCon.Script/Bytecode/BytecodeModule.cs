@@ -145,7 +145,7 @@ public sealed class EcsExport
 /// </summary>
 public sealed class ModuleArtifact
 {
-    /// <summary>缓存读出完整性自检（disk/process 两条 TryLoad 路径共享）：
+    /// <summary>磁盘缓存读出完整性自检：
     /// 接口区存在且接口哈希与内容自洽；损坏/被篡改 → false（调用方按未命中重编）。</summary>
     public bool IntegrityCheck()
         => Interface is { } iface && iface.InterfaceHash == InterfaceHasher.Compute(iface);
@@ -177,7 +177,7 @@ public sealed class ModuleArtifact
 }
 
 /// <summary>
-/// 链接后可执行镜像（ECX 的内存表示），纯 C 虚拟机的唯一输入。
+/// 链接后可执行计划，PC 解释器直接消费。符合单片机编码约束的计划可投影为 ECX。
 /// </summary>
 public sealed class EcxImage
 {
@@ -209,7 +209,13 @@ public sealed class EcxImage
 /// <summary>编码/链接诊断。</summary>
 public readonly record struct BytecodeDiagnostic(string Message, string? Function, int Instruction)
 {
-    public override string ToString() => Function == null ? Message : $"{Function}+{Instruction}: {Message}";
+    /// <summary>编码诊断关联的函数。Instruction 为负时，诊断针对整个函数。</summary>
+    public EcsFunction? FunctionContext { get; init; }
+
+    /// <summary>类型表编码诊断关联的结构体声明名。</summary>
+    public string? StructName { get; init; }
+
+    public override string ToString() => Function == null || Instruction < 0 ? Message : $"{Function}+{Instruction}: {Message}";
 }
 
 /// <summary>编码失败异常。</summary>

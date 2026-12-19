@@ -10,7 +10,8 @@ namespace EasyCon.Script.Modules;
 internal sealed class ModuleNode
 {
     public required string Name;
-    public required string Source;
+    public required SourceText Text;
+    public string Source => Text.ToString();
     /// <summary>语法树（惰性）：仅缓存未命中/主模块才 parse——缓存命中路径只读 .eci/.ecm
     /// 接口区（图构建经 Lexer 令牌扫描 IMPORT，不对依赖全量 parse；接口预提取走 .eci）。</summary>
     public SyntaxTree? Tree;
@@ -71,7 +72,7 @@ internal static class ModuleGraphBuilder
 
         ModuleNode AddEmbedded(string name, string source)
         {
-            var node = new ModuleNode { Name = name, Source = source, Tree = null, Path = "" };
+            var node = new ModuleNode { Name = name, Text = SourceText.From(source, name + ".ecs"), Path = "" };
             nodes[name] = node;
             return node;
         }
@@ -83,7 +84,7 @@ internal static class ModuleGraphBuilder
         var mainNode = new ModuleNode
         {
             Name = ProjectCompiler.MainModule,
-            Source = mainTree.Text.ToString(),
+            Text = mainTree.Text,
             Tree = mainTree,
             Path = mainPath,
             ImportBase = scriptDir,
@@ -239,11 +240,10 @@ internal static class ModuleGraphBuilder
             diagnostics.ReportModuleNameConflict(location, moduleName, importPath);
             return null;
         }
-        var depSource = File.ReadAllText(importPath);
         var depNode = new ModuleNode
         {
             Name = moduleName,
-            Source = depSource,
+            Text = SourceText.From(File.ReadAllText(importPath), importPath),
             Tree = null,
             Path = importPath,
             ImportBase = Path.GetDirectoryName(importPath),
@@ -305,8 +305,7 @@ internal static class ModuleGraphBuilder
                 .Select(i => (Path.GetFullPath(i.FullFileName), i.Location))
                 .ToList();
 
-        var sourceText = SourceText.From(node.Source, node.Path.Length > 0 ? node.Path : node.Name + ".ecs");
-        var tokens = SyntaxTree.ParseTokens(sourceText, node.ImportBase);
+        var tokens = SyntaxTree.ParseTokens(node.Text, node.ImportBase);
         var initPath = node.ImportBase;
         var result = new List<(string, TextLocation)>();
         for (int i = 0; i < tokens.Length; i++)
