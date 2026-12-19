@@ -34,12 +34,8 @@ ci\windows-x64.bat
 ```
 
 ```bash
-# Python 画布前端（frontend/，uv 管理：pyproject.toml + uv.lock，src/ 布局）
-# 离线自检（43 项）；加 --backend 追加真后端端到端检查（48 项）
+# Flow 开发暂停；GUI 不启动接口，CLI 不注册 flow/serve。仅保留离线自检。
 cd frontend && uv run easycon-flow --self-test
-cd frontend && uv run easycon-flow --self-test --backend http://127.0.0.1:19391
-# 无头 UI 冒烟（建窗/载图/跑图/试跑节点；需要后端在跑）
-QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://127.0.0.1:19391
 ```
 
 **Solution file** is `EasyCon2.slnx` (XML-based MSBuild solution, .NET 10+). Not `.sln`.
@@ -49,8 +45,9 @@ QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://
 | Directory | Role |
 |---|---|
 | `src/EasyCon.Core` | **Composition root** + capability model (`Capabilities/`: CapabilitySet + IPadInput/IConsoleIo/IFileSystem/ICaptureSource/IVisionService/IOcrService/IInference/IEnvironment) + host assembler (`Hosting/`: ScriptHostAssembler/ScriptCompileProfiles) + script engine surface (`Script/`: IScriptEngine/IScriptSession) + execution bridge (`Runner/`: EcxVm) + config (`Config/`: ConfigManager) + node-graph orchestration (`Flow/`: FlowGraph/FlowNodeCatalog/FlowNodeRuntime/FlowExecutor/FlowServiceState/FlowServiceHttp/FlowServiceTools — spec in `docs/Flow.md`) + LLM client (`LLM/`) |
-| `src/EasyCon.Device` | Hardware device communication (serial); zero project references |
-| `src/EasyCon.Capture` | Screen/image capture; vision matching; OCR engine cache |
+| `src/EasyCon.Core/Maa` | Maa runtime initialization, controller and recognition sessions, host run coordination |
+| `src/EasyCon.Device` | Serial and bridge connection providers, HID queue; zero project references |
+| `src/EasyCon.Capture` | Image and audio capture, vision matching, OCR; references EzTesseract |
 | `src/EasyCon.Script` | ECS script parser, binder, SSA, bytecode compiler/linker, CLI-side interpreter; zero project references |
 | `src/EasyCon.Vm` | Native C VM (`native/ecs-vm`, C99) executing .ecx bytecode on MCU. **Not in `EasyCon2.slnx`** — built by `ci/build-vm.sh` and on the fly by `test/EasyCon.Tests/Support/CvmRunner.cs` |
 | `src/EzTesseract` | OCR (hand-written Tesseract/Leptonica bindings); zero project references |
@@ -60,7 +57,8 @@ QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://
 | `src/EasyCon2.UI.Common` | Legacy resx resources only (see "Layering" below — mostly vestigial) |
 | `test/EasyCon.Tests` | Core/Script tests (NUnit), includes C VM ↔ C# interpreter cross-validation |
 | `test/EasyCon.Lsp.Tests` | LSP tests |
-| `test/EasyCon.SDLInput.Tests` | Input→HID mapping tests (fake device connection) |
+| `test/EasyCon.Device.Tests` | Device connection providers, protocols and queue tests |
+| `test/EasyCon.SDLInput.Tests` | Input→HID tests use fake connections but MaaControllerSession still initializes Maa and writes to local app data |
 | `test/EasyCon2.Avalonia.Core.Tests` | Agent/MCP/LSP-client/script-service tests |
 | `test/EasyCon2.Avalonia.UiTests` | Headless Avalonia render tests |
 | `tools/OpenCvDnnDemo` | OpenCvSharp5 DNN experiment (in slnx under `/Demo/`) |
@@ -71,22 +69,19 @@ QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://
 The layering does **not** match the "Core is the bottom layer" reading of its name. The real graph is:
 
 ```
-EasyCon.Script   EasyCon.Device   EasyCon.Capture ──► EzTesseract     (leaf libraries, zero refs)
-      ▲               ▲                  ▲
-      └───────────────┴──────────────────┘
-                      │
-                EasyCon.Core            ← capability PORTS + COMPOSITION ROOT
-                      ▲
-      ┌───────────────┼──────────────────┐
-EasyCon.SDLInput   EasyCon.Lsp   EasyCon2.Avalonia
-EasyCon2.CLI ──► EasyCon.Core + EasyCon.Lsp
+EasyCon2.Avalonia → Core + Lsp + SDLInput + UI.Common
+EasyCon2.CLI      → Core + Lsp
+EasyCon.SDLInput  → Core + Device
+EasyCon.Lsp       → Script
+EasyCon.Core      → Script + Device + Capture
+EasyCon.Capture   → EzTesseract
 ```
 
 Rules to respect when changing code:
 
 - **`EasyCon.Core` is the composition root**, not a leaf: it references Script/Device/Capture and pulls
   OpenCV/Tesseract through them. Do not add a project reference *to* Core from Script/Device/Capture/EzTesseract —
-  those four must stay zero-reference leaves.
+  keep Script, Device and EzTesseract free of project references. Capture depends only on EzTesseract.
 - **Never construct `CapabilitySet` outside `Hosting/ScriptHostAssembler`.** Hosts (GUI/CLI) supply only
   "raw material" (`ScriptHostContext`: pad, frame/ROI/label delegates, console, args); the assembler owns
   adapter wrapping, defaults (Environment/Files/OCR/DNN) and resource teardown (`CapabilityLease`).
@@ -127,7 +122,7 @@ Rules to respect when changing code:
 - **No final newline** (`insert_final_newline = false`) — unusual, don't "fix" it
 - **Private fields**: `_camelCase` prefix
 - **Explicit types**: `csharp_style_var_* = false` — prefer explicit types over `var`
-- **Nullable enabled** solution-wide
+- **Nullable**: shared `warnings` transition in `Directory.Packages.props` (warnings on, annotations off by default). File-level `#nullable` directives take precedence.
 - **No `this.` qualification** for fields/properties/methods
 - **Braces**: Allman style (`csharp_new_line_before_open_brace = all`)
 - **Unused parameters**: `all` severity (will flag as suggestion)
@@ -150,7 +145,7 @@ The Avalonia GUI (`EasyCon2.Avalonia`) follows MVVM:
 ## Testing
 
 - **Framework**: NUnit (NOT xUnit or MSTest)
-- Test projects: `EasyCon.Tests`, `EasyCon.Lsp.Tests`, `EasyCon.SDLInput.Tests`, `EasyCon2.Avalonia.Core.Tests`, `EasyCon2.Avalonia.UiTests`
+- Test projects: `EasyCon.Tests`, `EasyCon.Device.Tests`, `EasyCon.Lsp.Tests`, `EasyCon.SDLInput.Tests`, `EasyCon2.Avalonia.Core.Tests`, `EasyCon2.Avalonia.UiTests`
 - Use `[Test]` attribute, not `[Fact]`
 
 ### Fake device connection (no-hardware device tests)

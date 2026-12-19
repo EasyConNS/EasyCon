@@ -5,8 +5,6 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using EasyCon.Capture;
 using EasyCon.Capture.Audio;
-using EasyCon.Core;
-using EasyCon.Core.Capabilities;
 using EasyCon.Core.Config;
 using EasyCon.Core.Notifications;
 using EasyCon2.Avalonia.AlertConfig;
@@ -115,7 +113,7 @@ public partial class App : Application
             // 预热按键映射窗口所需的资源（Icons.json / 控制器 SVG），避免首次打开时延迟闪现
             UiPreloader.Warmup();
 
-            StartLoopbackServices(mainWindowViewModel, deviceService, captureService);
+            StartMcpServer(mainWindowViewModel);
             WireExitCleanup(desktop, controllerService, captureService, deviceService, audioSource, audioHistory, alertService, logService, maaHost);
         }
         base.OnFrameworkInitializationCompleted();
@@ -177,19 +175,6 @@ public partial class App : Application
         windowService.Register(WindowKeys.ScriptSyntax, WindowService.BuildScriptSyntaxWindow);
     }
 
-    /// <summary>MCP Server 与 Flow 服务：GUI 启动即后台监听的两个 loopback 端点。</summary>
-    private static void StartLoopbackServices(MainWindowViewModel mainWindowViewModel, DeviceService deviceService, CaptureService captureService)
-    {
-        // MCP Server：GUI 启动即后台监听 loopback /mcp，任意外部 agent 可驱动
-        // （端口可用环境变量 EC_MCP_PORT 覆盖；设为 0 关闭）。危险工具不导出（fail-closed）。
-        StartMcpServer(mainWindowViewModel);
-
-        // Flow 服务：与 MCP 并排的第二个 loopback 端点（前端画布/外部工具的 HTTP 后端），
-        // 同时把 FlowServiceTools 注册进 GUI 的 agent 工具注册中心（agent 与画布能力对等）。
-        // 设备经桥接入监控页实例：画布/agent 的 flow_* 工具与 GUI 操作同一实例。
-        StartFlowService(deviceService, captureService, mainWindowViewModel);
-    }
-
     /// <summary>关窗清理：desktop.Exit 单一清理入口，服务释放统一在此（带防御）。</summary>
     private static void WireExitCleanup(IClassicDesktopStyleApplicationLifetime desktop, IControllerService controllerService, CaptureService captureService, DeviceService deviceService, IAudioCaptureSource audioSource, AudioHistoryBuffer audioHistory, AlertService alertService, CoreLogService logService, EasyCon.Core.Maa.MaaHostSession maaHost)
     {
@@ -203,9 +188,7 @@ public partial class App : Application
             try { deviceService.Dispose(); } catch { }
 #pragma warning disable VSTHRD002 // Exit 事件为同步签名：只能限时(2s)同步等待异步服务收尾
             try { _mcpHttpServer?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch { }
-            try { _flowHttp?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch { }
 #pragma warning restore VSTHRD002
-            try { _flowState?.Dispose(); } catch { }
             try { maaHost.Dispose(); } catch { }
             logService.Dispose();
             EasyCon.Core.Logging.CoreLog.Sink = null;
@@ -213,8 +196,6 @@ public partial class App : Application
     }
 
     private static EasyCon.Core.LLM.Agent.Mcp.McpHttpServer? _mcpHttpServer;
-    private static EasyCon.Core.Flow.FlowServiceState? _flowState;
-    private static EasyCon.Core.Flow.FlowServiceHttp? _flowHttp;
 
     /// <summary>
     /// 虚拟手柄适配器：把"脚本是否运行中"桥接给 VPad 覆盖层。原为 ControllerService
@@ -226,71 +207,7 @@ public partial class App : Application
         public Color CurrentLight => Colors.White;
     }
 
-    /// <summary>
-    /// Flow 编排服务（HTTP，loopback）：前端 Python 画布与外部工具的后端。
-    /// 端口由 <c>EC_FLOW_PORT</c> 覆盖（默认 19391，0 = 关闭）。
-    ///
-    /// <para>
-    /// 设备桥接：画布/agent 的 flow_* 设备工具经 <see cref="EasyCon.Core.Flow.FlowDeviceBridge"/>
-    /// 直接驱动 GUI 监控页持有的采集源/单片机实例——画布、agent（flow_*、get_frame）与 GUI
-    /// 是同一实例，连接状态实时一致，一块采集卡/串口只开一次。
-    /// </para>
-    /// </summary>
-    private static void StartFlowService(DeviceService deviceService, CaptureService captureService, MainWindowViewModel mainWindowViewModel)
-    {
-        var port = int.TryParse(Environment.GetEnvironmentVariable("EC_FLOW_PORT"), out var p) ? p : 19391;
-        if (port <= 0)
-        {
-            EasyCon.Core.Logging.CoreLog.Info("[FlowService] EC_FLOW_PORT<=0，已禁用 HTTP Flow 服务");
-            return;
-        }
-
-        // 桥接 GUI 监控页的设备实例（DisconnectVideo 阻塞等待采集循环退出，勿在 UI 线程调用）
-        _flowState = new EasyCon.Core.Flow.FlowServiceState(new EasyCon.Core.Flow.FlowDeviceBridge
-        {
-            Controller = deviceService.GetDevice(),
-            Frames = captureService.FrameHub,
-            GetVideoSources = captureService.GetSourceDescriptors,
-            IsVideoConnected = () => captureService.IsConnected,
-            ConnectVideo = index => captureService.TryConnect(index)
-                ? null
-                : $"视频源打开失败: [{index}]",
-#pragma warning disable VSTHRD002 // 桥接委托为同步签名：断开必须等采集循环退出（见上注释）
-            DisconnectVideo = () => captureService.DisconnectAsync().GetAwaiter().GetResult(),
-#pragma warning restore VSTHRD002
-            GetFrameStore = () => captureService.GetFrameStore(),
-            IsMcuConnected = () => deviceService.IsConnected,
-            ConnectMcu = port => deviceService.TryConnect(port)
-                ? null
-                : $"单片机连接失败: {port}",
-            DisconnectMcu = () => deviceService.Disconnect(),
-            GetPad = () => deviceService.IsConnected
-                ? new PadInputAdapter(new GamePadAdapter(deviceService.GetDevice(), highResolution: false))
-                : null,
-        });
-
-        // 与 MCP 共用同一注册中心：GUI 内的 agent 也能用画布那套设备/图工具
-        var registry = mainWindowViewModel.AiAgent.SharedTools;
-        if (registry is not null)
-            EasyCon.Core.Flow.FlowServiceTools.RegisterAll(registry, _flowState);
-        else
-            EasyCon.Core.Logging.CoreLog.Info("[FlowService] 无工具注册中心，未注册 flow_* 工具");
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                _flowHttp = new EasyCon.Core.Flow.FlowServiceHttp(_flowState, port);
-                await _flowHttp.StartAsync(CancellationToken.None);
-                EasyCon.Core.Logging.CoreLog.Info($"[FlowService] 已监听 {_flowHttp.Url}（画布后端）");
-            }
-            catch (Exception ex)
-            {
-                EasyCon.Core.Logging.CoreLog.Error($"[FlowService] 启动失败（端口 {port}）: {ex.Message}");
-            }
-        });
-    }
-
+    /// <summary>GUI 启动时监听本机 /mcp；EC_MCP_PORT 设为 0 可关闭。</summary>
     private static void StartMcpServer(MainWindowViewModel mainWindowViewModel)
     {
         var port = int.TryParse(Environment.GetEnvironmentVariable("EC_MCP_PORT"), out var p) ? p : 19390;

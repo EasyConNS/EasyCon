@@ -1,6 +1,7 @@
 # Flow — 编排图（节点式流程）规范
 
-> **定位**：EasyCon PC 侧节点编排系统的**现状规范**——`*.flow.json` 图格式、节点目录与语义、
+> **暂停开发，入口已停用**：GUI 不启动 HTTP 接口、不注册 Flow 工具；CLI 不注册 `flow` 和 `serve`。下文仅记录保留的实现，不代表当前可用入口。
+> **定位**：EasyCon PC 侧节点编排系统——`*.flow.json` 图格式、节点目录与语义、
 > 执行模型（看门狗 / 计时 / 停止 / 慢感知）、HTTP 与 MCP 接口、Python 画布前端。
 > 权威源：`src/EasyCon.Core/Flow/`（`FlowGraph` / `FlowNodeCatalog` / `FlowNodeRuntime` /
 > `FlowExecutor` / `FlowServiceState` / `FlowServiceHttp` / `FlowServiceTools`）与
@@ -158,11 +159,11 @@ FlowExecutor.Run(token)
 | 机制 | 行为 |
 |---|---|
 | 看门狗（步数） | `steps >= min(maxSteps, 100000)` → `WatchdogTriggered`，事件 `watchdog maxSteps` |
-| 看门狗（时长） | `elapsed >= timeoutSec` → `WatchdogTriggered`，事件 `watchdog timeout` |
-| 停止 | 外部 `CancellationToken`；`wait` / 等待新帧 / `pad.*` 间隔都用 `token.WaitHandle.WaitOne`，可被立即打断 |
+| 看门狗（时长） | 仅在每步开始前检查 `elapsed >= timeoutSec`；末节点超时仍可能正常结束 |
+| 停止 | 协作式取消；`WaitOne` 可提前返回，但末节点可能未再次检查令牌 |
 | 出错 | 记录 `Error` + `ErrorNodeId`，事件 `error <id> <msg>`，整图停止（不做隐式重试） |
-| 报告 | `Steps` / `TotalMs` / `Records[nodeId]`（含 `LastOutputs`，供 `/api/flow/status` 与试跑回传） |
-| 事件流 | `ConcurrentQueue<string>`，服务轮询取快照，前端据此高亮与显示计时 |
+| 报告 | `Run` 返回后才赋给运行句柄；状态接口不包含 `LastOutputs`，取消时可能无报告 |
+| 事件流 | 报告内的 `ConcurrentQueue<string>`；运行期间轮询状态取不到实时事件 |
 
 ### 3.1 慢感知（`slow`）
 
@@ -193,13 +194,13 @@ FlowExecutor.Run(token)
   （`compare` 这类条件节点只有出口、没有数据输出）。
 - **只读边界**：actuation 层（`pad.*` / `script.run`）直接拒绝；并且 `ExecuteGuard`
   会拦下**经数据入边间接到达**的 actuation 节点（只校验目标节点的层是不够的）。
-- 超时 15 秒；引擎每次试跑单独构建并释放（服务侧 OCR 引擎是共享的，按借用语义传入）。
+- 试跑默认 15 秒后请求协作式取消，不保证强制中断；服务侧 OCR 按借用语义传入。
 
 ---
 
 ## 4. HTTP API（loopback，无鉴权）
 
-默认端口 **19391**；GUI 内嵌服务用 `EC_FLOW_PORT` 覆盖（0 = 关闭）；CLI 用 `serve --port`。
+历史默认端口 **19391**。当前 GUI 不监听该端口，`EC_FLOW_PORT` 不再生效。
 绑定 `127.0.0.1`，不要暴露到外网。
 
 | 方法 | 路径 | 说明 |
@@ -234,8 +235,7 @@ FlowExecutor.Run(token)
 | `flow_control` | 否 | `action=status｜stop` |
 | `flow_node_run` | 否 | 单节点试跑（actuation 层被拒 → 天然只读） |
 
-GUI 启动时把 Flow 服务与这些工具一并装配进 GUI 的共享注册中心；MCP 端点仍按 fail-closed 过滤
-需要确认的工具（`flow_device_connect` / `flow_run` 默认不导出）。
+上述工具定义保留，当前宿主不注册它们。
 
 ---
 
@@ -250,26 +250,7 @@ GUI 启动时把 Flow 服务与这些工具一并装配进 GUI 的共享注册�
 - **采集源**：`FrameStoreCaptureSource`（最新帧 + 单调 `FrameIndex`）——`waitForNew` 与
   `slow.everyFrames` 依赖帧号。旧的委托适配 `DelegateCaptureSource` 不提供帧号，并把
   「采集卡检查异常」等哨兵字符串归一为 `null`（避免被当成 Base64 图像）。
-- **设备持有**：设备实例单一持有。GUI 宿主下 `FlowServiceState` 经设备桥
-  （`FlowDeviceBridge`，纯委托集）直接驱动 GUI 监控页持有的采集卡/单片机实例——
-  画布（`/api/device/*`）、agent（`flow_*` 工具、`get_frame`）与 GUI 面板是**同一实例**，
-  连接状态实时一致，一块采集卡/串口只开一次；视频源 `api` 参数在桥接下不生效
-  （后端由 GUI 的 CaptureType 配置决定），`mock` 单片机两种模式下都由状态自持。
-  独立宿主（CLI `serve`）不传桥，由 `FlowServiceState` 自己持有连接。
-
-### 5.1 命令行
-
-```bash
-# 跑图（无 UI）：--port mock 虚拟手柄，--video -1 不接采集源
-dotnet run --project src/EasyCon2.CLI -- flow examples/battle.flow.json --port mock --video -1
-dotnet run --project src/EasyCon2.CLI -- flow x.flow.json --max-steps 500 --timeout-sec 60
-
-# 起服务（画布/外部工具的后端）
-dotnet run --project src/EasyCon2.CLI -- serve --port 19391
-```
-
-`flow` 子命令走装配器，因此 **OCR 默认可用（tesseract）**；`serve`/GUI 的服务侧 OCR 默认 `none`，
-需要 `POST /api/options` 显式开启（避免无人值守服务悄悄加载模型）。
+- **设备持有**：`FlowServiceState` 支持通过 `FlowDeviceBridge` 借用宿主设备，或自行持有连接。当前 GUI 不装配该服务。
 
 ---
 

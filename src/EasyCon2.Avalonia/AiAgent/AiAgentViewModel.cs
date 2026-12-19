@@ -34,7 +34,7 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
     private readonly Action<string>? _diagLog;
 
     /// <summary>
-    /// 本实例的工具注册中心，供 MCP Server / Flow 服务导出（App 启动时从
+    /// 本实例的工具注册中心，供 MCP Server 导出（App 启动时从
     /// MainWindowViewModel 读取一次）。工具的动态增删（MCP 客户端工具集变化）
     /// 不影响已导出引用，导出侧以快照语义工作。
     /// </summary>

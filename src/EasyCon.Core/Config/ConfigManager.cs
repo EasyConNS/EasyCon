@@ -119,19 +119,25 @@ public static partial class ConfigManager
         }
     }
 
-    /// <summary>按路径加锁：并发保存同一配置时串行化共享的 .tmp 临时文件与 Move 替换。</summary>
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> SaveLocks = new();
+    private static void Save<T>(string path, T data) =>
+        WriteAtomic(path, JsonSerializer.Serialize(data, _jsonOptions), overwrite: true);
 
-    private static void Save<T>(string path, T data)
+    private static void WriteAtomic(string path, string json, bool overwrite)
     {
-        // 原子写：先写临时文件再替换，进程崩溃/断电不会留下截断的配置。
-        // 后台线程（如 ControllerService）与 UI 线程可能并发保存同一配置，
-        // 无锁时会在同一个 .tmp 上交错，后完成的 Move 抛 FileNotFoundException。
-        lock (SaveLocks.GetOrAdd(path, _ => new object()))
+        // 同目录发布，GUI 和 CLI 并发保存也不共享临时文件。
+        string temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            var tmp = $"{path}.tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(data, _jsonOptions));
-            File.Move(tmp, path, overwrite: true);
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite);
+        }
+        catch
+        {
+            // 清理失败不能掩盖原始写入异常。
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
         }
     }
 
@@ -140,9 +146,11 @@ public static partial class ConfigManager
     {
         try
         {
-            var tmp = $"{path}.tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, path, overwrite: true);
+            WriteAtomic(path, json, overwrite: false);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // 首次加载期间已有其他调用者创建配置，保留其内容。
         }
         catch (Exception ex)
         {

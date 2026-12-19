@@ -20,7 +20,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [Framework.md](Framework.md) | 分层依赖图、组合根规则（能力装配/编译档位唯一落点）、三条主链路、已知短板 |
+| [Framework.md](Framework.md) | 工程依赖图、宿主能力装配与资源所有权、统一编译、桌面执行和单片机导出 |
 | [Pipeline.md](Pipeline.md) | 源码 → EcxImage 统一编译链路、链接期行为、单一事实源落点表 |
 | [ModuleImportRules.md](ModuleImportRules.md) | 模块导入规则 R1–R5/R7、自动边收敛、编译序与常见误区 |
 | [ModuleSystem.md](ModuleSystem.md) | 接口式独立编译、Merkle 缓存键、接口完备性清单、缓存 GC |

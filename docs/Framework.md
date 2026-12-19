@@ -1,159 +1,61 @@
 # 系统架构设计
 
-> 本文是**现状**架构说明，描述代码里真实成立的分层与职责。改架构先改本文。
-> 编译链路细节见 [Pipeline.md](Pipeline.md)，模块系统见 [ModuleSystem.md](ModuleSystem.md)，
-> 双端语义以对拍测试为准（`test/EasyCon.Tests/Bytecode/`），
-> MCU 产物下发见 [McuBytecodeDelivery.md](McuBytecodeDelivery.md)。
+## 1. 入口与技术栈
 
-## 1. 定位与技术栈
+EasyCon 使用 ECS 脚本编排 Nintendo Switch 自动化任务。桌面宿主基于 .NET 10，入口为 [Avalonia GUI](../src/EasyCon2.Avalonia/App.axaml.cs) 和 [ezcon CLI](../src/EasyCon2.CLI/Program.cs)。桌面使用 C# 解释器，单片机使用独立构建的 C99 VM。
 
-伊机控 EasyCon 是 Nintendo Switch 自动化工具：串口单片机充当虚拟手柄、采集卡/摄像头提供画面、
-自研 ECS 脚本语言编排流程，另有一个内置 AI Agent 可读写脚本与驱动运行。
+## 2. 工程依赖
 
-- .NET 10.0 / C#（`LangVersion=preview`）、Avalonia 12 跨平台 GUI
-- OpenCV 5（OpenCvSharp5）视觉匹配、自研 Tesseract 绑定 OCR、可选 ONNX 推理
-- 自研编译器 + 字节码 + 双端解释器（桌面 C# / 单片机 C99）
-- 集中包管理（`Directory.Packages.props`）、NUnit 测试
-
-**入口**：`src/EasyCon2.Avalonia`（GUI）、`src/EasyCon2.CLI`（`ezcon` 命令行）。
-
-## 2. 分层与依赖方向（真实图）
+下图只列生产工程的直接 `ProjectReference`，箭头从使用方指向被引用方，不表示运行时数据流。
 
 ```mermaid
 graph TD
-    subgraph 叶子库["叶子库（零 ProjectReference，可独立测试）"]
-        SCRIPT[EasyCon.Script<br/>编译器 + 字节码 + C# 解释器]
-        DEVICE[EasyCon.Device<br/>串口 + HID 报文]
-        EZT[EzTesseract<br/>Tesseract/Leptonica 绑定]
-        CAPTURE[EasyCon.Capture<br/>采集 + 视觉 + OCR 缓存]
-    end
-    CORE["EasyCon.Core<br/>能力端口 + 组合根 + 执行桥"]
-    SDL[EasyCon.SDLInput]
-    LSP[EasyCon.Lsp]
-    ACORE[EasyCon2.Avalonia.Core<br/>纯 VM/逻辑层]
-    APP[EasyCon2.Avalonia<br/>GUI 宿主]
-    CLI[EasyCon2.CLI]
-
-    CAPTURE --> EZT
-    CORE --> SCRIPT & DEVICE & CAPTURE
-    SDL --> CORE & DEVICE
-    LSP --> SCRIPT
-    ACORE --> CORE & LSP
-    APP --> CORE & ACORE & SDL
-    CLI --> CORE & LSP
+    APP[EasyCon2.Avalonia] --> CORE[EasyCon.Core] & SDL[EasyCon.SDLInput] & LSP[EasyCon.Lsp] & UI[EasyCon2.UI.Common]
+    CLI[EasyCon2.CLI] --> CORE & LSP
+    SDL --> CORE & DEVICE[EasyCon.Device]
+    LSP --> SCRIPT[EasyCon.Script]
+    CORE --> SCRIPT & DEVICE & CAPTURE[EasyCon.Capture]
+    CAPTURE --> EZT[EzTesseract]
 ```
 
-**不存在工程级循环依赖**：`EasyCon.Script` / `EasyCon.Device` / `EasyCon.Capture` / `EzTesseract`
-四个叶子库内部 `grep EasyCon.Core` 零命中。
+`EasyCon.Core` 是**能力端口与组合根**，不是供所有项目引用的底层库。Script、Device 和 EzTesseract 没有项目引用；Capture 只引用 EzTesseract。这四个工程都不反向引用 Core。LSP 只依赖 Script，不需要加载设备和视觉运行环境。
 
-### 2.1 `EasyCon.Core` 是组合根，不是底层
+## 3. 模块职责
 
-这是最容易读错的一处：`EasyCon.Core` 名字像"核心抽象层"，实际是**能力端口 + 组合根**的混合体。
-
-- 它**向上**被 SDLInput / Lsp / Avalonia.Core / CLI 依赖；
-- 它**向下**引用 Script / Device / Capture 三个实现库，从而把 OpenCV、Tesseract 拉进自己的依赖闭包。
-
-因此：
-
-| 规则 | 原因 |
+| 工程 | 职责 |
 |---|---|
-| 不得从 Script/Device/Capture/EzTesseract 反向引用 Core | 保持四个叶子库零依赖，可独立编译与差分测试 |
-| 不得在 `Hosting/ScriptHostAssembler` 之外构造 `CapabilitySet` | 装配规则只能有一处（见 §5.1） |
-| 不得手写 `CompileOptions` 字面量 | 档位语义集中在 `Hosting/ScriptCompileProfiles`（见 §5.2） |
-| 新增能力端口时同步更新 `CapabilitySet` 与装配器 | 端口与装配必须一起演化 |
+| `EasyCon.Script` | 解析与绑定、SSA 优化、模块编译与缓存、链接、C# 解释器和 ECX1 编码 |
+| `EasyCon.Device` | [串口与桥接协议](DeviceConnections.md)、HID 报文、发送队列与节流 |
+| `EasyCon.Capture`、`EzTesseract` | 前者管理采集、帧租约、OpenCV 视觉处理和 OCR 引擎缓存；后者提供 Tesseract/Leptonica 绑定 |
+| `EasyCon.Core` | [脚本宿主与执行桥](../src/EasyCon.Core/README.md)、Maa 运行协调、节点编排、配置、Agent 与 MCP |
+| `EasyCon.SDLInput` | SDL3 事件循环、键盘与手柄映射 |
+| `EasyCon.Lsp` | ECS 诊断、补全、悬停、定义跳转和文档符号 |
+| `EasyCon2.Avalonia` | GUI、编辑器、ViewModel 与平台服务按功能组织；ViewModel 不依赖控件类型是代码约定，不由独立工程强制 |
+| `EasyCon2.UI.Common` | 旧版 resx 资源 |
+| `EasyCon2.CLI` | 项目初始化、运行、编译、模块检查与服务命令 |
+| `EasyCon.Vm` | 单片机解释器与参考宿主；不在 .NET 解决方案内，由 [构建脚本](../ci/build-vm.sh) 或测试侧 `CvmRunner` 构建 |
 
-## 3. 六条架构支柱
+## 4. 宿主装配与资源所有权
 
-1. **能力模型（Ports & Adapters）**：脚本执行面只认 `EasyCon.Core.Capabilities` 的接口
-   （`IPadInput` / `IConsoleIo` / `IHostEnvironment` / `IFileSystem` / `ICaptureSource` /
-   `IVisionService` / `IOcrService` / `IInference`），`null` 表示"该能力不可用"。
-   VM 核（`EcxInterpreter` / `ecs_vm.c`）完全不感知这些类型。
-2. **单一编译链路**：源码 → 模块图 → 逐模块独立编译 → 链接 → `EcxImage`，
-   桌面解释器与单片机 C VM 消费同一镜像（细节见 [Pipeline.md](Pipeline.md)）。
-3. **内容寻址的模块系统**：接口哈希（Merkle 式）决定失效范围，实现体改动不触发下游重编
-   （细节见 [ModuleSystem.md](ModuleSystem.md)）。
-4. **双端语义契约**：C# 解释器与 C VM 的行为逐条锁定在 S-01..S-19，并由 corpus 三方对拍 +
-   结构化 fuzz 保障（对拍测试组，`test/EasyCon.Tests/Bytecode/`）。
-5. **编译器强制的 MVVM 纯度**：`EasyCon2.Avalonia.Core` 零 Avalonia 包引用，
-   ViewModel 一旦引入 Avalonia 类型即编译失败。
-6. **单一事实源落点表**：[Pipeline.md §4](Pipeline.md) 为每条"只该存在一处"的知识指定文件，
-   改对应知识只动一处（指令格式、syscall 编号、内置函数清单、缓存键选项……）。
+GUI 与 CLI 显式组合服务，不依赖 DI 容器。宿主通过 `ScriptHostContext` 提供输入、采集、标签匹配、控制台和参数，由 [ScriptHostAssembler](../src/EasyCon.Core/Hosting/ScriptHostAssembler.cs) 统一装配 `CapabilitySet`，不在各入口复制默认值或适配器逻辑。
 
-## 4. 模块职责
+- 端口为 `null` 表示对应能力不可用。解释器通过 `EcxHost` 回调访问宿主，不依赖 Core 的端口类型。
+- 装配器提供环境、默认文件系统和可关闭的 OCR、推理后端。宿主用 `using` 持有 `CapabilityLease`，运行结束时释放自建或接管的引擎；显式借用的资源仍由原持有者释放。
 
-| 工程 | 职责 | 关键类型 |
-|---|---|---|
-| `EasyCon.Script` | 词法/语法/AST → 绑定/类型检查 → SSA + 优化 → 字节码编码 → 模块编译与缓存 → 链接 → C# 解释器 | `Compilation`、`Binder`、`SsaOptimizer`、`BytecodeEncoder`、`EcxLinker`、`EcxInterpreter`、`ModuleCache` |
-| `EasyCon.Capture` | 采集源枚举与打开、`FrameStore` 租约、模板匹配/边缘检测、OCR 引擎缓存（Tesseract / ONNX 后端） | `FrameStore`/`FrameLease`、`FrameProducer`、`MatchFacts`、`OcrEngineCache` |
-| `EasyCon.Device` | 串口协议（0xA5 帧头、Hello 握手、115200→9600 回退）、HID 报文构建、发送队列与节流、录制、Flash | `IConnection`、`TTLSerialClient`、`NintendoSwitch`、`SwitchReport` |
-| `EzTesseract` | 手写 Tesseract/Leptonica 绑定（`[LibraryImport]` + `DllImportResolver`，为 AOT 与体积只封 12 个入口） | `NativeLoader`、`Engine`、`Page`、`Pix.Image` |
-| `EasyCon.Core` | 能力端口 + 组合根（`Hosting/`）+ 脚本门面（`Script/`）+ 执行桥（`Runner/EcxVm`）+ 配置（`Config/ConfigManager`）+ LLM 客户端（`LLM/`） | `CapabilitySet`、`ScriptHostAssembler`、`ScriptCompileProfiles`、`IScriptEngine`、`EcxVm` |
-| `EasyCon.SDLInput` | SDL3 事件循环（不抢焦点全局键盘）、键盘/手柄 → HID 映射、整表原子替换 | `SdlEventLoop`、`SdlKeyboardInputBinder`、`SdlGamepadMapper` |
-| `EasyCon.Lsp` | ECS 语言服务：补全/悬停/跳转/符号/诊断；只复用 Script 的语法树，不求值不产码 | `EcsLanguageServer`、`DocumentManager`、`Constants` |
-| `EasyCon2.Avalonia.Core` | 纯 VM/逻辑层：脚本服务、日志服务、配置服务、AI Agent 编排、MCP 客户端、标签编辑器、终端、LSP 客户端 | `ScriptService`、`AgentOrchestrator`、`ToolRegistry`、`McpManager`、`LspClientService` |
-| `EasyCon2.Avalonia` | GUI 宿主：View/控件、平台服务实现（设备/采集/手柄/对话框/窗口/主题）、`VPad/` 虚拟手柄 | `MainWindowViewModel`、`CaptureService`、`DeviceService`、`ControllerService` |
-| `EasyCon2.CLI` | `ezcon`：`init` / `run` / `port` / `video` / `format` / `ir` / `modules` / `compile` / `lsp` / `agent` / `flow` / `maa` / `labels` / `serve` | `Program.cs`、`InitCommand.cs`、`ConsoleOutAdapter` |
-| `EasyCon.Vm`（原生，不在 slnx） | 单片机端字节码解释器 + 参考宿主；由 `ci/build-vm.sh` 与测试侧 `CvmRunner` 构建 | `ecs_vm.c/h`、`ecs_main.c` |
+## 5. 统一编译、执行与导出
 
-## 5. 组合与生命周期
+GUI 和 CLI 使用 [ScriptCompileProfiles.Interactive](../src/EasyCon.Core/Hosting/ScriptCompileProfiles.cs)。源码经模块解析、独立编译和链接生成一个保留完整整数操作数的 `EcxImage` 内存计划。**磁盘缓存与执行目标无关**：默认启用进程缓存，`ezcon compile` 和 `ezcon modules` 另传 `useDiskCache: true` 使用 `obj/`。详见 [编译管线](Pipeline.md) 和 [模块系统](ModuleSystem.md)。
 
-### 5.1 没有 DI 容器，只有显式组合
+### 5.1 桌面执行
 
-全仓无 `IServiceCollection` / `IServiceProvider`。对象图靠构造函数显式传递，装配点只有两个：
+`IScriptEngine.FromSource` 或 `LoadFile` 返回会话。宿主检查 `session.Info` 的诊断和计划后装配能力，调用 `session.Run(token, capabilities)`。`EcxVm` 将能力映射到 `EcxHost`，`EcxInterpreter` 直接执行内存计划，无需先写出或读回 `.ecx`。
 
-- GUI：`src/EasyCon2.Avalonia/App.axaml.cs` 的 `OnFrameworkInitializationCompleted`
-  （日志 → 设备 → 采集 → 脚本 → 手柄 → 对话框/窗口 → `MainWindowViewModel`，退出时统一释放）
-- CLI：`src/EasyCon2.CLI/Program.cs` 各子命令的 `SetAction`
+### 5.2 单片机导出
 
-**唯一的能力装配点是 `EasyCon.Core/Hosting/ScriptHostAssembler`。** 宿主只提供"原料"
-（`ScriptHostContext`：pad、帧/ROI/标签委托、控制台、参数、AppDir），由装配器负责：
+GUI 传入已有编译结果，CLI `compile` 传入源码和路径，二者共用 [EcxExportService.Export](../src/EasyCon.Core/Script/EcxExportService.cs)。导出依次检查：
 
-- 适配器包装（`PadInputAdapter` / `ConsoleIoAdapter` / `DelegateCaptureSource` / `DelegateVisionService`）
-- 默认值（`IHostEnvironment` 恒装配；`IFileSystem` 缺省桌面实现；OCR/DNN 缺省装配但可关）
-- 生命周期（返回 `CapabilityLease`，`Dispose` 释放 OCR 引擎与推理会话）
+1. 编译结果有可用计划且无错误级诊断。
+2. 链接后的计划不依赖仅桌面可用的能力。
+3. [EcsContainer.WriteImage](../src/EasyCon.Script/Bytecode/EcsContainerFormat.cs) 默认检查每函数帧的 255 槽预算，并按 ECX1 格式编码指令。
 
-模块划分见 `Capabilities/`（端口）与 `Hosting/`（组合），二者不可互相渗透。
-
-### 5.2 编译档位
-
-`Hosting/ScriptCompileProfiles` 集中定义缓存策略，宿主不得手写选项。
-（单流化后**没有宽窄两种产物**——原 Desktop/Portable 的格式维度随 `EnablePcWideSlots` 一起删除；
-「能否装进设备」由烧录前容量预检判定。）
-
-| 档位 | 缓存 | 用途 |
-|---|---|---|
-| `Interactive` | 不落盘、现编（进程缓存兜底） | run/编辑器等高频重编路径 |
-| `Distributable` | 启用 `obj/` 内容寻址缓存 | compile/分发产物路径，产物可落 `.ecx` 交 C VM |
-
-## 6. 三条主链路
-
-**脚本执行**：`IScriptEngine.FromSource/LoadFile` → `IScriptSession.Info`（诊断/镜像/符号/KeyAction/NeedIL）
-→ `ScriptHostAssembler.Assemble` → `IScriptSession.Run(token, capabilities)` → `EcxVm.Run`
-→ `EcxInterpreter` → 经 `EcxHost` 委托回调宿主能力。
-
-**设备控制**：`IPadInput` → `GamePadAdapter` → `NintendoSwitch`（30 ms 节流）→ `TTLSerialClient`
-发送队列 → `SwitchReport.GetBytes()` → 串口 → MCU。
-
-**图像识别**：`ICaptureSource`/`FrameDelegate` ← `FrameProducer`/`FrameStore` 租约；
-`IVisionService.MatchLabel` ← `ImgLabel.Search`（模板匹配 / 边缘 / OCR 分支）；帧一律以 Base64 PNG 过接口。
-
-## 7. 已知短板（改相关代码前先读）
-
-| 短板 | 位置 |
-|---|---|
-| MCU 字节码下发链路断裂：GUI 烧录入口抛 `NotImplementedException`（产物可序列化，缺的是入口与传输编排） | [McuBytecodeDelivery.md](McuBytecodeDelivery.md) |
-| GUI 与 CLI 各自维护一份"连接-采集-释放"编排（能力装配已收敛，编排尚未） | `App/Services/*` vs `Program.cs` |
-| 上帝类：`MainWindowViewModel`(1745)、`EcxInterpreter`(1486)、`AgentOrchestrator`(806) | — |
-| 少数 VM 带 Avalonia 渲染类型，位于编译器强制区之外 | `EasyCon2.Avalonia/ViewModels/` |
-| 公共面偏大（Script 126 / Avalonia.Core 93 / Core 84 个 public 类型） | — |
-| AI Agent 工具无审批闸门，`ApiKey` 明文落盘 | `AiAgent/`、`Core/LLM/` |
-| `EasyCon2.UI.Common` 退化为 resx 容器；`ViewLocator` 是死代码 | — |
-
-## 8. 相关文档
-
-- [Pipeline.md](Pipeline.md) — 统一编译链路与单一事实源落点
-- [ModuleSystem.md](ModuleSystem.md) — 接口式独立编译与缓存
-- [VM2.md](VM2.md) — 虚拟机规格（产物容器规格见 `EcsContainer`/链接器测试）
-- [McuBytecodeDelivery.md](McuBytecodeDelivery.md) — MCU 产物编译与烧录方案
-- [Script.md](Script.md) / [Functions.md](Functions.md) — 脚本语言与函数手册
-- `AGENTS.md` — 工程约定与"改代码前必读"的分层规则
+检查失败时返回诊断，不生成可交付字节。桌面执行成功不保证可导出，导出成功也不代表已经烧录。两端语义见 [VM2.md](VM2.md)，设备容量与传输见 [MCU 下发方案](McuBytecodeDelivery.md)。

@@ -230,17 +230,7 @@ public static partial class ConfigManager
                 settings.enabled = item.enable;
                 settings.PrepareSecretForSave();
             }
-            string temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(temporaryPath, JsonSerializer.Serialize(snapshot, _jsonOptions));
-                File.Move(temporaryPath, path, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
-            }
+            Save(path, snapshot);
             foreach (var key in _qqSessions.Keys.Where(key => key.Path == path && !ids.Contains(key.Id)).ToArray())
                 _qqSessions.Remove(key);
             foreach (AlertItem item in snapshot.alerts.Where(item => item.IsQq))

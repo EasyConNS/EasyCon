@@ -10,23 +10,9 @@ EasyCon 编排图（`*.flow.json`）的可视化画布：拖节点、连 exec/�
 
 ---
 
-## 1. 先启动后端（二选一）
+## 1. 后端已停用
 
-```bash
-cd "/path/to/EasyCon"
-
-# A) 只跑服务（画布 / 外部工具的后端）
-dotnet run --project src/EasyCon2.CLI -- serve --port 19391
-
-# B) 启动 GUI：内嵌同一个服务（默认 19391，可用 EC_FLOW_PORT 覆盖，0 = 关闭）
-```
-
-验证：
-
-```bash
-curl -s http://127.0.0.1:19391/api/health
-curl -s http://127.0.0.1:19391/api/nodes | head -c 400
-```
+Flow 暂停开发。GUI 不再启动接口，CLI 不注册 `serve` 和 `flow`。可运行离线自检；下文联网示例仅适用于已有的兼容后端。
 
 ## 2. 启动画布
 

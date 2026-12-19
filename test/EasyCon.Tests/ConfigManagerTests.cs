@@ -165,6 +165,40 @@ public partial class ConfigManagerTests
     }
 
     [Test]
+    public void WriteDefaultTo_PreservesExistingConfig()
+    {
+        ConfigManager.SaveTo(_path, new SampleConfig { Name = "user" });
+        ConfigManager.WriteDefaultTo(_path, "{}");
+
+        Assert.That(ConfigManager.LoadFrom<SampleConfig>(_path).Name, Is.EqualTo("user"));
+        Assert.That(SnapshotDir(), Is.EqualTo(new[] { "sample.json" }));
+    }
+
+    [Test]
+    public void ConcurrentSavesAndDefaults_PublishOneCompleteUserConfig()
+    {
+        Parallel.For(1, 33, i =>
+        {
+            ConfigManager.WriteDefaultTo(_path, "{}");
+            ConfigManager.SaveTo(_path, new SampleConfig { Name = $"user-{i}", Level = i });
+        });
+
+        SampleConfig loaded = ConfigManager.LoadFrom<SampleConfig>(_path);
+        Assert.That(loaded.Level, Is.InRange(1, 32));
+        Assert.That(loaded.Name, Is.EqualTo($"user-{loaded.Level}"));
+        Assert.That(SnapshotDir(), Is.EqualTo(new[] { "sample.json" }));
+    }
+
+    [Test]
+    public void SaveTo_FailedMove_PropagatesErrorAndCleansTempFile()
+    {
+        Directory.CreateDirectory(_path);
+        Assert.That(() => ConfigManager.SaveTo(_path, new SampleConfig()),
+            Throws.InstanceOf<IOException>().Or.InstanceOf<UnauthorizedAccessException>());
+        Assert.That(SnapshotDir(), Is.Empty);
+    }
+
+    [Test]
     public void WriteDefaultTo_UnderMissingDirectory_DoesNotThrow()
     {
         var nested = Path.Combine(_dir, "no", "such", "dir.json");
