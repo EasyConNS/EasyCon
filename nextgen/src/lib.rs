@@ -1,6 +1,7 @@
 //! Raw video and audio acquisition, independent of the desktop UI and orchestration IR.
 
 pub mod audio;
+pub mod ecs_vision;
 mod error;
 pub mod ir;
 pub mod meta;

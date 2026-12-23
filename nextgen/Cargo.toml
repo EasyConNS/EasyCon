@@ -7,7 +7,7 @@ default-run = "easycon-sense"
 
 [workspace]
 resolver = "3"
-members = ["device", "opencv-runtime", "tesseract-runtime", "web-host"]
+members = ["device", "ecs", "ecs-run", "opencv-runtime", "tesseract-runtime", "web-host"]
 
 [features]
 default = []
@@ -17,6 +17,7 @@ ocr-ppocr = []
 [dependencies]
 easycon-opencv-runtime = { path = "opencv-runtime" }
 easycon-device = { path = "device" }
+easycon-ecs-run = { path = "ecs-run" }
 clap = { version = "4", features = ["derive"] }
 cpal = "0.18.2"
 ccap = { package = "ccap-rs", version = "=1.6.0" }

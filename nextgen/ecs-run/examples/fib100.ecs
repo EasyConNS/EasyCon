@@ -1,0 +1,8 @@
+FUNC fib($n:INT, $a:DOUBLE, $b:DOUBLE):DOUBLE
+    IF $n <= 0
+        RETURN $a
+    ENDIF
+    RETURN fib($n - 1, $b, $a + $b)
+ENDFUNC
+$r = fib(100, 0.0, 1.0)
+PRINT $r

@@ -2,7 +2,7 @@
 
 状态：基础原子能力与运行作用域实现中，2026-10-24。独立 Cargo 工作区，库与无界面诊断 CLI 共用核心。
 
-当前实现采集卡／摄像头视频输入（官方 ccap-rs 1.6.0，唯一视频后端）、音频输入设备（CPAL 0.18.2），以及可选的 [图像感知原子能力](vision/README.md)：区域 RGB 统计、显式双图差异、模板匹配／OCR 接口、Tesseract OCR、OpenCV 5 原生 DNN 的 PP-OCR 单行识别。模板匹配和 PP-OCR 复用自有动态桥接，OpenCV 最低主版本为 5，允许升级；PP-OCR 文字检测仍暂缓。桌面／窗口采集、输出设备回环采集不在当前实现内。与现有 .NET 项目没有调用或构建依赖。
+当前实现采集卡／摄像头视频输入（官方 ccap-rs 1.6.0，唯一视频后端）、音频输入设备（CPAL 0.18.2），以及可选的 [图像感知原子能力](vision/README.md)：区域 RGB 统计、显式双图差异、模板匹配／OCR 接口、Tesseract OCR、OpenCV 5 原生 DNN 的 PP-OCR 单行识别。模板匹配和 PP-OCR 复用自有动态桥接，OpenCV 最低主版本为 5，允许升级；PP-OCR 文字检测仍暂缓。桌面／窗口采集、输出设备回环采集不在当前实现内。与现有 .NET 项目没有调用或构建依赖。ECS 脚本前端见 [ecs/](ecs/README.md)：.NET 词法与语法分析的移植（ECX 诊断、可逐项关闭的历史语法开关）；PC 执行消费方见 [ecs-run/](ecs-run/README.md)（TreeWalk 直接解释 AST、PC 视觉端口 `ecs_vision`/`VisionPort`、AST 优化管线 + TRE，MCU 精简字节码 + C99 lean VM，确定性子集双路径差分一致 + 多模块项目 + 能力/预算门禁，M0–M5 软件范围）。
 
 新增 [Vue 3 设备控制台](web/README.md)：选择并预检工作流，显示真实本地路径；独立枚举／连接／断开手柄串口、视频源和音频输入，显示实时视频预览及彩色音频强度柱。`web-host/` 是回环地址上的独立 Rust 宿主，复用原生资源托管，不修改核心原语或 IR 语义。
 
@@ -37,12 +37,15 @@
 | `src/audio.rs` | 输入设备／格式枚举、样本转换、连续窗口订阅与纯 RMS 测量 |
 | `src/error.rs` | 参数、格式、来源变化、缺口、取消和后端错误契约 |
 | `src/vision.rs`、`src/vision/` | 不可变 RGB／ROI、可替换匹配接口与原生 OpenCV >= 5 模板匹配、Tesseract／PP-OCR 单行后端 |
+| `src/ecs_vision.rs` | `easycon-ecs-run` 的 `VisionPort` 桥接（`EcsVision`）：`FRAME`/`ROI`/`OCR`/`@label` 经采集／模板匹配／OCR 原语实现；尚未接入脚本 run 装配 |
 | `src/vision/measure.rs` | 只读区域 RGB 统计、显式双图差异与来源／原图坐标保留 |
 | `src/primitives.rs`、`src/primitives/` | 内建原语目录、类型化单次派发、可 mock 端口与跨后端错误分类 |
 | `src/ir.rs`、`src/ir/` | JSON IR、表达式、类型／作用域校验、效应合并、组合子、流程引用、结构化调度和节点 trace |
 | `src/bin/easycon-ir.rs` | 无硬件 IR 校验与无参执行诊断入口 |
 | `src/project.rs`、`src/project/`、`src/bin/easycon-run.rs` | 项目资源解析、入口预检、视频／匹配／手柄装配、执行与物理资源清理 |
 | `device/` | 通用手柄契约、串口会话、内置 EasyCon／Pokeldn 后端和自动探查 |
+| `ecs/` | ECS 脚本词法与语法前端：分词、AST、`ECX` 诊断，以及逐项可关闭的历史语法开关 |
+| `ecs-run/` | ECS PC TreeWalk 执行 + MCU 精简字节码 C99 lean VM（Rust 参考 VM 已移除）：消费 `ecs` 前端 AST（PC 直接解释 + 视觉端口 + 优化管线/TRE／MCU 编码 ECL2 寄存器式定长 wire + lean VM，确定性子集差分对拍一致）+ 多模块项目 + 能力/预算门禁，M0–M5 软件范围 |
 | `web/`、`web-host/` | Vue 3 设备控制台与独立 Axum 本地宿主，工作流文件选择、设备连接、视频预览和音频电平 |
 | `src/run.rs`、`src/run/` | 运行专用订阅、独占手柄状态租约、清理报告、取消与致命结果裁决 |
 | `src/native_work.rs`、`src/vision/worker.rs` | 有界原生工作线程、取消／join、匹配与 OCR 异步适配 |
