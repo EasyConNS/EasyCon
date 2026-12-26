@@ -1,0 +1,154 @@
+using EasyCon.Server;
+using System.CommandLine;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+
+namespace EasyCon2.CLI;
+
+/// <summary>
+/// serve：启动 EasyCon 后台 server（HTTP + SSE + WebSocket，loopback）。
+/// 前台 UI 通过它管理设备、执行脚本、接收状态事件。
+/// </summary>
+public static class ServeCommand
+{
+    public static Command Create()
+    {
+        var command = new Command("serve", "启动 EasyCon 后台 server（HTTP/SSE/WebSocket，loopback；前台 UI 的后端）");
+        var portOption = new Option<int>("--port")
+        {
+            Description = "监听端口（默认 19391，0 = 自动分配）",
+            DefaultValueFactory = _ => 19391,
+        };
+        var mcpOption = new Option<bool>("--mcp-allow-dangerous")
+        {
+            Description = "允许 MCP 调用需要确认的危险工具",
+            DefaultValueFactory = _ => false,
+        };
+        var parentOption = new Option<int?>("--parent-pid")
+        {
+            Description = "父进程 PID；父进程退出时 server 自动退出",
+        };
+        var ocrOption = new Option<string?>("--ocr-profile")
+        {
+            Description = "OCR 配置档（等同于环境变量 EASYCON_MAA_OCR_PROFILE）",
+        };
+        command.Options.Add(portOption);
+        command.Options.Add(mcpOption);
+        command.Options.Add(parentOption);
+        command.Options.Add(ocrOption);
+        command.SetAction((parseResult, cancellationToken) =>
+            RunAsync(
+                parseResult.GetValue(portOption),
+                parseResult.GetValue(mcpOption),
+                parseResult.GetValue(parentOption),
+                parseResult.GetValue(ocrOption),
+                cancellationToken));
+        return command;
+    }
+
+    private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, int? parentPid, string? ocrProfile, CancellationToken ct)
+    {
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        ConsoleCancelEventHandler onCancel = (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        };
+        Console.CancelKeyPress += onCancel;
+        if (parentPid is > 0)
+        {
+            _ = WatchParentAsync(parentPid.Value, cts);
+        }
+
+        ServerRuntime runtime = new(ocrProfile);
+        int actualPort = port;
+        try
+        {
+            await using ApiHost host = new(runtime, actualPort, mcpAllowDangerous, () => cts.Cancel());
+            await host.StartAsync(cts.Token);
+            if (port == 0)
+            {
+                actualPort = host.Port;
+            }
+            Console.WriteLine($"EasyCon server 已启动: {host.BaseUrl}（MCP: {host.BaseUrl}/mcp）");
+            Console.WriteLine("  GET  /                             运行状态首页");
+            Console.WriteLine("  GET  /api/v1/health                健康检查");
+            Console.WriteLine("  GET  /api/v1/snapshot              状态快照（设备/采集/脚本/选项/日志/告警）");
+            Console.WriteLine("  GET  /api/v1/events                SSE 状态事件（Last-Event-ID 续传）");
+            Console.WriteLine("  GET  /api/v1/devices/mcu/ports     单片机串口列表");
+            Console.WriteLine("  POST /api/v1/devices/mcu/connect   {endpoint}（auto/null = 自动）");
+            Console.WriteLine("  POST /api/v1/devices/mcu/disconnect");
+            Console.WriteLine("  POST /api/v1/devices/mcu/command   原 GUI 设备维护命令（flash/reset 等）");
+            Console.WriteLine("  PUT  /api/v1/devices/mcu/debug     {enabled}");
+            Console.WriteLine("  GET  /api/v1/capture/sources       采集源列表");
+            Console.WriteLine("  POST /api/v1/capture/connect       {sourceId, backend}");
+            Console.WriteLine("  POST /api/v1/capture/disconnect");
+            Console.WriteLine("  GET  /api/v1/capture/stream        MJPEG 实时帧");
+            Console.WriteLine("  POST /api/v1/runs                  运行脚本（项目路径或脚本内容文本）");
+            Console.WriteLine("  GET  /api/v1/runs/current          当前运行状态");
+            Console.WriteLine("  GET  /api/v1/runs?limit=20         最近运行记录");
+            Console.WriteLine("  GET  /api/v1/runs/{runId}          单次运行记录");
+            Console.WriteLine("  POST /api/v1/runs/{runId}/stop     停止运行");
+            Console.WriteLine("  PATCH /api/v1/options              {highResolutionTiming, ocrProfile}");
+            Console.WriteLine("  POST /api/v1/pad/sessions          创建手动输入会话");
+            Console.WriteLine("  DELETE /api/v1/pad/sessions/{id}   结束手动输入会话");
+            Console.WriteLine("  GET  /api/v1/pad/sessions/{id}/ws  手动输入 WebSocket");
+            Console.WriteLine("  POST /api/v1/shutdown              优雅关闭");
+            Console.WriteLine("  POST /mcp                          MCP（Streamable HTTP，与 API 同端口）");
+            Console.WriteLine("按 Ctrl+C 退出。");
+
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // 正常退出
+            }
+            return 0;
+        }
+        catch (Exception ex) when (ex is HttpListenerException or SocketException)
+        {
+            Console.Error.WriteLine($"错误: server 启动失败（端口 {port}）: {ex.Message}");
+            return 1;
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
+            await runtime.DisposeAsync();
+        }
+    }
+
+    private static async Task WatchParentAsync(int parentPid, CancellationTokenSource cts)
+    {
+        try
+        {
+            using Process parent = Process.GetProcessById(parentPid);
+            while (!cts.IsCancellationRequested)
+            {
+                await Task.Delay(1000, cts.Token);
+                if (parent.HasExited)
+                {
+                    cts.Cancel();
+                    return;
+                }
+            }
+        }
+        catch (ArgumentException)
+        {
+            cts.Cancel();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+            cts.Cancel();
+        }
+    }
+}

@@ -8,7 +8,7 @@ const KEYWORDS = [
     'IMPORT',
     'FOR', 'TO', 'STEP', 'NEXT', 'BREAK', 'CONTINUE',
     'WHILE', 'END', 'IF', 'ELIF', 'ELSE', 'ENDIF', 'FUNC', 'RETURN', 'ENDFUNC',
-    'CALL', 'PRINT', 'ALERT', 'RAND', 'TIME', 'WAIT', 'AMIIBO', 'BEEP',
+    'CALL', 'PRINT', 'ALERT', 'RAND', 'TIME', 'WAIT', 'AMIIBO', 'BEEP', 'REBOOT',
     'and', 'or', 'not'
 ];
 

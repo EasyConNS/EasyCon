@@ -57,7 +57,7 @@ public class ArrayTemplateTests
         var result = Compile(sb.ToString());
         Assert.That(result.Image!.MaxSlots, Is.LessThanOrEqualTo(255),
             "帧槽位与字面量长度无关（staging 分块区固定 ~128+尾槽）");
-        Assert.That(EcxWriter.Write(result.Image), Is.Not.Empty, "镜像应可过 MCU 冻结格式序列化");
+        Assert.That(EcsContainer.WriteImage(result.Image), Is.Not.Empty, "镜像应可过 MCU 冻结格式序列化");
     }
 
     [Test]
@@ -201,8 +201,8 @@ public class ArrayTemplateTests
             PRINT $r
             """;
         var result = Compile(source);
-        var restored = result.Artifacts.Select(a => EcmFormat.Read(EcmFormat.Write(a))).ToList();
-        var image = EcxPipeline.Link(restored, restored.Any(a => a.KeyAction), restored.Any(a => a.NeedIL));
+        var restored = result.Artifacts.Select(a => EcsContainer.ReadModule(EcsContainer.WriteModule(a))).ToList();
+        var image = EcxPipeline.Link(restored, restored.Any(a => a.KeyAction));
         var io = new RecordingIo();
         var host = new EcxHost();
         host.Print = (s, _) => io.Lines.Add(s);
@@ -211,11 +211,10 @@ public class ArrayTemplateTests
         Assert.That(io.Lines, Is.EqualTo(new[] { "1" }));
     }
 
-    // ---------- EcxWriter 守卫：槽位超上限响亮失败（不静默截断） ----------
-
     [Test]
-    public void EcxWriter_RejectsOversizedSlots()
+    public void LargerExplicitFrameBudget_SerializesAndRoundTrips()
     {
+        // 显式设置帧预算可使用 ECX1 的 u16 帧大小字段。指令仍须适合定长编码。
         var image = new EcxImage
         {
             Functions =
@@ -227,18 +226,14 @@ public class ArrayTemplateTests
                     NParams = 0,
                     NSlots = 300,
                     HasReturn = false,
-                    Code = [(uint)EcsOpcode.Ret0],
+                    Instructions = [new EcsInstruction(EcsOpcode.Ret0, 0, 0, 0)],
                 },
             ],
             Entry = 0,
         };
-        Assert.Multiple(() =>
-        {
-            Assert.That(() => EcxWriter.Write(image), Throws.TypeOf<BytecodeException>(),
-                "FuncDef.nslots 为 u8，超上限必须拒绝");
-            image.MaxSlots = 300;
-            Assert.That(() => EcxWriter.Write(image), Throws.TypeOf<BytecodeException>(),
-                "头部 max_slots 为 u8，超上限必须拒绝");
-        });
+        var bytes = EcsContainer.WriteImage(image, maxSlots: 300);
+        var restored = EcsContainer.ReadImage(bytes);
+        Assert.That(restored.Functions.Single().NSlots, Is.EqualTo(300),
+            "nslots:u16 —— 大帧函数跨容器无损");
     }
 }

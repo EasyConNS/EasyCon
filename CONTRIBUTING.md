@@ -47,6 +47,6 @@
 
 ## 代码与提交约定
 
-- 遵循根目录 `.editorconfig`：4 空格缩进、CRLF、文件末尾无换行、`_camelCase` 私有字段、显式类型优先等，以现有代码风格为准；
+- 遵循根目录 `.editorconfig`：4 空格缩进、文件末尾无换行、`_camelCase` 私有字段、显式类型优先等，以现有代码风格为准；行尾不由 `.editorconfig` 规定（它没有 `end_of_line`），由 `.gitattributes` 的 `* text=auto` 在提交时归一化，检出时按平台换行；
 - 功能 PR 默认基于并提交到 `dev` 分支，`main` 用于发布；
 - PR 描述请说清楚：改了什么、为什么改、如何验证。

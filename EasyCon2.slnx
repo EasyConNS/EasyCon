@@ -4,38 +4,39 @@
     <File Path="Directory.Build.props" />
     <File Path="Directory.Packages.props" />
   </Folder>
-  <Folder Name="/Docs/">
-    <File Path="src/EasyCon2/更新说明.txt" />
-  </Folder>
   <Folder Name="/Markdown/">
     <File Path="README.md" />
-    <File Path="DESIGN.md" />
     <File Path="docs/README.md" />
     <File Path="docs/GETTING_STARTED.md" />
-    <File Path="docs/MODULE_DESIGN.md" />
-    <File Path="docs/DESIGN_DOCUMENT.md" />
   </Folder>
+  <Folder Name="/src/" />
   <Folder Name="/Test/">
+    <Project Path="test/EasyCon.Device.Tests/EasyCon.Device.Tests.csproj" />
     <Project Path="test/EasyCon.Tests/EasyCon.Tests.csproj" />
-    <Project Path="test/EasyCon.WinInput.Tests/EasyCon.WinInput.Tests.csproj" />
     <Project Path="test/EasyCon.Lsp.Tests/EasyCon.Lsp.Tests.csproj" />
-  </Folder>
-  <Folder Name="/Demo/">
-    <Project Path="tools/OpenCvDnnDemo/OpenCvDnnDemo.csproj" />
+    <Project Path="test/EasyCon.SDLInput.Tests/EasyCon.SDLInput.Tests.csproj" />
+    <Project Path="test/EasyCon2.Avalonia.Core.Tests/EasyCon2.Avalonia.Core.Tests.csproj" />
+    <Project Path="test/EasyCon2.Avalonia.UiTests/EasyCon2.Avalonia.UiTests.csproj" />
   </Folder>
   <Folder Name="/Lib/">
+    <Project Path="src/EasyCon.Schema/EasyCon.Schema.csproj" />
+    <Project Path="src/EasyCon.Configuration/EasyCon.Configuration.csproj" />
+    <Project Path="src/EasyCon.Audio/EasyCon.Audio.csproj" />
+    <Project Path="src/EasyCon.Ai/EasyCon.Ai.csproj" />
     <Project Path="src/EzTesseract/EzTesseract.csproj" />
     <Project Path="src/EasyCon.Capture/EasyCon.Capture.csproj" />
     <Project Path="src/EasyCon.Core/EasyCon.Core.csproj" />
     <Project Path="src/EasyCon.Device/EasyCon.Device.csproj" />
     <Project Path="src/EasyCon.Script/EasyCon.Script.csproj" />
-    <Project Path="src/EasyCon2.Avalonia.Core/EasyCon2.Avalonia.Core.csproj" />
-    <Project Path="src/EasyCon.WinInput/EasyCon.WinInput.csproj" />
     <Project Path="src/EasyCon.SDLInput/EasyCon.SDLInput.csproj" />
     <Project Path="src/EasyCon.Lsp/EasyCon.Lsp.csproj" />
   </Folder>
+  <Folder Name="/Server/">
+    <Project Path="src/EasyCon.Protocol/EasyCon.Protocol.csproj" />
+    <Project Path="src/EasyCon.Client/EasyCon.Client.csproj" />
+    <Project Path="src/EasyCon.Server/EasyCon.Server.csproj" />
+  </Folder>
   <Folder Name="/Common/">
-    <Project Path="src/EasyCon2.UI.Common/EasyCon2.UI.Common.csproj" />
   </Folder>
   <Project Path="src/EasyCon2.Avalonia/EasyCon2.Avalonia.csproj" />
   <Project Path="src/EasyCon2.CLI/EasyCon2.CLI.csproj" Id="a2867adb-139a-43d0-a421-9895222dcc7c" />

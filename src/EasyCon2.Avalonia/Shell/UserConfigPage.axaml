@@ -1,0 +1,561 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:conv="using:EasyCon2.Avalonia.Converters"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             x:Class="EasyCon2.Avalonia.Shell.UserConfigPage"
+             x:DataType="vm:MainWindowViewModel"
+             x:Name="root">
+    <UserControl.Styles>
+        <Style Selector="Border.server-connection-panel">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchLogBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="14,12" />
+        </Style>
+        <Style Selector="Ellipse.server-status-dot">
+            <Setter Property="Width" Value="9" />
+            <Setter Property="Height" Value="9" />
+            <Setter Property="Fill" Value="{DynamicResource WorkbenchStatusDisconnectedTextBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Ellipse.server-status-dot.connected">
+            <Setter Property="Fill" Value="{DynamicResource WorkbenchStatusConnectedTextBrush}" />
+        </Style>
+        <Style Selector="Ellipse.server-status-dot.connecting">
+            <Setter Property="Fill" Value="{DynamicResource WorkbenchAmberBrush}" />
+        </Style>
+        <Style Selector="Ellipse.server-status-dot.stopped">
+            <Setter Property="Fill" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+        </Style>
+        <Style Selector="Button.server-action">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.server-stop">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchOnAccentBrush}" />
+        </Style>
+        <Style Selector="Button.server-stop:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchOnAccentBrush}" />
+        </Style>
+        <Style Selector="Button.server-stop:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchOnAccentBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer Classes="settings-scroll"
+                  HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto"
+                  MinWidth="340">
+        <StackPanel Classes="settings-page">
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupServer">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Server}"/>
+                    <TextBlock Classes="setting-caption"
+                               Text="{loc:Translate Text.Config.Server.Connection}"/>
+                    <Border Classes="server-connection-panel"
+                            ToolTip.Tip="{Binding ServerStatus.Tooltip}">
+                        <Grid ColumnDefinitions="Auto,*"
+                              ColumnSpacing="10">
+                            <Ellipse Grid.Column="0"
+                                     Classes="server-status-dot"
+                                     Classes.connected="{Binding ServerStatus.IsServerConnected}"
+                                     Classes.connecting="{Binding ServerStatus.IsServerStarting}"
+                                     Classes.stopped="{Binding ServerStatus.IsServerStopped}"/>
+                            <StackPanel Grid.Column="1"
+                                        Spacing="2">
+                                <TextBlock Text="{Binding ServerStatus.StatusText}"
+                                           FontSize="14"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Classes="setting-caption"
+                                           Text="{Binding ServerStatus.Address}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Grid ColumnDefinitions="*,*"
+                          ColumnSpacing="10">
+                        <Button Grid.Column="0"
+                                x:Name="RestartServerButton"
+                                Classes="server-action"
+                                Content="{loc:Translate Text.Btn.Restart}"
+                                Command="{Binding ServerStatus.RestartCommand}"/>
+                        <Button Grid.Column="1"
+                                x:Name="StopServerButton"
+                                Classes="server-action server-stop"
+                                Content="{loc:Translate Text.Btn.Stop}"
+                                Command="{Binding ServerStatus.StopCommand}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupTheme">
+                <StackPanel Spacing="14">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Theme}"/>
+
+                    <TextBlock Classes="setting-caption"
+                               Text="{loc:Translate Text.Config.Style}"/>
+                    <Grid ColumnDefinitions="*,*"
+                          ColumnSpacing="10">
+                        <Button Grid.Column="0"
+                                Classes="theme-option"
+                                Command="{Binding SelectThemeStyleCommand}"
+                                CommandParameter="默认">
+                            <Border Classes="theme-preview classic">
+                                <StackPanel Spacing="8">
+                                    <Border Classes="theme-strip"/>
+                                    <TextBlock Text="{loc:Translate Text.Config.ClassicStyle}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                        <Button Grid.Column="1"
+                                Classes="theme-option"
+                                Command="{Binding SelectThemeStyleCommand}"
+                                CommandParameter="卡片">
+                            <Border Classes="theme-preview rounded">
+                                <StackPanel Spacing="8">
+                                    <Border Classes="theme-strip"/>
+                                    <TextBlock Text="{loc:Translate Text.Config.CardStyle}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,Auto,Auto"
+                          ColumnSpacing="10">
+                        <TextBlock Classes="setting-caption" Text="{loc:Translate Text.Config.Appearance}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1"
+                                   Classes="setting-caption"
+                                   Text="{loc:Translate Text.Config.AutoSwitchScheme}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ToggleSwitch Grid.Column="2"
+                                      Classes="compact-switch"
+                                      OnContent=""
+                                      OffContent=""
+                                      IsChecked="{Binding AutoSwitchColorSchemeEnabled}"
+                                      VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,*,*"
+                          ColumnSpacing="10"
+                          IsEnabled="{Binding IsManualColorSchemeEnabled}">
+                        <Button Grid.Column="0"
+                                Classes="theme-option"
+                                Command="{Binding SelectColorSchemeCommand}"
+                                CommandParameter="浅色">
+                            <Border Classes="theme-preview white">
+                                <StackPanel Spacing="8">
+                                    <Border Classes="theme-strip"/>
+                                    <TextBlock Text="{loc:Translate Text.Config.LightScheme}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                        <Button Grid.Column="1"
+                                Classes="theme-option"
+                                Command="{Binding SelectColorSchemeCommand}"
+                                CommandParameter="暖色">
+                            <Border Classes="theme-preview light">
+                                <StackPanel Spacing="8">
+                                    <Border Classes="theme-strip"/>
+                                    <TextBlock Text="{loc:Translate Text.Config.WarmScheme}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                        <Button Grid.Column="2"
+                                Classes="theme-option"
+                                Command="{Binding SelectColorSchemeCommand}"
+                                CommandParameter="深色">
+                            <Border Classes="theme-preview dark">
+                                <StackPanel Spacing="8">
+                                    <Border Classes="theme-strip"/>
+                                    <TextBlock Text="{loc:Translate Text.Config.DarkScheme}"
+                                               FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupAppearance">
+                <StackPanel Spacing="14">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Appearance}"/>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="110,*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.Language}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ComboBox Grid.Column="1"
+                                  x:Name="LanguageSelector"
+                                  ItemsSource="{Binding LanguageOptions}"
+                                  SelectedItem="{Binding SelectedLanguageCode}"
+                                  HorizontalAlignment="Stretch">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={x:Static conv:LanguageDisplayConverter.Instance}}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="110,*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.WelcomeWord}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1"
+                                 Text="{Binding WelcomeText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="{loc:Translate Text.Config.WelcomeTitle}"
+                                 HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="2"
+                                Classes="tool-button"
+                                Content="{loc:Translate Text.Config.Reset}"
+                                Command="{Binding ResetWelcomeTextCommand}"
+                                Margin="8,0,0,0"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupConnection">
+                <StackPanel Spacing="14">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Connection}"/>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="110,*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.CaptureType}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ComboBox Grid.Column="1"
+                                  ItemsSource="{Binding Capture.CaptureTypeOptions}"
+                                  SelectedItem="{Binding Capture.SelectedCaptureType}"
+                                  HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="2"
+                                Classes="tool-button"
+                                Content="{loc:Translate Text.Config.SetEnvVariable}"
+                                Margin="8,0,0,0"/>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.PushSettings}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="1"
+                                Classes="tool-button"
+                                Content="{loc:Translate Text.Config.OpenConfig}"
+                                Command="{Binding OpenAlertConfigCommand}"/>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.Models}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="1"
+                                Classes="tool-button"
+                                Content="{loc:Translate Text.Config.OpenConfig}"
+                                Command="{Binding OpenModelsConfigCommand}"/>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.McpServers}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="1"
+                                Classes="tool-button"
+                                Content="{loc:Translate Text.Config.OpenConfig}"
+                                Command="{Binding OpenMcpConfigCommand}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupScript">
+                <StackPanel Spacing="14">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Script}"/>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.AutoComplete}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ToggleSwitch Grid.Column="1"
+                                      OnContent=""
+                                      OffContent=""
+                                      IsChecked="{Binding IsAutoCompletionEnabled}"/>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.ShowFolding}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ToggleSwitch Grid.Column="1"
+                                      OnContent=""
+                                      OffContent=""
+                                      IsChecked="{Binding ShowFolding}"/>
+                    </Grid>
+
+                    <Grid Classes="settings-row"
+                          ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{loc:Translate Text.Config.HighPrecisionMode}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <ToggleSwitch Grid.Column="1"
+                                      OnContent=""
+                                      OffContent=""
+                                      IsChecked="{Binding IsHighResolutionTimingEnabled}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupWorkspace">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Workspace}"/>
+                    <TextBlock Classes="setting-caption"
+                               TextWrapping="Wrap"
+                               Text="{loc:Translate Text.Workspace.Hint}"/>
+                    <Grid ColumnDefinitions="*,*,*,*"
+                          ColumnSpacing="8">
+                        <RadioButton Grid.Column="0"
+                                     x:Name="PanelDockBottomOption"
+                                     Classes="layout-option"
+                                     GroupName="PanelDock"
+                                     IsChecked="{Binding IsPanelDockBottom, Mode=OneWay}"
+                                     Command="{Binding SelectPanelDockCommand}"
+                                     CommandParameter="bottom"
+                                     ToolTip.Tip="{loc:Translate Text.Dock.Bottom}">
+                            <StackPanel Spacing="4">
+                                <Border Classes="dock-preview">
+                                    <Grid RowDefinitions="*,10"
+                                          RowSpacing="2">
+                                        <Border Grid.Row="0"
+                                                Classes="dock-editor"/>
+                                        <Grid Grid.Row="1"
+                                              ColumnDefinitions="*,10"
+                                              ColumnSpacing="2">
+                                            <Border Grid.Column="0"
+                                                    Classes="dock-video"/>
+                                            <Border Grid.Column="1"
+                                                    Classes="dock-output"/>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <TextBlock HorizontalAlignment="Center"
+                                           FontSize="11"
+                                           Text="{loc:Translate Text.Dock.Bottom}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Grid.Column="1"
+                                     x:Name="PanelDockRightOption"
+                                     Classes="layout-option"
+                                     GroupName="PanelDock"
+                                     IsChecked="{Binding IsPanelDockRight, Mode=OneWay}"
+                                     Command="{Binding SelectPanelDockCommand}"
+                                     CommandParameter="right"
+                                     ToolTip.Tip="{loc:Translate Text.Dock.Right}">
+                            <StackPanel Spacing="4">
+                                <Border Classes="dock-preview">
+                                    <Grid ColumnDefinitions="*,14"
+                                          ColumnSpacing="2">
+                                        <Border Grid.Column="0"
+                                                Classes="dock-editor"/>
+                                        <Grid Grid.Column="1"
+                                              RowDefinitions="*,10"
+                                              RowSpacing="2">
+                                            <Border Grid.Row="0"
+                                                    Classes="dock-video"/>
+                                            <Border Grid.Row="1"
+                                                    Classes="dock-output"/>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <TextBlock HorizontalAlignment="Center"
+                                           FontSize="11"
+                                           Text="{loc:Translate Text.Dock.Right}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Grid.Column="2"
+                                     x:Name="PanelDockLeftOption"
+                                     Classes="layout-option"
+                                     GroupName="PanelDock"
+                                     IsChecked="{Binding IsPanelDockLeft, Mode=OneWay}"
+                                     Command="{Binding SelectPanelDockCommand}"
+                                     CommandParameter="left"
+                                     ToolTip.Tip="{loc:Translate Text.Dock.Left}">
+                            <StackPanel Spacing="4">
+                                <Border Classes="dock-preview">
+                                    <Grid ColumnDefinitions="14,*"
+                                          ColumnSpacing="2">
+                                        <Grid Grid.Column="0"
+                                              RowDefinitions="*,10"
+                                              RowSpacing="2">
+                                            <Border Grid.Row="0"
+                                                    Classes="dock-video"/>
+                                            <Border Grid.Row="1"
+                                                    Classes="dock-output"/>
+                                        </Grid>
+                                        <Border Grid.Column="1"
+                                                Classes="dock-editor"/>
+                                    </Grid>
+                                </Border>
+                                <TextBlock HorizontalAlignment="Center"
+                                           FontSize="11"
+                                           Text="{loc:Translate Text.Dock.Left}"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton Grid.Column="3"
+                                     x:Name="PanelDockTopOption"
+                                     Classes="layout-option"
+                                     GroupName="PanelDock"
+                                     IsChecked="{Binding IsPanelDockTop, Mode=OneWay}"
+                                     Command="{Binding SelectPanelDockCommand}"
+                                     CommandParameter="top"
+                                     ToolTip.Tip="{loc:Translate Text.Dock.Top}">
+                            <StackPanel Spacing="4">
+                                <Border Classes="dock-preview">
+                                    <Grid RowDefinitions="10,*"
+                                          RowSpacing="2">
+                                        <Grid Grid.Row="0"
+                                              ColumnDefinitions="*,10"
+                                              ColumnSpacing="2">
+                                            <Border Grid.Column="0"
+                                                    Classes="dock-video"/>
+                                            <Border Grid.Column="1"
+                                                    Classes="dock-output"/>
+                                        </Grid>
+                                        <Border Grid.Row="1"
+                                                Classes="dock-editor"/>
+                                    </Grid>
+                                </Border>
+                                <TextBlock HorizontalAlignment="Center"
+                                           FontSize="11"
+                                           Text="{loc:Translate Text.Dock.Top}"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupShortcuts">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.Group.Shortcut}"/>
+                    <TextBlock Classes="setting-caption"
+                               TextWrapping="Wrap"
+                               Text="{loc:Translate Text.Shortcut.Hint}"/>
+                    <ItemsControl ItemsSource="{Binding ShortcutSettings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ShortcutSettingViewModel">
+                                <Grid ColumnDefinitions="*,Auto"
+                                      RowDefinitions="Auto,Auto"
+                                      ColumnSpacing="10"
+                                      Margin="0,0,0,8">
+                                    <TextBlock Grid.Row="0" Grid.Column="0"
+                                               Text="{Binding Label}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center"/>
+                                    <TextBox Grid.Row="0" Grid.Column="1"
+                                             Width="148"
+                                             Text="{Binding Gesture, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                             PlaceholderText="{Binding DefaultGesture}"
+                                             HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
+                                               Text="{Binding ValidationMessage}"
+                                               IsVisible="{Binding !IsValid}"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource WorkbenchDangerBrush}"
+                                               TextWrapping="Wrap"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Classes="tool-button"
+                            Content="{loc:Translate Text.Shortcut.ResetAll}"
+                            Command="{Binding ResetShortcutsCommand}"/>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="UserConfigGroupAbout">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Config.About}"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Text="{Binding CurrentVersion}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center"/>
+                        <Button Classes="tool-button card-action"
+                                Grid.Column="1"
+                                Command="{Binding CheckUpdateCommand}"
+                                IsEnabled="{Binding !IsCheckingUpdate}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Ellipse Width="12" Height="12"
+                                         Stroke="{DynamicResource SystemAccentColor}"
+                                         StrokeThickness="2"
+                                         StrokeDashArray="2.5,1.5"
+                                         IsVisible="{Binding IsCheckingUpdate}">
+                                    <Ellipse.RenderTransform>
+                                        <RotateTransform Angle="0"/>
+                                    </Ellipse.RenderTransform>
+                                    <Ellipse.Styles>
+                                        <Style Selector="Ellipse">
+                                            <Style.Animations>
+                                                <Animation Duration="0:0:0.8"
+                                                           IterationCount="Infinite">
+                                                    <KeyFrame Cue="0%">
+                                                        <Setter Property="(RotateTransform.Angle)" Value="0"/>
+                                                    </KeyFrame>
+                                                    <KeyFrame Cue="100%">
+                                                        <Setter Property="(RotateTransform.Angle)" Value="360"/>
+                                                    </KeyFrame>
+                                                </Animation>
+                                            </Style.Animations>
+                                        </Style>
+                                    </Ellipse.Styles>
+                                </Ellipse>
+                                <TextBlock Text="{Binding CheckUpdateButtonText}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Classes="tool-button card-action"
+                                Grid.Column="2"
+                                Command="{Binding OpenGitHubCommand}"
+                                ToolTip.Tip="{loc:Translate Text.Config.GitHubToolTip}">
+                            <Path Data="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.604-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.463-1.11-1.463-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.115 2.504.337 1.909-1.294 2.747-1.025 2.747-1.025.546 1.377.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.161 22 16.416 22 12c0-5.523-4.477-10-10-10z"
+                                  Width="14" Height="14"
+                                  Fill="{DynamicResource SystemAccentColor}"
+                                  Stretch="Uniform"/>
+                        </Button>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

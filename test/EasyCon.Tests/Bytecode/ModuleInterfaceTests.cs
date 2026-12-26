@@ -203,14 +203,14 @@ public class ModuleInterfaceTests
         {
             var iface = a.Interface;
             a.Interface = null;
-            var restored = EcmFormat.Read(EcmFormat.Write(a));
+            var restored = EcsContainer.ReadModule(EcsContainer.WriteModule(a));
             a.Interface = iface;
             Assert.That(restored.Interface, Is.Null, "未挂接口的产物读回应为 null");
             Assert.That(restored.Name, Is.EqualTo(a.Name));
         }
 
         // 接口区随 .ecm 往返（统一链路产物本就携带接口）
-        var restored2 = artifacts.Select(a => EcmFormat.Read(EcmFormat.Write(a))).ToList();
+        var restored2 = artifacts.Select(a => EcsContainer.ReadModule(EcsContainer.WriteModule(a))).ToList();
         for (int i = 0; i < artifacts.Count; i++)
         {
             Assert.That(restored2[i].Interface, Is.Not.Null, "接口区应写盘");
@@ -221,8 +221,7 @@ public class ModuleInterfaceTests
         // EcxInterpreter 链接执行不受接口区影响（既有对拍路径回归）
         var host = new EcxHost();
         host.EnableRecording();
-        var image = EcxPipeline.Link(restored2,
-            artifacts.Any(a => a.KeyAction), artifacts.Any(a => a.NeedIL));
+        var image = EcxPipeline.Link(restored2, artifacts.Any(a => a.KeyAction));
         Assert.That(EcxInterpreter.Run(image, host), Is.EqualTo(0));
         Assert.That(host.Lines, Does.Contain("3"));
     }
@@ -237,19 +236,8 @@ public class ModuleInterfaceTests
         ENDFUNC
         """;
     const string MainSource = """
-        IMPORT "utils.ecs"
         $r = twice(21)
         PRINT $r
-        """;
-
-    // 最小 std 接口源（main 只用 PRINT；接口提取只收集声明，函数体不求值）
-    const string StdMinimalSource = """
-        FUNC print($output: STRING)
-            FWRITE $STDOUT, $output
-        ENDFUNC
-        FUNC PRINT($output: STRING)
-            FWRITE $STDOUT, $output
-        ENDFUNC
         """;
 
     [Test]
@@ -274,13 +262,11 @@ public class ModuleInterfaceTests
             // ---- 路径 B（接口后端）：依赖以接口区提供，Synthesize 后绑定 ----
             var ifaceU = ModuleInterfaceBuilder.FromSyntaxTree(
                 SyntaxTree.Parse(SourceText.From(LibSource, "utils.ecs")), "utils");
-            var ifaceStd = ModuleInterfaceBuilder.FromSyntaxTree(
-                SyntaxTree.Parse(SourceText.From(StdMinimalSource, "std.ecs")), "std");
             // 接口后端替代 IMPORT 解析：main 树不含 IMPORT 语句
             var mainBody = MainSource.Replace("IMPORT \"utils.ecs\"", "");
             var mainTree = SyntaxTree.Parse(SourceText.From(mainBody, "main.ecs"));
             var (resolution, _) = InterfaceScopeSynthesizer.Synthesize(mainTree,
-                [new ImportedInterface(ifaceStd, null), new ImportedInterface(ifaceU, null)]);
+                [new ImportedInterface(ifaceU, null)]);
             var bound = Binder.BindProgram(resolution, ImmutableHashSet<string>.Empty);
             Assert.That(bound.Diagnostics.Where(d => d.IsError), Is.Empty,
                 "接口路径绑定应无错误：" + string.Join("; ", bound.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));
@@ -302,7 +288,6 @@ public class ModuleInterfaceTests
     {
         // 参数个数不匹配 → 两条后端产生同一诊断文本（解析决策等价）
         var badMainSource = """
-            IMPORT "utils.ecs"
             $r = twice(1, 2)
             """;
         var dir = Path.Combine(Path.GetTempPath(), "ecs-mod-" + Guid.NewGuid().ToString("N")[..8]);

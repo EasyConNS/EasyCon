@@ -1,110 +1,37 @@
 # AGENTS.md — EasyCon
 
-## Project overview
+Nintendo Switch automation tool: virtual controller, image recognition (OpenCV via OpenCvSharp5) and a custom ECS scripting language. .NET 10.0, C# (LangVersion=preview).
+Entry points: `src/EasyCon2.Avalonia` (GUI), `src/EasyCon2.CLI` (CLI, published as `ezcon`; `ezcon init` scaffolds the canonical script project layout).
 
-EasyCon is a Nintendo Switch automation tool with virtual controller, image recognition (OpenCV via OpenCvSharp5), and a custom ECS scripting language. .NET 10.0, C# (LangVersion=preview).
+## Already enforced by automation — do not restate it in prose
 
-**Entry points**: `src/EasyCon2.Avalonia` (GUI), `src/EasyCon2.CLI` (CLI).
+`test/EasyCon.Tests/Architecture/RepoContractTests.cs` and `src/Directory.Build.targets` fail the build or the test run on: the project-reference layering matrix, leaf projects staying reference-free, central package management, NUnit-only tests, ViewModels not using Avalonia control types, tests not calling host-crashing APIs, `CapabilitySet` being constructed only by `Hosting/ScriptHostAssembler`, hosts compiling through `ScriptCompileProfiles.Interactive`, namespaces following folders, no host-supplied vision flags, no DI container package, and every path or link mentioned in prose and in `docs/README.md` resolving to a real file.
+Formatting (indent, Allman braces, explicit types, `_camelCase` private fields, no final newline) is enforced by `dotnet format --verify-no-changes` via `.editorconfig`; line endings are normalized by `.gitattributes`.
 
-## Build & test commands
+## Commands
 
-```powershell
-# Build entire solution
-dotnet build
+Build/test/publish scripts live in `ci/` (`test.bat`, `windows-x64.bat`, `macos-app.sh`, `build-vm.sh`); CI definitions in `.github/workflows/`. The solution file is `EasyCon2.slnx`.
 
-# Run all tests (Release)
-ci\test.bat
-# or
-dotnet test EasyCon2.slnx -c Release
+## Layout facts that the tree does not tell you
 
-# Run tests in Debug
-ci\test.bat Debug
+- `src/EasyCon.Vm` (native C VM in `native/ecs-vm`, C99) executes `.ecx` bytecode on the MCU and is **not** in `EasyCon2.slnx`; `ci/build-vm.sh` and `test/EasyCon.Tests/Support/CvmRunner.cs` build it.
+- `frontend/` (Python, uv, PySide6 + NodeGraphQt) is the non-.NET code that matters for `*.flow.json`; nodes, types and params all come from the backend (`GET /api/nodes` ← `FlowNodeCatalog`), so no node logic lives there. The other non-.NET tree is `vscode-plugin/` (JavaScript + JSON: `vscode-plugin/src/extension.js`, `vscode-plugin/package.json`, `vscode-plugin/syntaxes/ecs.tmLanguage.json`), which only ships the ECS language grammar.
+- `src/EasyCon.Core/Maa` holds Maa runtime initialization, controller and recognition sessions, and host run coordination.
+- `test/EasyCon2.Avalonia.UiTests` renders real controls headlessly; `test/EasyCon.SDLInput.Tests` uses fake connections, but `MaaControllerSession` still initializes Maa and writes to local app data.
+- `docs/README.md` is the documentation index (kept honest by a contract test). `docs/Framework.md` is the softest doc.
 
-# Run a single test project
-dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj
+## Judgment that no check can make
 
-# Check formatting (CI blocks merges on failure)
-dotnet format --verify-no-changes
+- `EasyCon.Core` is the **composition root**, not a leaf — the name misleads; the reference matrix in `src/Directory.Build.targets` is the truth. Hosts supply only raw material (`ScriptHostContext`: pad, frame/ROI/label delegates, console, args); adapter wrapping, defaults (Environment/Files/OCR/DNN) and teardown (`CapabilityLease`) belong to the assembler.
+- Compilation produces one plan with full integer operands and the PC interpreter executes it directly. `EcxExportService` checks the linked plan for desktop dependencies before encoding ECX1; `EcsContainer.WriteImage` enforces the MCU's 255-slot frame budget by default. `ezcon compile` and `ezcon modules` are the ones that opt into the `obj/` disk module cache — cache location is a compiler option independent of execution and export.
+- AI tool layer: tool constructors may depend only on Core vocabulary (capability ports such as `IPadInput`/`ICaptureSource`/`IOcrService`, LLM infra types, primitives, delegate providers) or a narrow GUI port. `IToolCallService` is a GUI-internal composition view — never a tool dependency. Editor-buffer tools stay in the GUI *by vocabulary* (Core has no concept of "editor"), not merely by consumer count. Tool contracts live in `IAiTool` metadata (`RequiresVision`/`ReturnsImage`); a missing capability (e.g. no Pad assembled) is what makes a tool read-only — `EvalEcsTool` is the reference pattern.
+- MVVM: view resolution is explicit (axaml `DataContext` or `WindowService`); there is no `FooViewModel → FooView` name mapping. Code-behind is only for platform APIs, layout and visual-tree init. Custom controls use `AvaloniaProperty.Register*`.
+- Device tests assert the **dequeue output** (the HID packet written to the MCU), not internal state; the write loop is asynchronous (30 ms minimum interval), so wait with a timeout. `SdlEventLoop` and `SdlKeyboardInputBinder` can be driven through `HandleKeyEvent` without native SDL — only `Start()` loads it.
+- Headless screenshots: `WriteableBitmap.Save` goes through the SkiaSharp native PNG encoder and intermittently kills the test host (root cause still unidentified); use `SaveFrame` in `KeyMappingWindowRenderTests`. Screenshot tests carry `[Explicit]` + `[Category("Manual")]` so the default run stays green; CI re-enables two of them by name (`MainWindowSaveTests.CtrlS_SavesLatestEditorTextFromTheFocusedEditor` in both workflows, `MainWindowSaveTests.ConnectionPanels_Render` in `.github/workflows/ci-dev.yml`).
+- Flow development is paused: the GUI does not start the flow interface and the CLI registers no flow/serve; `frontend/` keeps only its offline self-test.
 
-# Auto-fix formatting
-dotnet format
+## Backlog — do not re-solve
 
-# Publish (Windows x64)
-ci\windows-x64.bat
-```
-
-**Solution file** is `EasyCon2.slnx` (XML-based MSBuild solution, .NET 10+). Not `.sln`.
-
-## Solution structure
-
-| Directory | Role |
-|---|---|
-| `src/EasyCon.Core` | Core abstractions; capability model (`Capabilities/`: CapabilitySet + IPadInput/IConsoleIo/IFileSystem/ICaptureSource/IVisionService/IOcrService/IInference); script engine surface (`Script/`: IScriptEngine/IScriptSession) |
-| `src/EasyCon.Device` | Hardware device communication (serial) |
-| `src/EasyCon.Capture` | Screen/image capture |
-| `src/EasyCon.Script` | ECS script parser, compiler, runtime |
-| `src/EasyCon.Vm` | Native C VM (ecs-vm, C99) executing .ecx bytecode on MCU |
-| `src/EzTesseract` | OCR (Tesseract wrapper) |
-| `src/EasyCon.Lsp` | LSP language server for ECS scripts |
-| `src/EasyCon.Server` | HTTP/WebSocket server for remote control |
-| `src/EasyCon2.Avalonia` | Avalonia GUI (MVVM) |
-| `src/EasyCon2.Avalonia.Core` | Shared Avalonia viewmodels/logic |
-| `src/EasyCon2.UI.Common` | Shared UI resources, styles |
-| `src/EasyCon.WinInput` | Windows input simulation |
-| `src/EasyCon.SDLInput` | Cross-platform input via SDL3 |
-| `test/EasyCon.Tests` | Core/Script tests (NUnit) |
-| `test/EasyCon.Lsp.Tests` | LSP tests |
-| `test/EasyCon.WinInput.Tests` | Windows input tests |
-
-## Code conventions (enforced by .editorconfig)
-
-- **Indent**: 4 spaces, no tabs
-- **Line endings**: CRLF
-- **No final newline** (`insert_final_newline = false`) — unusual, don't "fix" it
-- **Private fields**: `_camelCase` prefix
-- **Explicit types**: `csharp_style_var_* = false` — prefer explicit types over `var`
-- **Nullable enabled** solution-wide
-- **No `this.` qualification** for fields/properties/methods
-- **Braces**: Allman style (`csharp_new_line_before_open_brace = all`)
-- **Unused parameters**: `all` severity (will flag as suggestion)
-
-## Package management
-
-**Central package management** is enabled (`Directory.Packages.props`). Individual `.csproj` files have `<PackageReference>` with no `Version` attribute. Add new packages to `Directory.Packages.props`, not inline.
-
-## MVVM architecture (Avalonia UI)
-
-The Avalonia GUI (`EasyCon2.Avalonia` / `EasyCon2.Avalonia.Core`) follows strict MVVM:
-
-- **ViewModel must NOT reference any Avalonia control types** (Window, Control, TextBox, etc.)
-- **View → ViewModel**: prefer bindings (`{Binding}`, `{x:Bind}`), avoid code-behind event subscriptions
-- **ViewModel → View**: use `[ObservableProperty]` (CommunityToolkit.Mvvm) or `AvaloniaProperty` with bindings
-- **Code-behind** is only for: platform APIs (file dialogs, drag-drop), layout (SizeChanged), visual tree init (FoldingManager, LSP). No business logic.
-- **Custom controls**: use `AvaloniaProperty.RegisterDirect` / `Register`, not plain CLR properties + events
-
-## Testing
-
-- **Framework**: NUnit (NOT xUnit or MSTest)
-- Test projects: `EasyCon.Tests`, `EasyCon.Lsp.Tests`, `EasyCon.WinInput.Tests`, `EasyCon2.Avalonia.Core.Tests`
-- Use `[Test]` attribute, not `[Fact]`
-
-## CI pipeline
-
-- **format** job runs first (blocking): `dotnet format --verify-no-changes`
-- **Auto Fix Format** workflow auto-commits formatting fixes on PRs to main/dev
-- Main branch: Release build + test + publish artifact
-- Dev branch: Debug build + test only
-- PR format commits use `[skip ci]` to avoid recursive triggers
-
-## Native code (OpenCV)
-
-OpenCV bindings come from the `OpenCvSharp5` NuGet packages (OpenCV 5.0); native binaries ship via `OpenCvSharp5.runtime.*` packages referenced by `src/EasyCon.Capture` (and `tools/OpenCvDnnDemo`).
-
-## Documentation
-
-- `docs/Script.md` — ECS scripting language reference
-- `docs/Functions.md` — script function handbook (script-author-facing, CN)
-- `docs/Framework.md` — system architecture
-- `docs/VM1.md` / `docs/VM2.md` — virtual machine instruction sets
-- `docs/GETTING_STARTED.md` — user setup guide
-- `src/EasyCon2.Avalonia/DOCUMENTATION_INDEX.md` — UI docs index
+- Script run control still starts scripts from editor content through the GUI's `IScriptRunPort`. When the CLI needs it, introduce an assemblable Core run-control port over `IScriptEngine` and migrate `run_script`/`stop_script` onto it instead of duplicating the GUI path.
+- `McpServerHost` (stdio + loopback HTTP) living in Core is an accepted wart; if it grows host-specific behavior, split the transports into a host-shared project and keep only the tool-catalog export in Core.
+- `EasyCon2.UI.Common` is a vestigial resx-only project.

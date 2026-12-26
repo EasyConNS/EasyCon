@@ -16,7 +16,10 @@ public partial class ECCore
 
     public static ImgLabel LoadIL(string file) => ECSearch.LoadIL(file);
 
-    public static (IEnumerable<ImgLabel>, int, int) LoadImgLabels(params string[] paths)
+    public static (IEnumerable<ImgLabel>, int, int) LoadImgLabels(params string[] paths) =>
+        LoadImgLabels(Console.Out, paths);
+
+    public static (IEnumerable<ImgLabel>, int, int) LoadImgLabels(TextWriter log, params string[] paths)
     {
         var ILs = ImmutableArray.CreateBuilder<ImgLabel>();
         var set = new HashSet<string>();
@@ -37,14 +40,14 @@ public partial class ECCore
                     if (!set.Add(il.name))
                     {
                         rept++;
-                        Console.WriteLine($"重复标签:{il.name}, 路径：{file}");
+                        log.WriteLine($"重复标签:{il.name}, 路径：{file}");
                         continue;
                     }
                     ILs.Add(il);
                 }
                 catch
                 {
-                    Console.WriteLine($"[!错误!]无法加载标签文件:{file}");
+                    log.WriteLine($"[!错误!]无法加载标签文件:{file}");
                 }
             }
         }

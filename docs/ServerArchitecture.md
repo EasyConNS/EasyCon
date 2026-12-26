@@ -1,0 +1,352 @@
+# 前台 UI + 后台 Server 架构（分层与职责收敛）
+
+> 状态：✅ 阶段 0+1 已实施（2026-12-23）；✅ 阶段 A~E 分层优化已完成（2026-12-25）。本文件是当前实现的契约，改协议或装配前先改这里。
+> 相关：[Framework.md](Framework.md)、[Flow.md](Flow.md)。
+
+## 1. 目标与边界
+
+**目标**
+
+- `ezcon serve` 启动一个无头后台 server，独占 **MCU 连接、采集连接、脚本引擎会话、运行控制、告警分发、运行状态与运行日志**。
+- 前台 UI（Avalonia）不再是组合根：只负责编辑器、终端显示、连接面板、本地输入捕获与本地配置维护；运行/停止、设备连接、采集、识别、告警配置与分发全部经协议与 server 通信。
+- 运行脚本时，UI 传 **脚本项目路径**（保存的脚本文件）或 **未保存脚本文本**，server 负责编译、标签资源转换、能力装配、HostRunCoordinator 执行。
+- 前台 UI 自动拉起 server，并同步 `--parent-pid` / `POST /api/v1/shutdown` 生命周期。
+- MCP 端点由 server 同端口提供（`/mcp`，端口 19391），不再由 GUI 另开 19390。
+- 同一套协议可服务 CLI、其他客户端与未来 Flow；脚本运行不依赖 UI 进程存活。
+- **依赖方向单向**：`Schema → Protocol → Client`，UI 只依赖契约/客户端/纯计算库，不依赖 Core/Capture/Device/Server，也不传递依赖 Maa / FlashCap / Tesseract / OpenCV / 串口 / Serilog 等宿主能力。
+
+**非目标（v1）**
+
+- 不做多用户、远程部署、TLS/公网访问。
+- 不重写脚本引擎、设备层、HostRunCoordinator（复用现有 Core 实现，但分层边界重新划分）。
+- Flow 画布/执行仍暂停，统一 server 的 Flow 路由留阶段 3。
+- 不把编辑器编译/格式化/ECX 导出拆到 server：它们是纯计算，由 UI 引用的纯脚本库执行；server 运行时的编译才是权威。
+- UI 不再保留本地识别/OCR、本地运行栈或本地告警分发回退。
+
+**三条原则**
+
+1. **单所有者**：一台机器只有一个进程拥有 `MaaHostSession`/硬件/告警分发；其他客户端只能发命令、收状态。
+2. **UI 不因关闭而杀死后台运行**：运行生命周期属于 server；UI 关闭只释放自己的输入会话。
+3. **协议有版本**：`/api/v1`，状态用快照 + 事件，命令有明确错误码；画面帧流与识别结果走明确的 wire 契约，不向 UI 泄露 OpenCV/Maa 类型。
+
+## 2. 目标架构
+
+```text
+┌──────────── EasyCon2.Avalonia（前台 UI）────────────┐
+│ Editor / Terminal / Connection VMs / 本地配置界面    │
+│ ConnectedServer：快照缓存 + 连接状态机 + 命令 API     │
+│ EasyCon.Client：HTTP 命令 / SSE / WS 输入 / 帧租约    │
+│ 仅引用 Schema / Protocol / Client / Script / Lsp /   │
+│ SDLInput / Audio / Ai / Configuration                │
+└───────────────┬────────────────────────────────────┘
+                │ REST /api/v1 + SSE /api/v1/events + WS + /capture/stream + /mcp
+┌───────────────┴────────────────────────────────────┐
+│ ezcon serve → EasyCon.Server（后台，无头）          │
+│ ApiHost + EventBus + LogHub + PadSessions + Alerts  │
+│ ServerRuntime：                                     │
+│   McuSession / CaptureSession / RecognitionService  │
+│   ScriptRunService / ServerOptions / run-reports    │
+│ 底层：EasyCon.Core（组合根）：MaaHostSession、        │
+│       HostRunCoordinator、ScriptHostAssembler、     │
+│       EasyScriptEngine、AlertDispatcher             │
+└───────────────┬────────────────────────────────────┘
+                │
+        MCU 串口 / TCP 桥、采集卡、QQ/Webhook
+```
+
+**工程与依赖（同步登记在 `src/Directory.Build.targets` 与 `RepoContractTests`）**
+
+| 工程 | 依赖 | 内容 |
+|---|---|---|
+| `EasyCon.Schema` | 无 | 纯模型与端口：帧/尺寸/归一化、标签模型、手柄报告与 ECKey、配置 POCO、能力端口（`IPadInput`/`IOcrService`/`ICaptureSource`/`IAudioService` 等）、输入回调契约。零包、零项目引用 |
+| `EasyCon.Protocol` | 无 | DTO、路由常量、错误码、`RawFrameCodec`（纯 wire 契约） |
+| `EasyCon.Client` | Schema、Protocol | `IServerClient` 及子客户端接口、连接状态机、快照缓存、SSE、`PadConnection`/`PadSessionHandle`、`IFrameStreamClient`/`FrameLease`、自动拉起与关闭；不含 Avalonia |
+| `EasyCon.Configuration` | Schema | 本地 JSON 配置存储（`ConfigManager`/`AppPaths`）：models/mcp/keymapping/UI 偏好；`Options`/`AlertConfig` 的序列化与读写原语供 server 复用，但所有权归 server |
+| `EasyCon.Script` | Schema | 脚本解析/编译/格式化/ECX 导出/需求分析（纳入原 `ScriptCompileProfiles`、`EcxExportService`、`ScriptHardwareRequirements`） |
+| `EasyCon.Lsp` | Script | 语言服务 |
+| `EasyCon.SDLInput` | Schema | SDL3 键盘/手柄绑定，仅依赖 Schema 端口与模型 |
+| `EasyCon.Device` | Schema | MCU 串口/TCP 实际设备协议与连接（`System.IO.Ports`） |
+| `EasyCon.Audio` | Schema、NAudio | 音频采集、标签仓库、匹配模板（原 `EasyCon.Capture/Audio`） |
+| `EasyCon.Ai` | Schema、MCP/AI 包 | LLM 消息/工具/Agent/MCP/MCP 配置 POCO 与客户端（原 `EasyCon.Core.LLM.*`） |
+| `EasyCon.Capture` | Schema、Audio、EzTesseract、OpenCV/FlashCap | 实机采集、帧存储/归一化执行、识别/OCR 引擎 |
+| `EasyCon.Core` | Schema、Configuration、Script、Device、Capture、Audio、Ai | **组合根**：能力装配、脚本执行、Maa 会话、告警分发、run coordinator |
+| `EasyCon.Server` | Core、Protocol、Schema | 无头 server 运行时、HTTP/SSE/WS/MJPEG、同端口 MCP、告警配置 API 与分发、父子进程生命周期 |
+| `EasyCon2.CLI` | Core、Lsp、Server、Protocol、Schema | 注册 `serve`；`ezcon run` 保持独立本地运行 |
+| `EasyCon2.Avalonia` | Schema、Protocol、Client、Script、Lsp、SDLInput、Audio、Ai、Configuration | 本地编辑器编译/格式化/ECX、本地配置界面与 SDL 输入捕获；设备/采集/识别/脚本运行/告警改走 server |
+
+约束：
+
+- `EasyCon.Schema`、`EasyCon.Protocol`、`EzTesseract` 是零项目引用的叶工程（`EasyCon.Script` 与 `EasyCon.Device` 依赖 `EasyCon.Schema` 的纯模型/端口）。
+- `EasyCon2.Avalonia` 不得直接依赖 `EasyCon.Core`、`EasyCon.Capture`、`EasyCon.Device`、`EasyCon.Server`、`EasyCon2.UI.Common`；发布产物的 `deps.json`/原生库不得出现 Maa / FlashCap / Tesseract / OpenCV / NAudio 之外的宿主原生依赖，不得出现串口包。
+- `MaaHostSession`、`IControllerSession`、`FrameHub`、`MaaLabelConverter` 是 server/Core 内部类型，不出现在协议或 UI 中。
+
+## 3. 脚本运行模型
+
+**项目路径定义**：EasyCon 没有显式项目对象；项目 = 脚本所在目录（标签从父目录发现，`ScriptDirectory` 取脚本目录，缓存根 `MaaLabelConverter.CacheRoot(project)`）。协议中的 `projectPath` 就是这个目录。
+
+`POST /api/v1/runs` 请求体（`sourceKind` 二选一）：
+
+```json
+{
+  "sourceKind": "file",
+  "projectPath": "/abs/path/to/project",
+  "scriptPath": "main.ecs",
+  "args": ["--foo", "bar"]
+}
+```
+
+```json
+{
+  "sourceKind": "content",
+  "projectPath": "/abs/path/to/project",
+  "entryName": "main.ecs",
+  "content": "……未保存文本……",
+  "args": []
+}
+```
+
+规则：
+
+- `file`：`scriptPath` 为绝对路径，或相对 `projectPath` 解析；server 在**接收请求时**从磁盘读取，因此未保存的修改必须走 `content`。
+- `content`：`entryName` 是诊断用的逻辑文件名（默认 `unsaved.ecs`），与 `projectPath` 拼成逻辑路径交给 `engine.FromSource(text, logicalPath, …)`；`ScriptDirectory = projectPath`，label 查找从 `projectPath` 起，缓存根为 `projectPath`；不带 `projectPath` 时退回原 GUI 行为（`ScriptDirectory=null`，缓存根 `AppPaths.DataDir`）。
+- `args` 即 `#! args` 对话框得到的参数数组，由 UI 解析后传入。
+- 兼容档默认 `LegacyGui`；`serve --compatibility` 可改。
+- 请求体上限 4 MiB，UTF-8；`content` 与 `scriptPath` 互斥。
+- **单运行**：每个 server 同一时刻只跑一个脚本；运行中再次提交返回 `409 run-busy`（`details.currentRunId`）。
+- 返回 `202 {runId, state:"running"}`；生命周期 `idle` → `running` → `idle`，带 `stopRequested` 与 `lastResult`（`HostRunCoordinator` 字段：BusinessStatus/ErrorCode/Elapsed/CleanupStatus/DiagnosticPath 等，报告仍落 `run-reports/run-*.json`，保留 128）。
+- 停止：`POST /api/v1/runs/{runId}/stop` 幂等；取消 CTS，编译后检查取消；UI 以 SSE `state` 变 `idle` 视为结束。
+- 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
+- 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项/环境变量。
+- server 重启会丢掉进行中的运行（进程内 CTS 不可恢复）；重启后状态空闲、设备断开，历史以 run-report 为准。
+- **UI 断连/关闭不停止运行**；需要停止时由客户端显式调用 stop。
+
+## 4. 通信规范
+
+**传输**：HTTP/1.1，默认 `http://127.0.0.1:19391`，前缀 `/api/v1`；MCP 同端口 `/mcp`。JSON camelCase、UTF-8；时间 ISO-8601 UTC；id 为不透明字符串（runId 用 GUID N 风格）。
+
+**安全（v1）**：只绑定 loopback；拒绝非 loopback `Host` 头；重构/非 loopback 监听需 token+TLS 后再开（与现有 Flow/MCP loopback 无鉴权约定一致）。
+
+**错误信封**：
+
+```json
+{ "error": { "code": "run-busy", "message": "脚本已在运行中", "details": { "currentRunId": "…" } } }
+```
+
+状态码：400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
+
+### 4.1 端点（v1）
+
+| 方法/路径 | 用途 | 说明 |
+|---|---|---|
+| `GET /api/v1/health` | 存活与版本 | `{ok, service:"easycon", serviceVersion, apiVersion:1, serverId, startedAt}` |
+| `GET /api/v1/snapshot` | 全量状态 | 重连/首次连接获取 |
+| `GET /api/v1/events` | SSE 事件流 | 首事件 `snapshot`，随后 `state`/`log`/`alert`；支持 `Last-Event-ID` |
+| `GET /api/v1/devices/mcu/ports` | 枚举串口 | `{ports:[…]}` |
+| `POST /api/v1/devices/mcu/connect` | 连接 MCU | `{endpoint:"COM22"|"mock"|"auto"}`；幂等；不同端点已连返回 `409 device-busy`；失败 `422` + `not-connected`（state.lastError） |
+| `POST /api/v1/devices/mcu/disconnect` | 断开 MCU | 幂等 → 快照 |
+| `POST /api/v1/devices/mcu/command` | 旧版 MCU 动作/ESP 配置/录制 | `{op, text?, index?, value?, mode?, bytes?}`；兼容阶段 2 窗口，非核心协议 |
+| `GET /api/v1/capture/sources?backend=` | 枚举视频源 | `{sources:[{sourceId,name,backend}]}` |
+| `POST /api/v1/capture/connect` | 连接采集 | `{sourceId, backend, normalization?}` → 快照；失败带 lastError |
+| `POST /api/v1/capture/disconnect` | 断开采集 | 幂等；等待旧 Read 退出时 `409 capture-busy` |
+| `GET /api/v1/capture/stream` | 采集帧流 | 原始帧 WebSocket 升级（服务端统一归一化 BGR3，~30fps）；供 UI Monitor/AI/帧获取使用；`CaptureStateDto.Normalization` 回报当前归一化 |
+| `POST /api/v1/recognize` | 识别（上移） | `{type:"template-match"\|"ocr"\|"crop", …}`；不传 `imageBase64` 时直接取服务端最新帧，返回 `{match, matchInteger, box, route, roiPng, text, confidence, backend, frameId, sourceEpoch}`；无帧 `409 capture-not-found`；客户端经 `ConnectedServer.RecognizeAsync` 调用 |
+| `POST /api/v1/runs` | 启动脚本 | 见 §3；`202` 或 `409 run-busy` |
+| `POST /api/v1/runs/{runId}/stop` | 停止指定运行 | 幂等；已结束返回 200 当前状态；未知 runId 404 |
+| `GET /api/v1/runs/current` | 当前运行简要 | 与快照 `script` 相同 |
+| `GET /api/v1/runs/{runId}` | 运行记录 | `RunRecordDto`；未知 404 |
+| `GET /api/v1/runs?limit=20` | 最近运行 | `{runs:[…]}`（内存记录 + 落盘 report） |
+| `GET /api/v1/options` | 服务端运行选项 | `{highResolutionTiming, ocrProfile}`（来自 server 持久化/Snapshot） |
+| `PATCH /api/v1/options` | 修改服务端运行选项 | `{highResolutionTiming?, ocrProfile?}`；未知字段 400；服务端持久化 |
+| `GET /api/v1/alerts/config` | 读取告警配置 | `AlertConfigDto`（`schema_version`/`timeout`/`alerts:[AlertChannelDto]`）；敏感字段不回传明文 |
+| `PUT /api/v1/alerts/config` | 保存告警配置 | 整体替换并写入 server `alert.json`，重建 `AlertDispatcher`；校验失败 400 |
+| `POST /api/v1/alerts/test` | 测试发送 | `AlertTestRequest` → `AlertTestResultDto`（逐通道结果摘要，不泄露密钥）；可带 `channelConfig` 草稿配置测试单通道而不落盘 |
+| `POST /api/v1/alerts/qq/verify` | 验证 QQ 凭据 | `AlertQqVerifyRequest` → `AlertQqVerifyResult`；不持久化，失败信息隐藏密钥 |
+| `POST /api/v1/alerts/qq/bind` | 启动 QQ 绑定 | `AlertQqBindRequest`（`targetKind: user\|group`）→ `AlertQqBindStatusDto`；后台等待绑定验证码 |
+| `GET /api/v1/alerts/qq/bind/{operationId}` | 查询 QQ 绑定 | 返回绑定码、剩余秒数、状态与错误摘要 |
+| `POST /api/v1/alerts/qq/bind/{operationId}/cancel` | 取消 QQ 绑定 | 幂等取消后台绑定操作 |
+| `POST /api/v1/eval` | ECS 片段求值 | 供 `eval_ecs` 工具调用 server 执行栈；空 `code` 400，返回 `EvalResultDto`（`ok`/`text`；无 Pad 能力） |
+| `POST /api/v1/pad/sessions` | 建立输入会话 | 见 §4.5；`{sessionId, wsUrl}` |
+| `DELETE /api/v1/pad/sessions/{id}` | 关闭输入会话 | 幂等；触发释放 |
+| `GET /api/v1/pad/sessions/{id}/ws` | 输入 WebSocket | 帧见 §4.5 |
+| `POST /api/v1/shutdown` | 关闭 server | UI 关闭自启 server 时调用；`{ok:true}` 后进程退出 |
+| `POST /mcp` | MCP Streamable HTTP | 与 `McpServerHost` 相同逻辑，默认 fail-closed 跳过需确认工具；`serve --mcp-allow-dangerous` 放开 |
+
+### 4.2 快照（`ServerSnapshot`）
+
+```json
+{
+  "server": { "id": "…", "version": "…", "apiVersion": 1, "startedAt": "2026-…" },
+  "mcu": {
+    "connected": false, "endpoint": null,
+    "firmwareName": null, "firmwareVersion": null,
+    "consoleConnected": null, "supportsLegacyCommands": true,
+    "connectionEpoch": 0, "lastError": null
+  },
+  "capture": {
+    "connected": false, "sourceId": null, "sourceName": null,
+    "backend": "ANY", "width": 1920, "height": 1080,
+    "sourceEpoch": 0, "lastError": null,
+    "normalization": { "crop": {"x":0,"y":0,"width":1920,"height":1080}, "rotation": 0, "interpolation": "Linear" }
+  },
+  "pad": { "connected": false, "sourceId": null, "clients": 0 },
+  "script": {
+    "state": "idle", "runId": null, "name": null, "startedAt": null,
+    "stopRequested": false,
+    "lastResult": {
+      "runId": "…", "outcome": "succeeded",
+      "errorCode": null, "elapsedMs": 1234,
+      "cleanup": "NotRequired", "diagnosticPath": null
+    }
+  },
+  "options": { "highResolutionTiming": false, "ocrProfile": null }
+}
+```
+
+状态每次变化全量推送 `state`（快照不大，避免 patch 逻辑）。`connectionEpoch`/`sourceEpoch` 供内部租约检测，UI 只读展示；`capture.normalization` 是服务端归一化结果，UI 只展示不再自行计算裁剪。
+
+### 4.3 SSE 事件
+
+```text
+event: state
+id: 42
+data: {……ServerSnapshot……}
+
+event: log
+id: 43
+data: { "runId": "…", "lines": [ { "level": "info", "text": "脚本运行完成", "color": null } ] }
+
+event: alert
+id: 44
+data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "message": "…", "ok": true, "detail": null, "occurredAt": "2026-…" }
+```
+
+- 所有事件共用一个单调 `seq`（SSE `id`）；server 保留最近 2000 条事件；重连带 `Last-Event-ID` 时在缓冲内补发；缺口超出缓冲则只发新 `snapshot`（客户端也会拉 `GET /snapshot` 校准）。
+- 日志按 50ms 合批下发，`log` 事件带 `runId`；`alert` 事件是**告警分发结果**通知：server 内 `ServerAlertService` 读取 `alert.json`、分发 QQ/Webhook 并推送逐通道结果（含失败原因摘要），UI 仅展示不重发；旧客户端可忽略新增字段。
+- 心跳：每 15s 发 SSE 注释；客户端 45s 无数据判定断线，指数退避重连，重连后先拉快照。
+- 运行/日志在内存环形缓冲（供快照/MCP），同时由 server 写入用户配置目录 `LocalApplicationData/easycon/logs/easycon-server-*.log`（不写 APP 安装目录）；UI 仅经 SSE 展示，不重复落盘；UI 自身诊断单独由 UI 处理，不接管 server 运行日志。
+
+### 4.4 幂等、冲突与版本
+
+- connect 同端点幂等；disconnect 幂等；stop 幂等；pad session 创建非幂等但客户端负责去重；`PUT /alerts/config` 幂等（同内容结果一致）。
+- 客户端启动时比对 `health.apiVersion`，不等则展示「服务版本不兼容」，不发送命令。
+- 响应只增字段，不做破坏性变更；需要破坏时升 `/api/v2`。
+- `message` 为 UI 展示来源，程序逻辑只用 `code`。
+
+### 4.5 输入会话（pad）
+
+- UI 的本地输入（键盘/SDL 手柄/VPad 画板）不再调用设备会话，而是通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；WS 帧：
+
+```json
+{ "type": "key", "keyCode": 3, "down": true, "report": {"button": 4, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
+{ "type": "direction", "side": "left", "direction": "Up", "down": true }
+{ "type": "hat", "direction": "Up", "down": true }
+{ "type": "report", "report": {"button": 0, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
+{ "type": "reset" }
+```
+
+- 服务端按 `keyCode`（0..15 → `SwitchButton(1<<code)`，含 0x10 位 → `HAT`，32/33 → 左/右摇杆 `report.lx/ly/rx/ry`）还原 `ECKey`，转发给 Core 内部 `IControllerSession.Down/Up/LeftDirection/RightDirection/HatDirection/ApplyReport/Reset`。
+- WS 断开、会话删除、MCU 断开、服务关闭时触发按键释放（`Reset`；释放不确认沿用 `ControllerOperationException("ReleaseUnconfirmed")` 语义）。
+- 会话独立于脚本运行（VPad 可无运行使用）；脚本运行占用租约时手动输入被 `Busy` 拒绝（沿用现有控制器语义，服务端不把它当作日志噪音）。UI 在首次手动输入时建立会话，UI 关闭时删除会话。
+- 延迟：WS 单帧直传，不做 HTTP 轮询；快照 `pad` 反映 `clients`。
+
+### 4.6 识别 API（`/api/v1/recognize`）
+
+识别统一在服务端执行，客户端只提交参数并取回结果，不再为模板匹配/OCR 上传全分辨率帧。请求 `type` 三选一：
+
+| `type` | 请求字段 | 响应字段 |
+|---|---|---|
+| `template-match` | `labelJson`（`ImgLabel` JSON）、`labelName`、`includeRoiPng` | `match`、`matchInteger`、`box`、`route`、`roiPng`、`frameId`、`sourceEpoch` |
+| `ocr` | `language`、`roi`、`imageBase64?` | `text`、`confidence`、`backend`、`frameId`、`sourceEpoch` |
+| `crop` | `roi`、`imageBase64?` | `roiPng`、`box`、`frameId`、`sourceEpoch` |
+
+`imageBase64` 省略时直接取服务端 `FrameHub` 最新帧（无帧返回 `409 capture-not-found`）；传 `imageBase64` 时按提交图像识别/裁剪，用于工具层传入指定图像。客户端封装：`ConnectedServer.RecognizeAsync(RecognizeRequestDto)`；GUI 侧 `RemoteRecognitionService` 纯远程实现 `IOcrService` 与 `TestLabelAsync`，供 AI 工具层与标签编辑器测试共用；**未连接 server 时不保留本地识别/OCR 回退**。
+
+```json
+// 请求（标签测试）
+{"type":"template-match","labelJson":"{...}","labelName":"A","includeRoiPng":true}
+// 响应
+{"type":"template-match","match":100,"matchInteger":100,"box":[10,20,64,64],"route":"best-box-semantics","roiPng":"<base64 PNG>","frameId":123,"sourceEpoch":1,"backend":"maa"}
+```
+
+### 4.7 配置所有权
+
+| 配置 | 所有者 | 位置/接口 |
+|---|---|---|
+| 服务端运行选项（`highResolutionTiming`、`ocrProfile`） | server | `GET/PATCH /api/v1/options`；server 持久化并在启动时恢复 |
+| 告警配置 `alert.json`（QQ/Webhook 通道） | server | `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`；server 保存并驱动 `AlertDispatcher` 分发，UI 只编辑/展示 |
+| `models.json`、`mcp.json`、`keymapping.json`、UI 偏好（`config.json`） | UI（本地配置） | `EasyCon.Configuration` 读写用户配置目录；不随 server 迁移 |
+| 运行报告 `run-reports/`、运行日志 | server | server 独占写入 |
+
+## 5. 服务端内部设计
+
+- `EasyCon.Server` 的 `ServerRuntime` 镜像原组合根装配：`MaaHostSession`、`McuSession`、`CaptureSession`、`RecognitionService`、`ScriptRunService`、`ServerLogService`、`ServerAlertService`、`PadSessionManager`；退出按既有顺序释放。
+- `ScriptRunService` 位于 `EasyCon.Core.Scripting`（run-control port，AGENTS backlog），server 与后续 CLI/MCP 共用：保留原 `ScriptService.ExecuteScript` 顺序与日志文案（编译 → 标签转换 → requirements → 自动连接 → 能力装配 → HostRunCoordinator → 结果分类），差异仅：输入按键由脚本自己发出；OCR profile 来自选项；`content+projectPath` 时 `ScriptDirectory` 取 `projectPath`；`runId` 由 API 提供。
+- `McuSession`/`CaptureSession` 去掉 `Dispatcher.UIThread`，事件同步/线程池触发，UI 侧统一切回 UI 线程；`McuSession` 保留原失败/成功日志与固件信息。
+- `ServerAlertService` 在 server 内持有 `AlertConfig` 与 `AlertDispatcher`：`GET/PUT /alerts/config` 校验并持久化 `alert.json`（QQ 密钥 DPAPI 保护沿用现有逻辑）；`POST /alerts/test` 用当前配置做测试发送；每次分发/失败生成 SSE `alert` 事件与日志；不依赖 UI 存活。
+- `ServerOptions` 读写 `GET/PATCH /api/v1/options` 并持久化（用户在 UI 切换高分辨率/OCR profile 后重启 server 仍生效）。
+- `CaptureSession` 把归一化结果写入快照 `capture.normalization`；`/capture/stream` 输出的 `RawCaptureFrame` 已按服务端归一化 BGR8 排列。
+- `ezcon run` 保持独立本地运行（不要求 server）；`ezcon --mcp` stdio 不受影响。
+- `McpServerHost` 新增同端口 HTTP 处理入口（stateless `StreamableHttpServerTransport`），由 `ApiHost` 在 `/mcp` 调用；server 侧 MCP 工具：`run_script`、`stop_script`、`get_device_status`、`get_logs`、`get_frame`、`atomicruntime` 等（通过 server 端口实现）。GUI 不再监听 19390。
+- 自动拉起：UI 查找同级 `ezcon`（或 `EASYCON_SERVER_EXE` / PATH），以 `serve --port N --parent-pid <UI pid>` 启动；UI 退出时 `shutdown` 并等待；`--parent-pid` 监测父进程消失后自动退出，避免孤儿进程。已存在健康 server 时直接附着（不拥有）。
+
+## 6. 前台 UI 改造
+
+- `ConnectedServer`（`EasyCon.Client`）按 `Schema → Protocol → Client` 分层：`IServerClient` 暴露子客户端接口（snapshot/device/capture/recognition/scripts/alerts/options/pad/frame-stream）；连接状态机 `Disconnected → Connecting → Connected → Reconnecting`（外加 `Incompatible`）；进入 Connected 拉快照并订阅 SSE；断线保留最后状态但标记陈旧，重连以快照覆盖。`ServerSnapshotDto` 线程安全缓存。
+- `RemoteDeviceService`、`RemoteCaptureService`、`RemoteScriptService` 等（Avalonia `Services/`）实现 UI 端口：读取来自快照缓存，写操作转 HTTP；事件随快照/SSE 通知线程触发，连接面板等消费方经 `IUiDispatcher` 切回 UI 线程。`RemoteScriptService` 的选项从快照或 `GET /options` 初始化，只有用户显式修改时才 `PATCH /options`；`MainWindowViewModel.ApplyUserSettings` 的 `IsLoading` 保护期不推送选项。
+- **采集帧（无 OpenCV）**：`RemoteCaptureService` 消费 Client 的 `IFrameStreamClient` 帧流与 `FrameLease`（纯像素缓冲 + 元数据），本地仅保留“最新一帧”的紧凑像素存储（BGR8 字节），不出现 `Mat`/OpenCV；Monitor 直接把像素写入 `WriteableBitmap`（BGR→BGRA 转换在 UI 侧用托管代码完成）；TagEditor、AI 工具取帧、截图都走同一像素租约。按需拉流保持：Monitor 可见/脚本运行时保持帧需求，偶发取帧走一次性拉取。
+- **识别**：`RemoteRecognitionService` 经 `ConnectedServer.RecognizeAsync` 调用 `/api/v1/recognize`，标签测试只回传匹配度与 ROI 小图，工具层 OCR 复用同一服务；GUI 不再为识别装配本地 Maa/OCR，**未连接服务端时不保留本地识别/OCR 回退**。`TagEditorCoordinator` 的预览/裁剪/测试全部经 server 完成（不再使用 `MaaLabelConverter`/`MaaVisionService`/`Mat`）。
+- **输入（无 IControllerSession）**：Client 提供 `PadSessionHandle`/`IPadInputSink`；`RemoteControllerSession` 改为基于 pad WS 的 `IPadInputSink` 实现，读状态来自快照；手动输入（Down/Up/方向/HAT/Report/Reset）与 `IPadInput`（按键/摇杆/脉冲）经 pad WS；旧版 MCU 动作/ESP/录制经 `/devices/mcu/command`；画板用 `RemoteDrawingRunner`（基于 pad sink，不经过 HostRunCoordinator）。删除未使用的 `DeviceService`、`DrawingRunner` 及 UI 对 `IControllerSession`/`EasyDevice.Connection` 的依赖。
+- **脚本**：`ScriptService` 仅保留本地编译/格式化/ECX 导出与运行需求分析（依赖 `EasyCon.Script`，不依赖 Core）；`RemoteScriptService` 负责 `Run/RunFromContent/Stop` 与 server 选项同步（`GET/PATCH /options`），不再在本地执行脚本。
+- **告警**：`AlertConfigViewModel`/`QQNotificationViewModel` 经 `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`（含草稿 `ChannelConfig`）与 QQ verify/bind/cancel 端点操作 server 配置与绑定；UI 本地不再持有分发的 `AlertService`/`AlertDispatcher`，只展示 SSE `alert`。
+- **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
+- **日志**：server 独占运行日志落盘；UI 仅消费 SSE `log` 并展示（保留本地终端滚动缓冲），移除 UI 直接 Serilog 落盘；UI 自身诊断单独处理。
+- 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX 导出；「编辑器诊断 ≠ 运行授权」。
+- 退出行为：`OnMainWindowClosing` 不再停止脚本；关闭本地控制连接（释放 pad），UI 关闭后自启 server 由 `ConnectedServer.Dispose/ShutdownAsync` 停止并等待；外部 server 不受影响。
+- 状态栏显示 server 状态（已连接/连接中/重连中/不可用/版本不兼容/地址），由 `ServerStatusViewModel` 驱动；无法连接时提示运行 `ezcon serve`。
+
+**功能迁移表**
+
+| 功能 | 当前 | 后续 |
+|---|---|---|
+| 运行/停止、日志、运行状态 | ✅ server | — |
+| MCU 连接/断开/自动连接/状态、采集连接/断开/状态 | ✅ server | — |
+| 按键输入（键盘/手柄/VPad/画板） | ✅ pad 会话（Client `PadSessionHandle`） | — |
+| 运行选项（HighResolutionTiming、OCR profile） | ✅ `GET/PATCH /options`（server 持久化） | — |
+| 图像识别（标签模板匹配/OCR/区域裁剪） | ✅ `/api/v1/recognize`（纯远程，无本地回退） | — |
+| 远程运行/停止、版本查询、Flash 固件、Reset、UnPair、ESP 配置、录制 | ✅ 经 `/devices/mcu/command`（兼容） | 阶段 2 拆专用端点/二进制 body |
+| 音频采集、AudioLabels | ✅ `EasyCon.Audio`（UI 本地音频 UI + server 音频采集端口） | 阶段 2 扩展远端音频 |
+| Flow 画布/执行 | ❌（暂停） | 阶段 3 接入统一 server |
+| 告警通知 | ✅ server：`GET/PUT /alerts/config`、`POST /alerts/test`、`AlertDispatcher` 分发、SSE `alert` | — |
+| MCP | ✅ 同端口 `/mcp`（默认 fail-closed） | 阶段 2 工具面扩展 |
+
+## 7. 实施与验收
+
+**阶段 0**（已完成）：新增 Protocol/Server/Client 工程、更新分层矩阵与 RepoContractTests、注册 `serve`、`/health`、`/snapshot`、`/events`；`ezcon serve` 打印 URL。
+
+**阶段 1**（已完成）：server 实现 MCU/采集/运行/停止/日志/pad/options/帧流/MCP/关闭；UI 改走 `ConnectedServer` 与远程服务，自动拉起并同步生命周期；移除 GUI 的 `MaaHostSession` 与 19390 MCP 监听、关闭不停止脚本。
+
+**阶段 A（纯契约层）**：新增 `EasyCon.Schema`、`EasyCon.Configuration`；迁移纯模型（帧元数据/标签/手柄报告/配置 POCO/能力端口）与配置存储；Protocol 引用 Schema；Client 拆 `IServerClient`/子客户端接口/`FrameLease`；同步分层矩阵与 `RepoContractTests`。
+
+**阶段 B（能力库拆分）**：新增 `EasyCon.Audio`、`EasyCon.Ai`；`ScriptCompileProfiles`/`EcxExportService`/`ScriptHardwareRequirements` 迁入 `EasyCon.Script`；`EasyCon.SDLInput` 仅依赖 Schema；`EasyCon.Device` 纯模型上移；`EasyCon.Capture` 移除 NAudio 依赖。
+
+**阶段 C（UI 切换）**：UI csproj 去掉 Core/Capture/Device/UI.Common/Serilog/MCP 直接包；改 `App.axaml.cs`、Remote* 服务、Monitor/TagEditor/ToolCallService/ScriptService；删除本地回退、UI 本地运行栈、告警分发、`DeviceService`、`DrawingRunner` 及 UI 对 `IControllerSession` 的依赖。
+
+**阶段 D（Server 所有权）**：实现 `GET /options`、`GET/PUT /alerts/config`、`POST /alerts/test` 与持久化；`ServerAlertService` 接管 QQ/Webhook 分发与 SSE `alert` 结果；`CaptureStateDto.Normalization` 回传；确认 server 独占采集归一化/识别/脚本/日志。
+
+**阶段 E（门禁与文档收尾，已完成）**：`RepoContractTests` 增加 UI 传递依赖闭包检查（禁止 Maa/FlashCap/Tesseract/OpenCV/串口及其项目、禁止直接依赖 Serilog/MCP 包）、UI 源码禁用命名空间/宿主类型检查、当前构建输出的 `deps.json`/原生库检查；`RemoteScriptService` 选项初始化/仅用户修改 PATCH 测试与 `/api/v1/eval`、QQ verify/bind/cancel 端点集成测试；更新文档与验收测试。
+
+**验收**
+
+1. `ezcon serve` → UI 显示已连接，状态与 curl 快照一致；`GET /options` 反映 UI 选项，重启 server 后保持。
+2. UI（或 curl）连接 mock MCU/采集、断开，第二客户端通过 SSE 看到相同状态；采集快照带 `normalization`。
+3. 运行已保存脚本路径：日志流完整、结束状态正确；运行中再次启动返回 `409 run-busy`；停止后 `idle` 且结果 `cancelled`。
+4. 运行未保存文本 + projectPath：诊断行号基于 `entryName`，标签从 projectPath 解析。
+5. 运行中关闭 UI：server 继续运行；重新打开 UI 看到进行中/已完成状态。
+6. 按键脚本：server 自己按键；UI 建立 pad 会话后手动按键生效，关闭会话按键释放。
+7. 连接失败/路径不存在/请求过大均返回结构化错误，UI 展示 message。
+8. UI 自身退出时停止只由它拉起的 server；外部 `ezcon serve` 不受影响。
+9. 标签测试/OCR 断开 server 后明确失败，不回落本地识别；标签预览/裁剪经 `/recognize` 正常返回 ROI PNG。
+10. 告警配置在 UI 编辑保存后落到 server `alert.json`，重启 server 保留；测试发送与运行告警经 SSE `alert` 展示，UI 进程不存在时仍由 server 分发。
+11. UI 构建产物不依赖 Maa/FlashCap/Tesseract/OpenCV/串口/`EasyCon.Core`/`EasyCon.Capture`/`EasyCon.Device`/`EasyCon.Server`，门禁测试通过。
+
+**后续**：阶段 2（专用 MCU/音频端点、pad 安全细化）；阶段 3（Flow 统一、MCP 多运行/队列）。

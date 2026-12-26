@@ -12,13 +12,14 @@ internal sealed partial class Binder
     {
         return syntax switch
         {
+            OutputTextExpr output => BindOutputText(output),
             LiteralExpr lit => BindLiterExpression(lit),
             RuntimeValueExpr rv => BindRuntimeValue(rv),
             ImageLabelExpr il => BindImageLabel(il),
             UnaryExpression unary => BindUnaryExpression(unary),
             BinaryExpression binary => BindBinaryExpression(binary),
             ParenthesizedExpression pre => BindExpression(pre.Expression),
-            Callv1Expression call => BindCallExpression(call),
+            CallExpression call => BindCallExpression(call),
             IndexDefExpression idxDef => BindIndexExpression(idxDef),
             IndexVisitExpression idxVisit => BindIndexVisitExpression(idxVisit),
             SliceExpression slice => BindSliceExpression(slice),
@@ -28,6 +29,17 @@ internal sealed partial class Binder
             FieldAccessExpr field => BindFieldAccessExpression(field),
             _ => ReportUnknownExprAndError(syntax),
         };
+    }
+
+    private BoundExpr BindOutputText(OutputTextExpr output)
+    {
+        BoundExpr? result = null;
+        foreach (BaseExpr part in output.Parts)
+        {
+            BoundExpr text = BindConversion(BindExpression(part), ScriptType.String);
+            result = result == null ? text : BoundFactory.Concat(output, result, text);
+        }
+        return result!;
     }
 
     private BoundExpr BindRuntimeValue(RuntimeValueExpr syntax)
@@ -50,7 +62,7 @@ internal sealed partial class Binder
         return new BoundImageLabelExpression(syntax, syntax.Name);
     }
 
-    private BoundLiteralExpression BindLiterExpression(LiteralExpr syntax)
+    private static BoundLiteralExpression BindLiterExpression(LiteralExpr syntax)
     {
         var val = syntax.Value;
         if (syntax.Value is string input)
@@ -165,7 +177,7 @@ internal sealed partial class Binder
 
     #region 类型转换
 
-    private BoundExpr BindConversion(BoundExpr expr, ScriptType type)
+    private BoundExpr BindConversion(BoundExpr expr, ScriptType type, string? function = null)
     {
         if (type.IsAssignableFrom(expr.Type)) return expr;
         if (type == ScriptType.String
@@ -179,7 +191,7 @@ internal sealed partial class Binder
             || (type.Equals(ScriptType.Ptr) && expr.Type.Equals(ScriptType.Int))
             || (type.Equals(ScriptType.Int) && expr.Type.Equals(ScriptType.Bool)))
             return new BoundConversionExpression(expr.Syntax, type, expr);
-        _diagnostics.ReportCannotConvert(expr.Syntax.Syntax.Location, expr.Type, type);
+        _diagnostics.ReportCannotConvert(expr.Syntax.Syntax.Location, expr.Type, type, function);
         return new BoundErrorExpression(expr.Syntax);
     }
 

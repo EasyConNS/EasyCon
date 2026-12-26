@@ -34,7 +34,7 @@ $a=1  # 也可以在代码后面添加注释
 
 #### PRINT - 控制台输出
 
-由于历史原因，PRINT 不支持表达式，只能打印变量或字符串，使用 `&` 拼接。
+`PRINT` 和 `ALERT` 是输出语句。用 `&` 分隔各段，裸文本无需引号。只有整段为变量（含 `@` 外部变量）或常量时才取值。函数调用、算式和数组索引按原文输出。要保留段首尾的空格，或输出字面量 `&`、`$变量名`，请给该段加引号。
 
 ```ecs
 # 输出文本（引号可选）
@@ -498,7 +498,28 @@ $攻击力 = 50
 $名字 = "勇者"
 ```
 
-### 5.2 数据类型
+### 5.2 常量与弃赋值
+
+以 `_` 开头（不带 `$`）的标识符是**常量**：声明时必须赋值，且右侧须为编译期可求值的表达式（字面量、其他常量及其算术组合），求值结果折叠进使用点；同名常量重复定义报错。常量在编译期固定，不占运行时存储。同一常量在函数外声明即为模块级常量，库文件中的常量对本模块可见（跨模块不导出）。
+
+```ecs
+_MAX_HP = 100
+_NAME = "勇者"
+_RATIO = 1.5
+_ENABLED = true
+
+# 输出 100
+PRINT _MAX_HP
+_MAX_HP = 200          # 错误：常量重复定义
+```
+
+`_ = 表达式` 是**弃赋值**：求值右侧表达式但丢弃结果（用于显式消费有副作用的调用）。
+
+```ecs
+_ = RAND(10)           # 消耗一个随机数，不保存
+```
+
+### 5.3 数据类型
 
 #### 整数 (INT)
 
@@ -512,13 +533,15 @@ $zero = 0
 
 #### 布尔值 (BOOL)
 
-布尔值通过比较表达式产生，不支持 `true`/`false` 字面量。
+布尔字面量仅支持全小写的 `true`/`false`（`TRUE`/`True` 等写法报错）；布尔值也可由比较与逻辑表达式产生。
 
 ```ecs
+$ready = true
+$busy = false
 $is_ready = 1 > 0     # true
 $isValid = 1 > 2      # false
-$result = 1 > 2       # false
 $flag = 5 == 5        # true
+$ok = true and not $busy   # 逻辑运算
 ```
 
 #### 字符串 (STRING)
@@ -539,12 +562,15 @@ $backslash = "路径\\到\\文件"
 
 #### 数组
 
-支持同类型数组，使用方括号定义。
+支持同类型数组，使用方括号定义。**初始化元素仅允许编译期常量**（数字、字符串、`true`/`false`、`_` 常量及其一元负号）；变量、函数调用与识图标签在语法阶段即被拒绝。需要运行时构造的数组用 `APPEND` 逐个添加。
 
 ```ecs
 $numbers = [1, 2, 3, 4, 5]
 $empty = []
 $names = ["Alice", "Bob", "Charlie"]
+$table = [1, -2, _MAX_HP]
+$bad = [$x]            # 错误：数组初始化只允许常量元素
+$good = APPEND([], $x) # 运行时构造用 APPEND
 ```
 
 ---
@@ -654,6 +680,10 @@ $a >>= 1       # 右移赋值
 
 ### 7.1 函数定义
 
+函数参数不再限制为 7 个。参数数受字节码上限（最多 254 个）和**单个函数的 255 槽寄存器预算**
+共同约束：参数、调用暂存、存活值和表达式临时值均占槽位，预算不足时会报寄存器溢出。普通函数与
+`EXTERN FUNC` 使用相同的调用规则；GUI 与 CLI 均可调用超过 7 个参数的函数。
+
 #### 无参数函数
 
 ```ecs
@@ -708,6 +738,8 @@ ENDFUNC
 
 ### 7.2 函数调用
 
+独立调用不带括号，例如 `BEEP 440, 100`。只有表达式中的调用带括号，例如 `$r = RAND(10)` 或 `WAIT RAND(100) + 50`。省略全部实参的自定义函数用 `CALL 函数名`。`PRINT`、`ALERT` 使用第 1.2 节的文本分段规则。
+
 ```ecs
 # 调用无返回值函数 - CALL 语法
 CALL say_hello
@@ -729,6 +761,25 @@ $flag = isPositive(5)   # true (1 > 0)
 ```
 
 ### 7.3 函数特性
+
+#### 默认参数
+
+```ecs
+FUNC repeatDelay($times: INT, $ms: INT = 50)
+    FOR $times
+        WAIT $ms
+    NEXT
+ENDFUNC
+
+repeatDelay 3          # 每次 50 ms
+repeatDelay 3, 100    # 每次 100 ms
+```
+
+- 默认参数放在必填参数之后，只能从末尾省略。没有类型标注时，参数类型为 `INT`。
+- 默认值可用 `INT`、`DOUBLE`、`BOOL` 和 `STRING` 字面量，包括负数、`true`、`false` 和空字符串。`DOUBLE` 也接受整数字面量。变量、命名常量、运算和调用不能用作默认值。
+- 编译器在调用处补齐实参。重载匹配程度相同时，优先选择需要补齐参数较少的重载；仍有多个候选时报告歧义。
+
+#### 递归与重载
 
 ```ecs
 # 递归函数
@@ -966,32 +1017,48 @@ $value = JQ($json, ".value")     # 42
 AMIIBO 0             # 切换到槽位0
 AMIIBO 5             # 切换到槽位5
 AMIIBO $slot         # 使用变量
+
+# REBOOT - 请求重启设备（当前静默跳过）
+REBOOT
 ```
 
 ---
 
 ## 第十一部分：模块与导入
 
-### 11.1 导入库脚本
+### 11.1 导入规则
+
+模块可见性由目录结构决定（目录即包，类 Go）：
+
+- **主脚本并列互不打扰**：项目根可并列任意多个主脚本，各自独立编译运行；
+  主脚本只默认导入 std/vision/lib，不与同目录其他脚本互见。
+- **模块同目录互相可见**：同一目录内的模块互见函数/结构体/常量，无需 IMPORT；扫描不递归，
+  lib/ 的各级子目录各自适用该规则。
+- **lib/ 目录自动导入**：主脚本同目录 `lib/*.ecs` 自动对主脚本可见（lib 内文件互见同上）。
+- **跨目录必须显式导入**：导入路径相对**当前脚本所在目录**解析。
+
+完整规则与编译序见 [ModuleImportRules.md](ModuleImportRules.md)；脚手架可通过
+`ezcon init` 生成（见 §11.4）。
 
 ```ecs
-# 导入库文件（必须放在脚本开头）
-IMPORT "utils.ecs"
-IMPORT "math.ecs"
+# 显式导入（跨目录时必须；须放在脚本开头）
+IMPORT "net/http.ecs"          # → 当前目录 net/http.ecs，模块名 "net/http"
+IMPORT "lib/tools.ecs" AS t    # AS 别名：只能 t.func() 限定访问
 
-# 库文件放在脚本同目录的 lib/ 文件夹中
+# 同目录 / lib/ 内的函数直接调用，无需 IMPORT
+$r = twice(21)
 ```
 
 ### 11.2 库脚本规范
 
-库脚本只能包含：
+库脚本（被他人调用的模块）只能包含：
 - 函数定义（FUNC/ENDFUNC）
 - 结构体定义（STRUCT/END）
 - 外部函数声明（EXTERN）
-- 全局变量或常量定义
+- 全局变量或常量定义（模块私有，调用方不可见；顶层语句编译为模块初始化，先于 main 执行）
 
 ```ecs
-# lib/utils.ecs
+# lib/math.ecs
 FUNC max($a, $b):INT
     IF $a > $b
         RETURN $a
@@ -1011,11 +1078,36 @@ ENDFUNC
 
 ### 11.3 标准库
 
-以下函数自动可用，无需导入：
+标准库源码位于仓库根目录的 [lib/std.ecs](../lib/std.ecs) 和 [lib/vision.ecs](../lib/vision.ecs)。构建时两份文本嵌入程序集，运行时自动可用，无需在脚本项目中复制或导入：
 
 ```ecs
-$t = TIME()           # 获取脚本运行时间（毫秒）
+$text = READFILE("config.json")  # std
+$frame = FRAME()                 # vision
 ```
+
+### 11.4 项目初始化（ezcon init）
+
+CLI 提供脚手架命令，默认在当前目录生成基础项目框架：
+
+```bash
+ezcon init [path] [--force]
+```
+
+生成结构：
+
+```
+<项目根>/
+├── main.ecs          主脚本（调用 lib/ 中的 ADD 并打印欢迎信息）
+├── lib/mod1.ecs      库模块（FUNC ADD）
+├── models/           模型/字典资产（空）
+└── ImgLabel/         识图标签（空；运行时只识别顶层 *.IL）
+```
+
+- `path` 缺省为当前目录，目录不存在时自动创建
+- 已存在 `main.ecs` / `lib/mod1.ecs` 时默认拒绝且不做任何写入；`--force` 只覆盖这两个模板文件
+- `lib/*.ecs` 自动导入（规则 R3），`main.ecs` 无需 `IMPORT`
+- `models/` 只是脚本相对路径约定（如 `NET_LOAD("models/x.onnx")`），运行前需在项目根目录执行
+  `ezcon run main.ecs`
 
 ---
 
@@ -1255,18 +1347,119 @@ ENDFUNC
 
 ---
 
-## ONNX 推理实验函数（NET_*）
+## ONNX 句柄族（NET_IMAGE / NET_RUNH / NET_SCALE / NET_FREE / NET_UNLOAD）
 
-> 实验面：走 L3 名表，宿主须装配 `IInference` 能力（OpenCvSharp.Dnn 后端）；
+> 与 NET_* 同族（L3 名表 + VISION 特征位，单片机拒跑）。大数组驻留宿主侧，
+> 脚本只见句柄——原生边界纯标量协议不变。适合卷积类视觉模型（det/rec/分类器）。
+
+```ecs
+# 图像 → 张量句柄（抓当前画面；负坐标 = 全帧，正坐标 = ROI）
+$img = NET_IMAGE(-1, -1, -1, -1, 640, 640, "rgb")    # RGB [1,3,640,640]，像素 0-255
+$img = NET_IMAGE(100, 50, 200, 80, 320, 32)          # 灰度 [1,1,32,320]（缺省 mode）
+
+# 逐元素变换 t2 = t·scale + offset（归一化在此组合，如 1/255）
+$t = NET_SCALE($img, 0.003921568627, 0.0)
+
+# 以句柄张量为输入推理：返回输出元素个数（0 = 失败）；NET_OUT(i) 逐元素读取
+$n = NET_RUNH($net, $t)
+$o = NET_OUT(0)
+
+# 释放资源（长脚本建议显式释放张量；会话结束宿主统一回收）
+NET_FREE $img
+NET_UNLOAD $net
+```
+
+约定：
+- `NET_IMAGE` 模式串：`"gray"`（[1,1,H,W]）| `"rgb"`（[1,3,H,W]，CHW 平铺）|
+  `"letter"`（YOLO letterbox：等比缩放至目标内、居中、四周垫 114 灰、RGB 通道）；
+  `"rgb"`/`"gray"` 可加 `'c'` 后缀（如 `"rgbc"`）改为 cover 缩放 + 居中裁剪
+  （不变形不垫边，分类模型常规）。`NET_IMAGE_FILE(path, w, h [, mode])` 同管线吃本地图片文件。
+- 像素为 0-255 原始值，模型专属归一化用 `NET_SCALE`（全局仿射）与
+  `NET_NORM`（逐通道 (x-mean[c])/std[c]，通道号按张量形状自动推断）组合；宿主保持模型中立。
+- 张量形状由宿主按模式自动声明，`NET_RUNH` 校验会话与句柄有效性。
+
+---
+
+## 分类链路配方（NET_NORM + NET_ARGMAX + NET_LABEL）
+
+> ResNet 类图像分类模型全链路——预处理策略全部留在脚本可见的 ECS 层
+> （`NET_SCALE` ⊕ `NET_NORM` 任意组合），解码用已修二维的 `NET_ARGMAX`，类名走标签表。
+
+```ecs
+$net = NET_LOAD("resnet18.onnx")
+
+# 预处理：cover 裁剪 → /255 → ImageNet 逐通道归一化（每步都是通用原语，可自由替换）
+$t = NET_SCALE(NET_IMAGE_FILE("test.png", 224, 224, "rgbc"), 1.0 / 255, 0)
+$t = NET_NORM($t, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+
+# 推理 + 解码：[1,1000] 向量输出按 1 行 1000 列解码
+NET_RUNH $net, $t
+$cls = NET_ARGMAX(0)
+
+# 类名（可选辅助层：不加载标签表就零依赖）
+NET_LABELS "imagenet_classes.txt"
+$label = NET_LABEL($cls)
+PRINT $label
+```
+
+约定：
+- `NET_NORM(tensor, mean, std): PTR` 返回新句柄；mean/std 长度须为 1 或等于通道数，否则 -1。
+- `NET_ARGMAX` **末维 = 类别维**：`[1,T,C]` 逐行（PP-OCR rec/序列解码）、
+  `[1,N]` 向量输出按 1 行 N 列（分类 logits）。`NET_ROWS()` 同口径。
+- `NET_LABELS(path): INT`（**行号即索引**：逐行原样占位，空行/空白字符行也是条目，
+  仅去行尾 CR——保 PP-OCR 类字典的行号语义；重复加载整体替换，失败 -1）、
+  `NET_LABEL(i): STRING`（越界/未加载 → ""）。纯字符串处理，不依赖推理能力。
+  CTC 字典配合：class id c → `NET_LABEL(c - 1)`（blank 占位）。
+- top-k / 概率序列等自定义解码：`NET_OUT(i)` 循环自写（预处理与解码均可替换的出口）。
+
+---
+
+## YOLO26 检测配方（YOLO_DETECT + YOLO_* 访问器）
+
+> std 配方 + 宿主加速洞（与 PP-OCR 的 CTC_FOLD 同一模式）。面向 **YOLO26 端到端导出**
+> （Ultralytics 默认导出即端到端，免 NMS）：输出 `[1,300,6]` =
+> `[x1, y1, x2, y2, conf, class_id]`，坐标在 640×640 letterbox 空间，按分数降序。
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$c = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)   # 采集 ROI → letterbox → 1/255 → 推理 → 解码
+$i = 0
+WHILE $i < YOLO_COUNT()
+    $cls = YOLO_CLS($i)
+    $s = YOLO_SCORE($i)
+    $x = YOLO_X1($i)
+    PRINT $cls
+    $i = $i + 1
+END
+NET_UNLOAD $net
+```
+
+约定：
+- `YOLO_DETECT(net, x, y, w, h, thresh): INT` 返回命中数；访问器按**命中列表**下标读取，
+  坐标已逆映射回屏幕并**裁剪回 ROI 内容区**（Ultralytics predict 同约定，可直接用于点击/绘制；
+  letterbox 几何由配方计算，与宿主 `"letter"` 模式同式零漂移）。
+- 防呆在配方层：输出元素数 / `NET_ROWS()` ≠ 6（如 `end2end=False` 导出的 `[1,8400,·]`）→ 返回 -1
+  （宿主不做形状假设，协议知识归配方）。
+- 越界语义：`YOLO_CLS`/坐标访问器返回 -1，`YOLO_SCORE` 返回 -1.0（与 NET_ARGMAX 同约定）。
+- 类别名映射（class_id → 名称）属用户脚本策略（COCO 或自训模型的类别表脚本自理）。
+- 想自实现解码策略：`NET_ROWS` + `NET_OUT(i*6+j)` 扁平寻址原始输出。
+- 真模型 smoke（OpenCV DNN × YOLO26n 端到端图已验证兼容，见 test/assets/README.md 资产约定）。
+
+---
+
+## ONNX 推理函数（NET_*）
+
+> 走 L3 名表，宿主须装配 `IInference` 能力（OpenCvSharp.Dnn 后端）；
 > 镜像带 VISION 特征位——单片机参考桩不支持，加载期拒跑（ECS_ERR_FEAT）。
 
 ```ecs
 # 加载 ONNX 模型，返回会话句柄（-1 = 失败）
 $net = NET_LOAD("models/demo.onnx")
 
-# 执行推理：输入为数值数组（展平），返回输出元素个数（0 = 失败）
-$in = [1, 2, 3]
-$n = NET_RUN($net, $in)
+# 句柄族：图像/张量大数组驻留宿主，脚本只见句柄
+$img = NET_IMAGE(0, 0, 0, 0, 64, 32, "rgb")   # 采集 → 张量句柄
+$t = NET_SCALE($img, 1.0 / 255, -0.25)        # 仿射变换（如 PP-OCR 归一化）
+$n = NET_RUNH($net, $t)                       # 推理，返回输出元素个数（0 = 失败）
 
 # 逐元素读取输出（越界返回 0）
 $o0 = NET_OUT(0)
@@ -1274,8 +1467,8 @@ PRINT $o0
 ```
 
 约束：
-- 纯标量协议——原生调用边界不携带数组，输出只能经 `NET_OUT(i)` 逐个读取。
-- 未装配推理能力时：`NET_LOAD` 返回 -1、`NET_RUN` 返回 0、`NET_OUT` 返回 0（不报错）。
+- 纯标量协议——原生调用边界不携带数组，大数组驻留宿主（张量/输出经句柄引用），输出经 `NET_OUT(i)` 逐个读取。
+- 未装配推理能力时按 S-21 缺省值表降级（不报错）：`NET_LOAD` 返回 -1、`NET_ARGMAX` 返回 -1、句柄族（`__NET_IMAGE__`/`__NET_IMAGE_FILE__`/`NET_RUNH`/`NET_SCALE`/`NET_NORM`/`NET_ROWS`/`NET_FREE`/`NET_UNLOAD`）返回 0、`NET_OUT` 返回 0；标签表 `NET_LABELS` 返回 -1、`NET_LABEL` 返回 ""；YOLO 侧 `__YOLO_DECODE__`/`YOLO_COUNT` 返回 0、`YOLO_*` 访问器返回 -1/-1.0。
 - 模型文件为外部资产，不入库。
 
 ---
@@ -1284,35 +1477,98 @@ PRINT $o0
 
 ### A. 关键字完整列表
 
+<!-- BEGIN GENERATED: keywords -->
 | 类别 | 关键字 |
 |------|--------|
-| 控制流 | IF / ELIF / ELSE / ENDIF |
-| 循环 | FOR / TO / NEXT / WHILE / UNTIL / END / BREAK / CONTINUE |
-| 函数 | FUNC / ENDFUNC / RETURN |
-| 导入 | IMPORT / EXTERN / FROM / AS |
-| 结构 | STRUCT |
-| 逻辑 | and / or / not |
-| 按键 | A / B / X / Y / L / R / ZL / ZR / MINUS / PLUS / HOME / CAPTURE / LCLICK / RCLICK |
-| 摇杆 | LS / RS / UP / DOWN / LEFT / RIGHT / UPLEFT / UPRIGHT / DOWNLEFT / DOWNRIGHT / RESET |
+| 关键字 | `import` / `if` / `elif` / `else` / `endif` / `while` / `until` / `end` / `for` / `to` / `in` / `step` / `break` / `continue` / `next` / `func` / `endfunc` / `return` / `true` / `false` / `reset` / `extern` / `as` / `from` / `struct` |
+| 逻辑词 | `and` / `or` / `not` |
+| 按键 | `A` / `B` / `X` / `Y` / `L` / `R` / `ZL` / `ZR` / `MINUS` / `PLUS` / `HOME` / `CAPTURE` / `LCLICK` / `RCLICK` |
+| 摇杆 | `LS` / `RS` |
+| 方向 | `UP` / `DOWN` / `LEFT` / `RIGHT` / `DOWNLEFT` / `DOWNRIGHT` / `UPLEFT` / `UPRIGHT` |
+<!-- END GENERATED: keywords -->
+
+> 表体由 `test/EasyCon.Tests/Docs/ScriptDocSyncTests.cs` 从 `src/EasyCon.Script/Syntax/Lexer.cs` 的词表生成并校验，
+> 词名保持源码拼写：通用关键字接受全大写或全小写（`true` / `false` 仅全小写），`and` / `or` / `not` 小写，
+> 按键 / 摇杆 / 方向大写。重新生成表体：
+>
+> ```bash
+> EASYCON_REGEN_SCRIPT_DOC=1 dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj -c Release --filter "FullyQualifiedName~ScriptDocSyncTests.Regenerate_DocAppendices"
+> ```
 
 ### B. 内置函数速查
 
-| 函数 | 说明 |
-|------|------|
-| WAIT(ms) | 延时指定毫秒 |
-| TIME() | 获取运行时间 |
-| RAND(max) | 随机数 0~max-1 |
-| LEN(var) | 获取数组/字符串长度 |
-| APPEND(arr, val) | 数组添加元素 |
-| STRING(var) | 转换为字符串 |
-| INT(var) | 转换为整数 |
-| PRINT(msg) | 控制台输出 |
-| ALERT(msg) | 外部推送 |
-| BEEP(freq, dur) | 蜂鸣器 |
-| ENV(name) | 获取环境变量 |
-| ENCODE(arr, type) | 字节数组编码 |
-| JQ(json, query) | JSON查询 |
-| AMIIBO(index) | Amiibo槽位 |
+<!-- BEGIN GENERATED: builtins -->
+| 符号 | 参数 | 返回 | 路由 | 特征位 | MCU | 备注 |
+|------|------|------|------|--------|-----|------|
+| `WAIT` | duration: int = 50 | void | Intrinsic |  | ✓ |  |
+| `APPEND` | array: any, value: any | any | Intrinsic |  | ✓ |  |
+| `LEN` | var: any | int | Intrinsic |  | ✓ |  |
+| `STRING` | var: any | string | Intrinsic |  | ✓ |  |
+| `INT` | var: any | int | Intrinsic |  | ✓ |  |
+| `__CAPTURE__` | x: int, y: int, width: int, height: int | string | NativeName |  |  |  |
+| `__TESSERACT__` | x: int, y: int, width: int, height: int, lang: string | string | NativeName |  |  |  |
+| `__ROI__` | image: string, x: int, y: int, width: int, height: int | string | NativeName |  |  |  |
+| `__TESSERACT_INIT__` | lang: string, dataPath: string, engineMode: string, psmode: string | bool | NativeName |  |  |  |
+| `__CTC_FOLD__` | blank: int, charset: string, base: int | string | NativeName | Vision |  |  |
+| `PRINT` | message: string = "" | void | Syscall |  | ✓ |  |
+| `ALERT` | message: string | void | Syscall |  | ✓ |  |
+| `RAND` | max: int = 100 | int | Syscall |  | ✓ |  |
+| `TIME` |  | int | Syscall |  | ✓ |  |
+| `BEEP` | freq: int, duration: int | void | Syscall |  | ✓ |  |
+| `AMIIBO` | index: int | void | Syscall |  | ✓ |  |
+| `ARG` | index: int | string | Syscall |  | ✓ |  |
+| `ENV` | name: string | string | Syscall |  | ✓ |  |
+| `REBOOT` |  | void | Syscall |  | ✓ |  |
+| `APP` |  | string | Syscall |  | ✓ | 运行时值 |
+| `OCR_CONF` |  | int | Syscall |  |  |  |
+| `FOPEN` | path: string, mode: string | ptr | Syscall | File |  |  |
+| `FREAD` | handle: ptr, count: int | string | Syscall | File | ✓ |  |
+| `FWRITE` | handle: ptr, data: string | int | Syscall | File | ✓ |  |
+| `FCLOSE` | handle: ptr | void | Syscall | File |  |  |
+| `FEOF` | handle: ptr | bool | Syscall | File |  |  |
+| `FILE_EXISTS` | path: string | bool | Syscall | File |  |  |
+| `__ENCODE__` | array: byte[], type: string | string | NativeName |  |  |  |
+| `__JQ__` | json: string, query: string | string | NativeName |  |  |  |
+| `AUDIO_LOAD` | labelName: string | void | NativeName | Audio |  |  |
+| `AUDIO_SCORE` | labelName: string | int | NativeName | Audio |  |  |
+| `AUDIO_UNLOAD` | labelName: string | void | NativeName | Audio |  |  |
+| `NET_LOAD` | path: string | ptr | NativeName | Vision |  |  |
+| `NET_OUT` | index: int | double | NativeName | Vision |  |  |
+| `__NET_IMAGE__` | image: string, width: int, height: int, mode: string | ptr | NativeName | Vision |  |  |
+| `NET_RUNH` | net: ptr, tensor: ptr | int | NativeName | Vision |  |  |
+| `NET_SCALE` | tensor: ptr, scale: double, offset: double | ptr | NativeName | Vision |  |  |
+| `NET_FREE` | handle: ptr | int | NativeName | Vision |  |  |
+| `NET_UNLOAD` | net: ptr | int | NativeName | Vision |  |  |
+| `NET_ARGMAX` | row: int | int | NativeName | Vision |  |  |
+| `NET_ROWS` |  | int | NativeName | Vision |  |  |
+| `NET_NORM` | tensor: ptr, mean: double[], std: double[] | ptr | NativeName | Vision |  |  |
+| `__NET_IMAGE_FILE__` | path: string, width: int, height: int, mode: string | ptr | NativeName | Vision |  |  |
+| `NET_LABELS` | path: string | int | NativeName |  |  |  |
+| `NET_LABEL` | index: int | string | NativeName |  |  |  |
+| `__YOLO_DECODE__` | thresh: double, scale: double, padX: double, padY: double, roiX: int, roiY: int | int | NativeName | Vision |  |  |
+| `YOLO_COUNT` |  | int | NativeName | Vision |  |  |
+| `YOLO_CLS` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_SCORE` | index: int | double | NativeName | Vision |  |  |
+| `YOLO_X1` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_Y1` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_X2` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_Y2` | index: int | int | NativeName | Vision |  |  |
+| `__DET_BOXES__` | thresh: double, scale: double, roiX: int, roiY: int, mapW: int, mapH: int | int | NativeName | Vision |  |  |
+| `DET_COUNT` |  | int | NativeName | Vision |  |  |
+| `DET_X` | index: int | int | NativeName | Vision |  |  |
+| `DET_Y` | index: int | int | NativeName | Vision |  |  |
+| `DET_W` | index: int | int | NativeName | Vision |  |  |
+| `DET_H` | index: int | int | NativeName | Vision |  |  |
+| `ENCODE` | array: byte[], type: string = "utf8" | string | StdlibSource |  |  |  |
+| `JQ` | json: string, query: string | string | StdlibSource |  |  |  |
+| `READFILE` | path: string | string | StdlibSource | File |  |  |
+| `WRITEFILE` | path: string, data: string | void | StdlibSource | File |  |  |
+| `APPENDFILE` | path: string, data: string | void | StdlibSource | File |  |  |
+<!-- END GENERATED: builtins -->
+
+> 表体由同一测试从 `src/EasyCon.Script/Binding/BuiltinFunctions.cs` 的能力清单（`Manifest`）生成并校验：
+> `__` 前缀符号为宿主洞函数（lib-only 或内联打洞），备注「运行时值」为 ABI 运行时值而非脚本可调用函数。
+> 各函数语义见正文「第十部分：内置函数」等章节，路由语义见 docs/VM2.md §7。
 
 ### C. 类型对照表
 

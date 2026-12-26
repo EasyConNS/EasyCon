@@ -23,7 +23,6 @@ public class ModuleCacheOptimizationTests
         """;
 
     const string MainSource = """
-        IMPORT "utils.ecs"
         $r = twice(21)
         PRINT $r
         """;
@@ -150,6 +149,41 @@ public class ModuleCacheOptimizationTests
         Assert.That(hostWarm.Lines, Is.EqualTo(hostCold.Lines));
         Assert.That(hostWarm.Lines, Is.EqualTo(new[] { "42" }));
         Assert.That(warm.MainTree, Is.Not.Null, "MainTree 恒可用");
+    }
+
+    [Test]
+    public void DefaultArguments_DiskHitAndChangedDependency()
+    {
+        string main = Path.Combine(_dir, "main.ecs");
+        string library = Path.Combine(_dir, "other", "scale.ecs");
+        Directory.CreateDirectory(Path.GetDirectoryName(library)!);
+        File.WriteAllText(main, "IMPORT \"other/scale.ecs\" AS math\nmath.show 3\nmath.show 4, 10\n$result = math.scale(5)\nPRINT $result");
+        const string source = """
+            FUNC scale($v:INT, $factor:INT = 2):INT
+                RETURN $v * $factor
+            ENDFUNC
+            FUNC show($v:INT, $factor:INT = 2)
+                $result = scale($v, $factor)
+                PRINT $result
+            ENDFUNC
+            """;
+        File.WriteAllText(library, source);
+        CompileOptions options = new() { ObjDir = _objDir, UseDiskCache = true };
+        void Check(string[] expected, bool hot)
+        {
+            var project = ProjectCompiler.CompileProject(main, options);
+            Assert.That(project.Success, Is.True, string.Join("\n", project.Diagnostics));
+            if (hot) Assert.That(project.CacheMisses, Is.Zero);
+            EcxHost host = RecordedHost();
+            Assert.That(EcxInterpreter.Run(project.Image!, host), Is.Zero);
+            Assert.That(host.Lines, Is.EqualTo(expected));
+        }
+
+        Check(["6", "40", "10"], false);
+        Check(["6", "40", "10"], true);
+        File.WriteAllText(library, source.Replace("= 2", "= 7"));
+        Check(["21", "40", "35"], false);
+        Check(["21", "40", "35"], true);
     }
 
     [Test]

@@ -10,6 +10,8 @@ using System.Diagnostics;
 namespace EasyCon.Tests;
 
 [TestFixture]
+[Category("Benchmark")]
+[Explicit("性能基准，仅在手动点名运行时执行")]
 public class PerformanceBenchmarks
 {
     private const int BenchmarkIterations = 5;

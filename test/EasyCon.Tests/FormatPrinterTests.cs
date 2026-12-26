@@ -7,6 +7,22 @@ namespace EasyCon.Tests;
 public class FormatPrinterTests
 {
     [Test]
+    public void Format_DefaultsAndCalls_RoundTrip()
+    {
+        const string source = """
+            FUNC show($a: INT = -1, $b: DOUBLE = 1.0, $s: STRING = "a&b", $flag: BOOL = false)
+                PRINT $s
+            ENDFUNC
+            CALL show
+            show 2, 0.5, "end", true
+            """;
+        string formatted = Format(source);
+        Assert.That(formatted, Is.EqualTo(Normalize(source)));
+        Assert.That(Format(formatted), Is.EqualTo(formatted));
+        Assert.That(Compilation.CompileSource(formatted).Image, Is.Not.Null);
+    }
+
+    [Test]
     public void Format_IfElifElse_IndentsBranchBodies()
     {
         var code = """
