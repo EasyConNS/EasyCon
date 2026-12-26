@@ -343,23 +343,9 @@ public class AudioLabelEditorRenderTests
         }
     }
 
-    private static void PumpUntilCompleted(Task task)
-    {
-        PumpUntil(() => task.IsCompleted);
-        Assert.That(task.IsCompletedSuccessfully, Is.True);
-    }
+    private static void PumpUntilCompleted(Task task) => UiTestPump.UntilCompleted(task);
 
-    private static void PumpUntil(Func<bool> completed)
-    {
-        Stopwatch timeout = Stopwatch.StartNew();
-        while (!completed() && timeout.Elapsed < TimeSpan.FromSeconds(5))
-        {
-            Dispatcher.UIThread.RunJobs();
-            Thread.Yield();
-        }
-        Dispatcher.UIThread.RunJobs();
-        Assert.That(completed(), Is.True);
-    }
+    private static void PumpUntil(Func<bool> completed) => UiTestPump.Until(completed);
 
     private sealed class FakeSource : IAudioCaptureSource
     {

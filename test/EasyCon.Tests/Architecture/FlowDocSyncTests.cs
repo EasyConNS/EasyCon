@@ -232,9 +232,8 @@ public class FlowDocSyncTests
     [Test]
     public async Task HttpRoutes_RespondOnLiveService()
     {
-        int port = 25000 + Random.Shared.Next(2000);
         using FlowServiceState state = new();
-        await using FlowServiceHttp http = new(state, port);
+        await using FlowServiceHttp http = new(state, 0);
         await http.StartAsync(CancellationToken.None);
         using HttpClient client = new() { BaseAddress = new Uri(http.Url) };
 
@@ -254,7 +253,8 @@ public class FlowDocSyncTests
         using HttpResponseMessage unknown = await client.GetAsync("/api/flow-doc-sync-not-a-route");
         Assert.That((int)unknown.StatusCode, Is.EqualTo(404), "未知路径必须 404，否则上面的探测没有意义");
         Assert.That(problems, Is.Empty, "FlowServiceHttp 运行时路由与源码 case 分支不一致");
-        Assert.That(http.Url, Is.EqualTo($"http://127.0.0.1:{port}"), "文档 §4 声称服务只绑定 127.0.0.1");
+        Assert.That(http.Port, Is.GreaterThan(0), "port=0 必须由系统分配实际端口");
+        Assert.That(http.Url, Is.EqualTo($"http://127.0.0.1:{http.Port}"), "文档 §4 声称服务只绑定 127.0.0.1");
     }
 
     // ---- MCP 工具 ----

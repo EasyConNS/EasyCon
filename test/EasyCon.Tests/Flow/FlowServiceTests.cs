@@ -170,11 +170,10 @@ public class FlowServiceTests
     [Test]
     public async Task HttpService_ServesNodeRunAndOptionsRoutes()
     {
-        var port = 25000 + Random.Shared.Next(2000);
         using var state = new FlowServiceState();
-        await using var http = new FlowServiceHttp(state, port);
+        await using var http = new FlowServiceHttp(state, 0);
         await http.StartAsync(CancellationToken.None);
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var client = new HttpClient { BaseAddress = new Uri(http.Url) };
 
         // 单节点试跑（decision 层）
         var run = await client.PostAsJsonAsync("/api/node/run",
@@ -236,9 +235,11 @@ public class FlowServiceTests
     {
         using var state = new FlowServiceState();
         var runId = state.StartFlow(LoopGraph);
-        await Task.Delay(80);
+        await state.WaitForFlowStepAsync(runId).WaitAsync(TimeSpan.FromSeconds(5));
         state.StopFlow(runId);
-        await WaitForAsync(() => StatusOf(state, runId) == "stopped");
+        Task? completion = state.FlowTask(runId);
+        Assert.That(completion, Is.Not.Null);
+        await completion!.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.That(StatusOf(state, runId), Is.EqualTo("stopped"));
     }
 
@@ -373,12 +374,11 @@ public class FlowServiceTests
     [Test]
     public async Task HttpService_ServesCatalogDeviceAndFlowRoutes()
     {
-        var port = 23000 + Random.Shared.Next(2000);
         using var state = new FlowServiceState();
-        await using var http = new FlowServiceHttp(state, port);
+        await using var http = new FlowServiceHttp(state, 0);
         await http.StartAsync(CancellationToken.None);
 
-        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+        using var client = new HttpClient { BaseAddress = new Uri(http.Url) };
 
         var health = await client.GetFromJsonAsync<JsonElement>("/api/health");
         Assert.That(health.GetProperty("ok").GetBoolean(), Is.True);
@@ -398,17 +398,18 @@ public class FlowServiceTests
         Assert.That((int)run.StatusCode, Is.EqualTo(200));
         var runId = (await run.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("runId").GetString()!;
 
-        var completed = false;
-        for (var i = 0; i < 50 && !completed; i++)
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        JsonElement first = default;
+        while (true)
         {
-            await Task.Delay(50);
             var status = await client.GetFromJsonAsync<JsonElement>($"/api/flow/status?runId={runId}");
-            var first = status.GetProperty("runs").EnumerateArray().First();
-            completed = first.GetProperty("status").GetString() == "completed";
-            if (completed)
-                Assert.That(first.GetProperty("events").GetArrayLength(), Is.GreaterThan(0), "应有节点事件");
+            first = status.GetProperty("runs").EnumerateArray().First();
+            if (first.GetProperty("status").GetString() == "completed")
+                break;
+            Assert.That(sw.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)), "HTTP 提交的图应在 5 秒内执行完成");
+            await Task.Delay(25);
         }
-        Assert.That(completed, Is.True, "HTTP 提交的图应执行完成");
+        Assert.That(first.GetProperty("events").GetArrayLength(), Is.GreaterThan(0), "应有节点事件");
 
         // 非法图 → 400 + 可读错误
         var bad = await client.PostAsync("/api/flow/run",
@@ -428,6 +429,7 @@ public class FlowServiceTests
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
             await Task.Delay(25);
+        Assert.That(condition(), Is.True, $"等待条件超时（{timeoutMs}ms）");
     }
 
     // ---- MCP/Agent 工具（与 HTTP 同源）----

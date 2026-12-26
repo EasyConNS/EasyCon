@@ -62,18 +62,7 @@ public class MonitorViewModelDoubleBufferTests
     }
 
     private static void WaitUntil(Func<bool> condition, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            if (condition())
-                return;
-            Thread.Sleep(25);
-        }
-        Dispatcher.UIThread.RunJobs();
-        Assert.That(condition(), Is.True, $"等待条件超时（{timeout.TotalSeconds}s）");
-    }
+        => UiTestPump.Until(condition, timeout);
 
     [Test]
     public void FrameOutputRotatesBetweenTwoPooledBitmaps()
@@ -165,16 +154,11 @@ public class MonitorViewModelDoubleBufferTests
             vm.Close();
             int frameIndexAtClose = vm.FrameIndex;
 
-            // 给在途的渲染与 Post 回调留出窗口，再确认循环确实已停
-            var settleDeadline = DateTime.UtcNow + TimeSpan.FromMilliseconds(300);
-            while (DateTime.UtcNow < settleDeadline)
-            {
-                Thread.Sleep(50);
-                Dispatcher.UIThread.RunJobs();
-            }
-
+            // 排空已投递到 UI 线程的在途帧回调；定时器应已停止，迟到回调不得再更新状态
+            Dispatcher.UIThread.RunJobs();
             Assert.Multiple(() =>
             {
+                Assert.That(vm.IsUpdateTimerRunning, Is.False, "Close 后监视循环应已停止");
                 Assert.That(vm.CurrentFrame, Is.Null);
                 Assert.That(vm.FrameIndex, Is.EqualTo(frameIndexAtClose), "Close 后迟到的帧不得再更新状态");
             });

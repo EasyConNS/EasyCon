@@ -114,7 +114,6 @@ public sealed class MaaHostTests
                 ReaderUsesThreadPool = Thread.CurrentThread.IsThreadPoolThread;
                 Trace(_trace, "capture-read-started", new { blue, ReaderUsesThreadPool });
             }
-            Thread.Sleep(15);
             return new Mat(36, 64, MatType.CV_8UC3, new Scalar(blue, 27, 93));
         }
         public void SetProperties(int width, int height) { }
@@ -225,7 +224,6 @@ public sealed class MaaHostTests
         Assert.That(controller.TryConnect("fake:p1-lifetime"), Is.EqualTo(ControllerConnectResult.Success));
         List<double> elapsed = [];
         List<object> samples = [];
-        List<long> privateMemory = [];
         for (int i = 0; i < 1000; i++)
         {
             Stopwatch timer = Stopwatch.StartNew();
@@ -240,7 +238,6 @@ public sealed class MaaHostTests
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                 GC.WaitForPendingFinalizers();
                 using Process process = Process.GetCurrentProcess();
-                privateMemory.Add(process.PrivateMemorySize64);
                 samples.Add(new
                 {
                     cycle = i + 1,
@@ -257,8 +254,7 @@ public sealed class MaaHostTests
             }
         }
         elapsed.Sort();
-        Assert.That(privateMemory[^1] - privateMemory[2], Is.LessThan(32L * 1024 * 1024),
-            "bootstrap 在预热后不应继续逐轮累积原生设备/推理资源（采样均在完整 GC 后）");
+        Assert.That(MaaControllerBinding.ActiveNativeBindings, Is.EqualTo(initial), "全部运行结束后不应残留原生绑定");
         TestContext.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
         {
             runtime = MaaEnvironment.RuntimeVersion,

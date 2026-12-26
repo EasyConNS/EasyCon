@@ -64,13 +64,10 @@ public class McpServerHostTests
     [Test]
     public async Task HttpServer_RespondsToInitializeAndToolsListAndCall()
     {
-        var port = 22000 + Random.Shared.Next(2000);
         var endpoint = McpServerHost.CreateHttpEndpoint(
             CreateRegistry(), "easycon-test", "1.0");
 
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{port}/mcp/");
-        listener.Start();
+        using HttpListener listener = StartLoopbackListener("/mcp/", out int port);
         using var cts = new CancellationTokenSource();
         var acceptTask = Task.Run(async () =>
         {
@@ -129,6 +126,31 @@ public class McpServerHostTests
         {
             cts.Cancel();
             listener.Stop();
+        }
+    }
+
+    private static HttpListener StartLoopbackListener(string path, out int port)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            int candidate;
+            using (var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+            {
+                probe.Start();
+                candidate = ((IPEndPoint)probe.LocalEndpoint).Port;
+            }
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{candidate}{path}");
+            try
+            {
+                listener.Start();
+                port = candidate;
+                return listener;
+            }
+            catch (HttpListenerException) when (attempt < 5)
+            {
+                listener.Close();
+            }
         }
     }
 }

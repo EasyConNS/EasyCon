@@ -57,6 +57,8 @@ public partial class DrawingBoardViewModel
 
     private DrawPause? _pause;
 
+    internal bool PauseWaitEntered => _pause?.WaitEntered.IsSet == true;
+
     /// <summary>实际用时；暂停期间停表，不计入用时与剩余时间校正。</summary>
     private readonly Stopwatch _clock = new();
 

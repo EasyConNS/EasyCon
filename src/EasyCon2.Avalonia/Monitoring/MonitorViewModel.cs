@@ -21,6 +21,8 @@ public partial class MonitorViewModel : ObservableObject
     // 按需拉流凭证：监视器活跃（可见且未暂停）期间持有，驱动 RemoteCaptureService 拉流
     private IDisposable? _frameDemand;
 
+    internal bool IsUpdateTimerRunning => _updateTimer?.Enabled == true;
+
     // 双缓冲池：两块位图交替写入/显示，跨帧复用，避免每帧 ~16MB 的原生分配抖动
     private readonly WriteableBitmap?[] _frameBuffers = new WriteableBitmap?[2];
     private PixelSize _frameBufferSize;

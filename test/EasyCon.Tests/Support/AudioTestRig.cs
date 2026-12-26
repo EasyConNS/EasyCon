@@ -74,15 +74,63 @@ internal sealed class TestAudioSource(AudioFormat format, Func<long> clock) : IA
     private AudioCaptureState _state = new(AudioCaptureStatus.Connected, Format: format);
     public AudioCaptureState State => Volatile.Read(ref _state);
     public bool Disposed { get; private set; }
-    public event Action<AudioChunk>? DataAvailable;
+    private readonly object _subscriberGate = new();
+    private Action<AudioChunk>? _dataAvailable;
+    private readonly List<TaskCompletionSource> _subscriberWaiters = [];
+    public event Action<AudioChunk>? DataAvailable
+    {
+        add
+        {
+            lock (_subscriberGate)
+            {
+                _dataAvailable += value;
+                foreach (TaskCompletionSource waiter in _subscriberWaiters)
+                    waiter.TrySetResult();
+                _subscriberWaiters.Clear();
+            }
+        }
+        remove
+        {
+            lock (_subscriberGate)
+                _dataAvailable -= value;
+        }
+    }
     public event Action<AudioCaptureState>? StateChanged;
-    public int Subscribers => DataAvailable?.GetInvocationList().Length ?? 0;
+    public int Subscribers
+    {
+        get
+        {
+            lock (_subscriberGate)
+                return _dataAvailable?.GetInvocationList().Length ?? 0;
+        }
+    }
     public int StateSubscribers => StateChanged?.GetInvocationList().Length ?? 0;
     public event Action<AudioLevel>? LevelChanged { add { } remove { } }
     public void Emit(byte[] pcm, AudioCaptureState? session = null)
         => Emit(new AudioChunk(clock(), format, pcm, pcm.Length) { Session = session ?? State });
-    public void Emit(AudioChunk chunk) => DataAvailable?.Invoke(chunk);
-    public Action<AudioChunk>? SnapshotCallbacks() => DataAvailable;
+    public void Emit(AudioChunk chunk)
+    {
+        Action<AudioChunk>? handler;
+        lock (_subscriberGate)
+            handler = _dataAvailable;
+        handler?.Invoke(chunk);
+    }
+    public Action<AudioChunk>? SnapshotCallbacks()
+    {
+        lock (_subscriberGate)
+            return _dataAvailable;
+    }
+    public Task WaitForSubscribersAsync()
+    {
+        lock (_subscriberGate)
+        {
+            if (Subscribers > 0)
+                return Task.CompletedTask;
+            TaskCompletionSource waiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _subscriberWaiters.Add(waiter);
+            return waiter.Task;
+        }
+    }
     public void Reconnect() => SetState(new(AudioCaptureStatus.Connected, Format: format));
     public void SetState(AudioCaptureState state)
     {

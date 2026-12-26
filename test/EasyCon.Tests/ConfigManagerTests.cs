@@ -177,16 +177,51 @@ public partial class ConfigManagerTests
     [Test]
     public void ConcurrentSavesAndDefaults_PublishOneCompleteUserConfig()
     {
-        Parallel.For(1, 33, i =>
+        const int writers = 8;
+        using Barrier barrier = new(writers);
+        Thread[] threads = Enumerable.Range(1, writers).Select(i => new Thread(() =>
         {
+            barrier.SignalAndWait();
             ConfigManager.WriteDefaultTo(_path, "{}");
             ConfigManager.SaveTo(_path, new SampleConfig { Name = $"user-{i}", Level = i });
-        });
+        })).ToArray();
+        foreach (Thread thread in threads)
+            thread.Start();
+        foreach (Thread thread in threads)
+            thread.Join();
 
         SampleConfig loaded = ConfigManager.LoadFrom<SampleConfig>(_path);
-        Assert.That(loaded.Level, Is.InRange(1, 32));
+        Assert.That(loaded.Level, Is.InRange(1, writers));
         Assert.That(loaded.Name, Is.EqualTo($"user-{loaded.Level}"));
         Assert.That(SnapshotDir(), Is.EqualTo(new[] { "sample.json" }));
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void SaveTo_TransientMoveFailure_RetriesAndPublishesConfig()
+    {
+        int attempts = 0;
+        ConfigManager.MoveFile = (temp, path, overwrite) =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                throw new UnauthorizedAccessException("simulated sharing violation");
+            File.Move(temp, path, overwrite);
+        };
+        try
+        {
+            ConfigManager.SaveTo(_path, new SampleConfig { Name = "retry", Level = 9 });
+        }
+        finally
+        {
+            ConfigManager.MoveFile = File.Move;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(attempts, Is.EqualTo(2));
+            Assert.That(ConfigManager.LoadFrom<SampleConfig>(_path).Name, Is.EqualTo("retry"));
+            Assert.That(SnapshotDir(), Is.EqualTo(new[] { "sample.json" }));
+        });
     }
 
     [Test]

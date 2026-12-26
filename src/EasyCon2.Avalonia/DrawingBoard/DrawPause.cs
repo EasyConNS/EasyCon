@@ -8,6 +8,9 @@ public sealed class DrawPause
 {
     private readonly ManualResetEventSlim _running = new(true);
 
+    /// <summary>测试观察绘制线程已进入暂停等待。</summary>
+    internal ManualResetEventSlim WaitEntered { get; } = new(false);
+
     public bool IsPaused => !_running.IsSet;
 
     public void Pause() => _running.Reset();
@@ -15,5 +18,9 @@ public sealed class DrawPause
     public void Resume() => _running.Set();
 
     /// <summary>暂停中则阻塞到继续；被取消时抛出 <see cref="OperationCanceledException"/>。</summary>
-    internal void WaitWhilePaused(CancellationToken token) => _running.Wait(token);
+    internal void WaitWhilePaused(CancellationToken token)
+    {
+        WaitEntered.Set();
+        _running.Wait(token);
+    }
 }

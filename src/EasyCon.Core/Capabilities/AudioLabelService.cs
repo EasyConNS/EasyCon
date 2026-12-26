@@ -3,17 +3,33 @@ using EasyCon.Capture.Audio;
 namespace EasyCon.Core.Capabilities;
 
 /// <summary>Desktop adapter borrowing the GUI's game-audio source and resolving script-local labels.</summary>
-public sealed class AudioLabelService(IAudioCaptureSource source, string? scriptDirectory) : IAudioService
+public sealed class AudioLabelService : IAudioService
 {
+    private readonly IAudioCaptureSource _source;
+    private readonly string? _scriptDirectory;
+    private readonly Func<long>? _clock;
+
+    public AudioLabelService(IAudioCaptureSource source, string? scriptDirectory)
+        : this(source, scriptDirectory, null)
+    {
+    }
+
+    internal AudioLabelService(IAudioCaptureSource source, string? scriptDirectory, Func<long>? clock)
+    {
+        _source = source;
+        _scriptDirectory = scriptDirectory;
+        _clock = clock;
+    }
+
     public IAudioSession BeginRun(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (string.IsNullOrWhiteSpace(scriptDirectory))
+        if (string.IsNullOrWhiteSpace(_scriptDirectory))
             throw new InvalidOperationException("请先保存脚本；声音标签从脚本目录的 audiolabel 文件夹加载。");
-        return new Session(source, Path.GetFullPath(scriptDirectory), token);
+        return new Session(_source, Path.GetFullPath(_scriptDirectory), token, _clock);
     }
 
-    private sealed class Session(IAudioCaptureSource source, string directory, CancellationToken runToken) : IAudioSession
+    private sealed class Session(IAudioCaptureSource source, string directory, CancellationToken runToken, Func<long>? clock) : IAudioSession
     {
         // The script thread owns the dictionary; each recognition owns its background consumer.
         private readonly Dictionary<string, AudioRecognition> _loaded = new(StringComparer.Ordinal);
@@ -35,7 +51,10 @@ public sealed class AudioLabelService(IAudioCaptureSource source, string? script
                 AudioMatchTemplate template = AudioMatchTemplate.Create(label.Clip, token)
                     ?? throw new InvalidDataException("标签没有足够的声音特征。");
                 token.ThrowIfCancellationRequested();
-                _loaded.Add(name, new AudioRecognition(source, template, runToken));
+                AudioRecognition recognition = clock is null
+                    ? new AudioRecognition(source, template, runToken)
+                    : new AudioRecognition(source, template, runToken, clock);
+                _loaded.Add(name, recognition);
             }
             catch (Exception ex) when (ex is IOException or ArgumentException or System.Text.Json.JsonException)
             {

@@ -217,13 +217,14 @@ public class AudioMatchingTests
         AudioCaptureState previous = source.State;
         using ManualResetEventSlim snapshotTaken = new();
         using ManualResetEventSlim releaseSnapshot = new();
-        using ManualResetEventSlim reconnectStarted = new();
+        using ManualResetEventSlim reconnectWritten = new();
         source.AfterStateSnapshot = () =>
         {
             snapshotTaken.Set();
             if (!releaseSnapshot.Wait(TimeSpan.FromSeconds(5)))
                 throw new TimeoutException("The paused state read was not released.");
         };
+        source.AfterStateWrite = reconnectWritten.Set;
         Task reader = Task.Factory.StartNew(() =>
         {
             if (stateNotification)
@@ -237,13 +238,11 @@ public class AudioMatchingTests
             Assert.That(snapshotTaken.Wait(TimeSpan.FromSeconds(3)), Is.True);
             reconnect = Task.Factory.StartNew(() =>
             {
-                reconnectStarted.Set();
                 source.SetState(new(AudioCaptureStatus.Connected, Format: sound.Format));
                 source.Emit(sound.Pcm.ToArray());
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            Assert.That(reconnectStarted.Wait(TimeSpan.FromSeconds(3)), Is.True);
-            // Delivery may finish, or wait behind the paused reader's lock; both orderings must preserve it.
-            await Task.WhenAny(reconnect, Task.Delay(200));
+            // 新状态已写入、旧状态读取仍暂停：放行后两种投递顺序都必须保留新声音。
+            Assert.That(reconnectWritten.Wait(TimeSpan.FromSeconds(3)), Is.True);
             releaseSnapshot.Set();
             await Task.WhenAll(reader, reconnect).WaitAsync(TimeSpan.FromSeconds(3));
             AudioMatchUpdate current = monitor.Poll();
@@ -325,6 +324,7 @@ public class AudioMatchingTests
         public bool IsSupported => true;
         private AudioCaptureState _state = new(AudioCaptureStatus.Connected, Format: format);
         public Action? AfterStateSnapshot;
+        public Action? AfterStateWrite;
         public AudioCaptureState State
         {
             get
@@ -342,7 +342,13 @@ public class AudioMatchingTests
         public event Action<AudioLevel>? LevelChanged { add { } remove { } }
         public void Emit(byte[] pcm, AudioCaptureState? session = null)
             => _dataAvailable?.Invoke(new AudioChunk(0, (session ?? State).Format!, pcm, pcm.Length) { Session = session ?? State });
-        public AudioCaptureState SetState(AudioCaptureState state) { Volatile.Write(ref _state, state); Notify(state); return state; }
+        public AudioCaptureState SetState(AudioCaptureState state)
+        {
+            Volatile.Write(ref _state, state);
+            AfterStateWrite?.Invoke();
+            Notify(state);
+            return state;
+        }
         public void Notify(AudioCaptureState state) => StateChanged?.Invoke(state);
         public IReadOnlyList<AudioDeviceInfo> GetAvailableDevices() => [];
         public bool TryConnect(string deviceId, CancellationToken cancellationToken = default) => false;

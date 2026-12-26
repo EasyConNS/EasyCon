@@ -113,15 +113,15 @@ public class RemoteScriptServiceTests
     }
 
     [Test]
-    public void Constructor_UsesSnapshotOptions_WithoutGetOrPatch()
+    public async Task Constructor_UsesSnapshotOptions_WithoutGetOrPatch()
     {
         FakeServerClient server = new();
         server.SetState(ServerConnectionState.Connected);
         server.SetSnapshot(Snapshot(highResolutionTiming: true));
 
         using RemoteScriptService service = new(server, new FakeLogService());
+        await service.WaitForPendingOptionsAsync();
 
-        Thread.Sleep(50);
         Assert.Multiple(() =>
         {
             Assert.That(service.HighResolutionTiming, Is.True);
@@ -159,7 +159,7 @@ public class RemoteScriptServiceTests
     }
 
     [Test]
-    public void ExplicitSetterChange_PatchesOptions_AndSameValueDoesNot()
+    public async Task ExplicitSetterChange_PatchesOptions_AndSameValueDoesNot()
     {
         FakeServerClient server = new();
         server.SetState(ServerConnectionState.Connected);
@@ -167,24 +167,29 @@ public class RemoteScriptServiceTests
         using RemoteScriptService service = new(server, new FakeLogService());
 
         service.HighResolutionTiming = true;
-        WaitUntil(() => server.FakeOptions.PatchCalls == 1, "显式修改应 PATCH /options");
+        await service.WaitForPendingOptionsAsync();
         Assert.Multiple(() =>
         {
+            Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(1), "显式修改应 PATCH /options");
             Assert.That(server.FakeOptions.Patches[0].HighResolutionTiming, Is.True);
             Assert.That(server.FakeOptions.Patches[0].OcrProfile, Is.Null);
         });
 
         service.HighResolutionTiming = true;
-        Thread.Sleep(50);
+        await service.WaitForPendingOptionsAsync();
         Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(1), "值未变化不应重复 PATCH");
 
         service.HighResolutionTiming = false;
-        WaitUntil(() => server.FakeOptions.PatchCalls == 2, "再次修改应再次 PATCH");
-        Assert.That(server.FakeOptions.Patches[1].HighResolutionTiming, Is.False);
+        await service.WaitForPendingOptionsAsync();
+        Assert.Multiple(() =>
+        {
+            Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(2), "再次修改应再次 PATCH");
+            Assert.That(server.FakeOptions.Patches[1].HighResolutionTiming, Is.False);
+        });
     }
 
     [Test]
-    public void SnapshotOptionUpdate_DoesNotPatchOptions()
+    public async Task SnapshotOptionUpdate_DoesNotPatchOptions()
     {
         FakeServerClient server = new();
         server.SetState(ServerConnectionState.Connected);
@@ -192,8 +197,8 @@ public class RemoteScriptServiceTests
         using RemoteScriptService service = new(server, new FakeLogService());
 
         server.SetSnapshot(Snapshot(highResolutionTiming: true));
+        await service.WaitForPendingOptionsAsync();
 
-        Thread.Sleep(50);
         Assert.Multiple(() =>
         {
             Assert.That(service.HighResolutionTiming, Is.True);

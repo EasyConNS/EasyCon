@@ -389,21 +389,17 @@ public sealed class ServerOwnershipTests
             }
 
             await SendJsonAsync(client, HttpMethod.Post, $"{ApiRoutes.AlertsQqBind}/{started.OperationId}/cancel");
-            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
-            string state = "";
-            while (DateTime.UtcNow < deadline)
+            Task? bindTask = runtime.Alerts.QqBindTask(started.OperationId);
+            Assert.That(bindTask, Is.Not.Null);
+            await bindTask!.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            using (HttpRequestMessage request = new(HttpMethod.Get, $"{ApiRoutes.AlertsQqBind}/{started.OperationId}"))
+            using (HttpResponseMessage response = await client.SendAsync(request).ConfigureAwait(false))
             {
-                using HttpRequestMessage request = new(HttpMethod.Get, $"{ApiRoutes.AlertsQqBind}/{started.OperationId}");
-                using HttpResponseMessage response = await client.SendAsync(request).ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 AlertQqBindStatusDto status = JsonSerializer.Deserialize<AlertQqBindStatusDto>(
                     await response.Content.ReadAsStringAsync().ConfigureAwait(false), ApiJson.Options)!;
-                state = status.State;
-                if (state == "cancelled")
-                    break;
-                await Task.Delay(25).ConfigureAwait(false);
+                Assert.That(status.State, Is.EqualTo("cancelled"));
             }
-            Assert.That(state, Is.EqualTo("cancelled"));
 
             int unknown = await ExpectErrorAsync(client, HttpMethod.Get, $"{ApiRoutes.AlertsQqBind}/does-not-exist", "");
             Assert.That(unknown, Is.EqualTo(404));

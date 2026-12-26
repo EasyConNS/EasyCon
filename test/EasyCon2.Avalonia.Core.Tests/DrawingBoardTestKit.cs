@@ -175,9 +175,13 @@ internal static class DrawingBoardTestKit
         /// <summary>每次运行收到的保持唤醒选项。</summary>
         public List<bool> KeepAwakeRequests { get; } = [];
 
+        /// <summary>测试用来在绘制真正开始前卡住运行线程。</summary>
+        public ManualResetEventSlim? DrawGate { get; set; }
+
         public void Run(Action<IPadInput, CancellationToken> draw, bool keepAwake, CancellationToken token)
         {
             KeepAwakeRequests.Add(keepAwake);
+            DrawGate?.Wait(token);
             if (Failure != null)
                 throw Failure;
             try

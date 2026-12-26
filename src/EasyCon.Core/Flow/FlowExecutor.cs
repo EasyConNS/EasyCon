@@ -27,6 +27,9 @@ public sealed class FlowHostContext
 
     /// <summary>__APP__ 基准目录（script.run 相对路径与文件解析基准）。</summary>
     public string AppDir { get; init; } = AppDomain.CurrentDomain.BaseDirectory;
+
+    /// <summary>每步开始执行前的进度回调（服务侧用于确认运行已进入循环）。</summary>
+    public Action? StepStarted { get; init; }
 }
 
 /// <summary>单节点的执行记录（计时 + 最后输出）。</summary>
@@ -99,6 +102,7 @@ public sealed class FlowExecutor(FlowGraph graph, FlowHostContext context)
             }
 
             report.Steps++;
+            context.StepStarted?.Invoke();
             var record = report.Record(next.Id, next.Type);
             var nodeSw = Stopwatch.StartNew();
             try

@@ -12,6 +12,7 @@ public sealed class AudioRecognition : IDisposable
     private ExceptionDispatchInfo? _failure;
     private int _peak;
     private int _disposed;
+    private int _pollCompleted;
 
     public AudioRecognition(IAudioCaptureSource source, AudioMatchTemplate template, CancellationToken token)
         : this(source, template, token, Stopwatch.GetTimestamp)
@@ -36,6 +37,9 @@ public sealed class AudioRecognition : IDisposable
         }
     }
 
+    /// <summary>Completed background poll count; tests use it to await queue drainage deterministically.</summary>
+    internal int PollCompleted => Volatile.Read(ref _pollCompleted);
+
     public void CheckHealth()
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
@@ -54,6 +58,7 @@ public sealed class AudioRecognition : IDisposable
                 AudioMatchUpdate update = _monitor.Poll(token);
                 if (update.Score.HasValue)
                     Volatile.Write(ref _peak, Math.Max(Volatile.Read(ref _peak), update.Score.Value));
+                Interlocked.Increment(ref _pollCompleted);
                 await Task.Delay(10, token).ConfigureAwait(false);
             }
         }

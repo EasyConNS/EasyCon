@@ -18,12 +18,17 @@ public class AudioCapabilityTests
     private string _directory = null!;
     private TestAudioSource _source = null!;
     private byte[] _sound = null!;
+    private long _clockNs = AudioTestRig.Epoch;
+
+    private long ClockTicks => _clockNs / 1_000_000_000L * System.Diagnostics.Stopwatch.Frequency
+        + _clockNs % 1_000_000_000L * System.Diagnostics.Stopwatch.Frequency / 1_000_000_000L;
 
     [SetUp]
     public void SetUp()
     {
         _directory = Path.Combine(Path.GetTempPath(), "easycon-script-audio-" + Guid.NewGuid().ToString("N"));
-        _source = new TestAudioSource(new AudioFormat(8000, 1, 16, "pcm"), AudioClock.NowNanoseconds);
+        _clockNs = AudioTestRig.Epoch;
+        _source = new TestAudioSource(new AudioFormat(8000, 1, 16, "pcm"), () => Interlocked.Read(ref _clockNs));
         _sound = AudioTestRig.MakeSound();
         AudioLabelStore.Save(Path.Combine(_directory, "audiolabel"), "医疗", new AudioClip(_source.State.Format!, _sound));
         AudioLabelStore.Save(Path.Combine(_directory, "audiolabel"), "other",
@@ -74,7 +79,7 @@ public class AudioCapabilityTests
     {
         using CancellationTokenSource stop = new(TimeSpan.FromSeconds(10));
         TestPad pad = new((_, duration, token) => CustomDelay.Delay(duration, token));
-        using CapabilityLease lease = Assemble(new AudioLabelService(_source, _directory), pad);
+        using CapabilityLease lease = Assemble(new AudioLabelService(_source, _directory, () => ClockTicks), pad);
         Task playback = PlayAsync(stop.Token);
         try
         {
@@ -119,7 +124,7 @@ public class AudioCapabilityTests
     [Test]
     public async Task NamesAreIndependentAndReloadAndNewRunsStartAtZero()
     {
-        AudioLabelService service = new(_source, _directory);
+        AudioLabelService service = new(_source, _directory, () => ClockTicks);
         using CancellationTokenSource stop = new(TimeSpan.FromSeconds(10));
         using IAudioSession session = service.BeginRun(stop.Token);
         session.Load("医疗", stop.Token);
@@ -156,7 +161,7 @@ public class AudioCapabilityTests
     {
         using CancellationTokenSource stop = new(TimeSpan.FromSeconds(10));
         RecordingConsole console = new();
-        using CapabilityLease lease = Assemble(new AudioLabelService(_source, _directory), console: console);
+        using CapabilityLease lease = Assemble(new AudioLabelService(_source, _directory, () => ClockTicks), console: console);
         string tail = exit == "error" ? "RETURN 1 / INT(ARG(0))" : "RETURN 0";
         CompileResult script = Compile("AUDIO_LOAD \"医疗\"\nPRINT \"loaded\"\nWAIT 300\n" + tail);
         Task run = Task.Run(() => Run(script, lease, stop.Token));
@@ -169,7 +174,10 @@ public class AudioCapabilityTests
             else if (exit == "disconnect")
                 _source.SetState(new(AudioCaptureStatus.Disconnected));
             else if (exit == "invalid-audio")
+            {
+                Interlocked.Add(ref _clockNs, 100_000_000L);
                 _source.Emit([1]);
+            }
             if (exit == "stop")
                 Assert.ThrowsAsync<OperationCanceledException>(async () => await run);
             else
@@ -219,7 +227,7 @@ public class AudioCapabilityTests
     public void LabelsResolveUnderTheSavedScriptAndFailuresAreNotZeroScores()
     {
         Assert.Throws<InvalidOperationException>(() => new AudioLabelService(_source, null).BeginRun(default));
-        using IAudioSession session = new AudioLabelService(_source, _directory).BeginRun(default);
+        using IAudioSession session = new AudioLabelService(_source, _directory, () => ClockTicks).BeginRun(default);
         Assert.That(_source.Subscribers, Is.Zero, "Opening a run must not listen before LOAD.");
         Assert.Throws<InvalidOperationException>(() => session.Score("医疗", default));
         Assert.Throws<InvalidOperationException>(() => session.Unload("医疗", default));
@@ -253,13 +261,18 @@ public class AudioCapabilityTests
     {
         try
         {
-            while (_source.Subscribers == 0)
-                await Task.Delay(5, token);
-            for (int offset = 0; ; offset += 1600)
+            await _source.WaitForSubscribersAsync().WaitAsync(token);
+            // 假时钟按 100ms 音频块推进：整段声音同步喂入，不依赖真实等待节奏。
+            for (int offset = 0; offset < _sound.Length; offset += 1600)
             {
-                await Task.Delay(100, token);
-                _source.Emit(offset < _sound.Length ? _sound.AsSpan(offset, 1600).ToArray() : new byte[1600]);
+                Interlocked.Add(ref _clockNs, 100_000_000L);
+                byte[] chunk = _sound.AsSpan(offset, Math.Min(1600, _sound.Length - offset)).ToArray();
+                _source.Emit(new AudioChunk(Interlocked.Read(ref _clockNs), _source.State.Format!, chunk, chunk.Length)
+                {
+                    Session = _source.State,
+                });
             }
+            await Task.Delay(Timeout.Infinite, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }

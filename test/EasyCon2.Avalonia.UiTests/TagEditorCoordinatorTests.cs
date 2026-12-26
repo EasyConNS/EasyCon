@@ -81,18 +81,6 @@ public class TagEditorCoordinatorTests
         public bool TryReadLine(out string line) { line = ""; return false; }
     }
 
-    private static void WaitUntil(Func<bool> condition, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-                return;
-            Thread.Sleep(25);
-        }
-        Assert.That(condition(), Is.True, $"等待条件超时（{timeout.TotalSeconds}s）");
-    }
-
     [Test]
     public void CaptureScreenshotWithoutCaptureSource_OnlyLogsAndKeepsViewModelState()
     {
@@ -105,7 +93,6 @@ public class TagEditorCoordinatorTests
         {
             // 场景 1：视频源未连接——经 ViewModel 命令 → 事件 → 协调器守卫，只记日志
             coordinator.ViewModel.CaptureScreenshotCommand.Execute(null);
-            WaitUntil(() => log.Messages.Contains("请先连接视频源"), TimeSpan.FromSeconds(5));
             Assert.Multiple(() =>
             {
                 Assert.That(log.Messages, Has.Count.EqualTo(1), "未连接时只应记一条守卫日志");
@@ -116,7 +103,6 @@ public class TagEditorCoordinatorTests
             // 场景 2：已连接但 AcquireLatestFrame 返回 null——同样只记日志、不抛异常
             capture.IsConnected = true;
             coordinator.ViewModel.CaptureScreenshotCommand.Execute(null);
-            WaitUntil(() => log.Messages.Contains("截图失败：无法获取视频帧"), TimeSpan.FromSeconds(5));
             Assert.Multiple(() =>
             {
                 Assert.That(log.Messages, Has.Count.EqualTo(2), "无帧时只应再记一条失败日志");

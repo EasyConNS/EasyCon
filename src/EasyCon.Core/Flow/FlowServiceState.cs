@@ -248,6 +248,9 @@ public sealed class FlowServiceState : IDisposable
     /// 采集源/手柄以端口传入，OCR/推理按配置共享（借用语义，不得由单次运行释放）。
     /// </summary>
     public (FlowHostContext Context, CapabilityLease? Lease) BuildRunContext(HostRunScope? scope = null)
+        => BuildRunContext(scope, null);
+
+    private (FlowHostContext Context, CapabilityLease? Lease) BuildRunContext(HostRunScope? scope, Action? stepStarted)
     {
         lock (_gate)
         {
@@ -282,6 +285,7 @@ public sealed class FlowServiceState : IDisposable
                 Inference = lease.Capabilities.Inference,
                 Pad = lease.Capabilities.Input,
                 AppDir = AppDomain.CurrentDomain.BaseDirectory,
+                StepStarted = stepStarted,
             };
             return (context, lease);
         }
@@ -301,7 +305,7 @@ public sealed class FlowServiceState : IDisposable
             {
                 void Execute(HostRunScope? scope)
                 {
-                    var (context, lease) = BuildRunContext(scope);
+                    var (context, lease) = BuildRunContext(scope, handle.MarkStepStarted);
                     using (lease)
                     {
                         handle.Report = new FlowExecutor(graph, context).Run(scope?.Token ?? handle.Cts.Token);
@@ -335,6 +339,12 @@ public sealed class FlowServiceState : IDisposable
         if (_runs.TryGetValue(runId, out var handle))
             handle.Cts.Cancel();
     }
+
+    internal Task WaitForFlowStepAsync(string runId)
+        => _runs.TryGetValue(runId, out FlowRunHandle? handle) ? handle.StepStarted.Task : Task.CompletedTask;
+
+    internal Task? FlowTask(string runId)
+        => _runs.TryGetValue(runId, out FlowRunHandle? handle) ? handle.Task : null;
 
     /// <summary>运行状态快照（线程安全拷贝）；runId 为空返回全部运行的摘要。</summary>
     public object FlowStatus(string? runId)
@@ -508,6 +518,8 @@ public sealed class FlowServiceState : IDisposable
         public volatile string? Error;
         public volatile FlowRunReport? Report;
         public readonly object Sync = new();
+        internal TaskCompletionSource StepStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal void MarkStepStarted() => StepStarted.TrySetResult();
     }
 
     /// <summary>无硬件虚拟手柄（mock 连接用）。</summary>

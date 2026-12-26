@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="EasyCon.Tests" />
+    <InternalsVisibleTo Include="EasyCon.Core" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="NAudio" />

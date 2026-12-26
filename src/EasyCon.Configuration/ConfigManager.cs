@@ -147,22 +147,60 @@ public static partial class ConfigManager
     private static void Save<T>(string path, T data) =>
         WriteAtomic(path, JsonSerializer.Serialize(data, _jsonOptions), overwrite: true);
 
+    private static readonly object[] _writeLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+
+    private static object WriteLockFor(string path)
+    {
+        int hash = StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(path));
+        return _writeLocks[(uint)hash % (uint)_writeLocks.Length];
+    }
+
     private static void WriteAtomic(string path, string json, bool overwrite)
     {
-        // 同目录发布，GUI 和 CLI 并发保存也不共享临时文件。
-        string temp = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
+        // 同进程内按路径串行化，避免多个线程同时替换同一目标；跨进程/外部读者冲突由 MoveIntoPlace 重试兜底。
+        lock (WriteLockFor(path))
         {
-            File.WriteAllText(temp, json);
-            File.Move(temp, path, overwrite);
+            // 同目录发布，并发保存也不共享临时文件。
+            string temp = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(temp, json);
+                MoveIntoPlace(temp, path, overwrite);
+            }
+            catch
+            {
+                // 清理失败不能掩盖原始写入异常。
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
         }
-        catch
+    }
+
+    /// <summary>测试可替换以模拟 Windows 瞬时共享冲突。</summary>
+    internal static Action<string, string, bool> MoveFile { get; set; } = File.Move;
+
+    private static void MoveIntoPlace(string temp, string path, bool overwrite)
+    {
+        const int maxAttempts = 10;
+        for (int attempt = 1; ; attempt++)
         {
-            // 清理失败不能掩盖原始写入异常。
-            try { File.Delete(temp); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            throw;
+            try
+            {
+                MoveFile(temp, path, overwrite);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 不覆盖模式下目标已由其他调用者创建：保留其内容，由 WriteDefault 忽略。
+                if (!overwrite && File.Exists(path))
+                    throw new IOException($"目标文件已存在: {path}", ex);
+                // Windows 上并发替换同一目标时 MoveFileEx 会短暂返回共享冲突/拒绝访问，退避重试。
+                if (attempt >= maxAttempts || Directory.Exists(path))
+                    throw;
+                Thread.Sleep(attempt * 5 + Random.Shared.Next(0, 5));
+            }
         }
     }
 

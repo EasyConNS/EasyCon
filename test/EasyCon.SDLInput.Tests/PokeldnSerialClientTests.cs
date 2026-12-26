@@ -179,7 +179,7 @@ public class PokeldnSerialClientTests
     }
 
     [Test]
-    public void TryConnect_FallsThroughToPokeldnProtocol()
+    public async Task TryConnect_FallsThroughToPokeldnProtocol()
     {
         var sw = new PokeldnFallbackSwitch();
 
@@ -189,23 +189,23 @@ public class PokeldnSerialClientTests
         // 联机循环经由 pokeldn 连接实例对外写报告；此处连接替身为 FakeConnection，
         // 收到的仍是 7 字节 7-bit 打包报文（协议翻译发生在 PokeldnSerialClient 内部，由上面的纯函数测试覆盖）。
         var report = new SwitchReport { Button = (ushort)SwitchButton.A, HAT = (byte)SwitchHAT.RIGHT };
-        sw.ApplyReport(report);
         var expected = report.GetBytes();
-
-        var deadline = DateTime.UtcNow.AddSeconds(3);
-        var found = false;
-        while (DateTime.UtcNow < deadline && !found)
+        TaskCompletionSource<byte[]> written = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnWritten(string port, byte[] packet)
         {
-            // 初始中立报告可能先入队，逐条取出直至匹配按键报告
-            while (sw.PokeldnConnection.TryTake(out var packet, 200))
-            {
-                if (packet.SequenceEqual(expected))
-                {
-                    found = true;
-                    break;
-                }
-            }
+            if (packet.SequenceEqual(expected))
+                written.TrySetResult(packet);
         }
-        Assert.That(found, Is.True, "联机循环应经 pokeldn 连接写出所下发的报告");
+        sw.PokeldnConnection.BytesSent += OnWritten;
+        try
+        {
+            sw.ApplyReport(report);
+            byte[] packet = await written.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.That(packet, Is.EqualTo(expected), "联机循环应经 pokeldn 连接写出所下发的报告");
+        }
+        finally
+        {
+            sw.PokeldnConnection.BytesSent -= OnWritten;
+        }
     }
 }

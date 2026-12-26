@@ -72,36 +72,37 @@ public class QQGatewayTests
     [Test]
     public async Task Bind_CodeRefreshKeepsSocketAliveAndRejectsExpiredCode()
     {
-        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(75));
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(15));
         using Gateway gateway = new();
         using HttpClient http = new(new GatewayHandler(gateway.Url));
-        using QQNotificationClient client = new(http);
+        ManualTimeProvider time = new();
+        using QQNotificationClient client = new(http, time);
         client.Configure("app-id", "test-secret");
         TaskCompletionSource<string> original = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<string> renewed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task server = gateway.ServeAsync(async socket =>
         {
             await IdentifyAsync(socket, 1000, timeout.Token);
-            while (true)
+            while (!renewed.Task.IsCompleted)
             {
                 using JsonDocument heartbeat = await ReceiveAsync(socket, timeout.Token);
                 if (heartbeat.RootElement.GetProperty("op").GetInt32() == 1)
                     await SendAsync(socket, new { op = 11 }, timeout.Token);
-                if (renewed.Task.IsCompleted)
-                {
-                    await MessageAsync(socket, QQNotificationTargetKind.User, await original.Task, "expired", timeout.Token);
-                    await MessageAsync(socket, QQNotificationTargetKind.User, await renewed.Task, "renewed", timeout.Token);
-                    return;
-                }
             }
+            await MessageAsync(socket, QQNotificationTargetKind.User, await original.Task, "expired", timeout.Token);
+            await MessageAsync(socket, QQNotificationTargetKind.User, await renewed.Task, "renewed", timeout.Token);
         }, timeout.Token);
-        string result = await client.BindAsync(QQNotificationTargetKind.User, code =>
+        Task<string> binding = client.BindAsync(QQNotificationTargetKind.User, code =>
         {
             if (code.Generation == 1)
                 original.TrySetResult(code.Code);
             if (code.Generation == 2)
                 renewed.TrySetResult(code.Code);
         }, timeout.Token);
+        await original.Task.WaitAsync(timeout.Token);
+        // 绑定码 60 秒过期：推进虚拟时钟触发刷新，无需真实等待。
+        time.Advance(TimeSpan.FromSeconds(60));
+        string result = await binding;
         await server;
         Assert.Multiple(() =>
         {
@@ -193,6 +194,112 @@ public class QQGatewayTests
         }
 
         public void Dispose() => _listener.Stop();
+    }
+
+    /// <summary>测试用可控时钟：仅实现 Task.Delay(TimeProvider) 需要的单次/周期定时器。</summary>
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<ManualTimer> _timers = [];
+        private readonly DateTimeOffset _start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        private long _nowTicks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            lock (_gate)
+                return _nowTicks;
+        }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            lock (_gate)
+                return _start.AddTicks(_nowTicks);
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            ManualTimer timer = new(this, callback, state);
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Advance(TimeSpan by)
+        {
+            List<ManualTimer> due;
+            lock (_gate)
+            {
+                long target = _nowTicks + by.Ticks;
+                _nowTicks = target;
+                due = _timers.Where(timer => timer.NextDueTicks <= target).ToList();
+                foreach (ManualTimer timer in due)
+                    timer.ArmNext(target);
+            }
+            foreach (ManualTimer timer in due)
+                timer.Fire();
+        }
+
+        private void Unregister(ManualTimer timer)
+        {
+            lock (_gate)
+                _timers.Remove(timer);
+        }
+
+        private sealed class ManualTimer(ManualTimeProvider provider, TimerCallback callback, object? state) : ITimer
+        {
+            private bool _disposed;
+            public long NextDueTicks { get; private set; } = long.MaxValue;
+            private long _periodTicks;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (provider._gate)
+                {
+                    if (_disposed)
+                        return false;
+                    _periodTicks = period == Timeout.InfiniteTimeSpan || period == TimeSpan.Zero
+                        ? 0 : Math.Max(1, period.Ticks);
+                    NextDueTicks = dueTime == Timeout.InfiniteTimeSpan
+                        ? long.MaxValue
+                        : provider._nowTicks + Math.Max(0, dueTime.Ticks);
+                    if (NextDueTicks != long.MaxValue && !provider._timers.Contains(this))
+                        provider._timers.Add(this);
+                }
+                return true;
+            }
+
+            public void ArmNext(long nowTicks)
+            {
+                lock (provider._gate)
+                {
+                    NextDueTicks = _periodTicks > 0 && !_disposed
+                        ? nowTicks + _periodTicks
+                        : long.MaxValue;
+                    if (NextDueTicks == long.MaxValue)
+                        provider._timers.Remove(this);
+                }
+            }
+
+            public void Fire()
+            {
+                if (!_disposed)
+                    callback(state);
+            }
+
+            public void Dispose()
+            {
+                _disposed = true;
+                NextDueTicks = long.MaxValue;
+                provider.Unregister(this);
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     private sealed class GatewayHandler(string url) : HttpMessageHandler

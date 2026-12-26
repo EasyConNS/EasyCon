@@ -243,6 +243,12 @@ public sealed class ServerAlertService : IAlertService, IDisposable
         op.Cancel();
     }
 
+    internal Task? QqBindTask(string id)
+    {
+        lock (_qqBindGate)
+            return TryGetQqOperation(id, out QqBindOperation? op) ? op.Task : null;
+    }
+
     private async Task RunQqBindAsync(QqBindOperation op, string appId, string secret, QQNotificationTargetKind kind)
     {
         try

@@ -368,15 +368,29 @@ public class FlowExecutorTests
     {
         private long _index;
         private long _pushes;
+        private int _frameIndexReads;
 
         public bool ProvideIndex { get; set; } = true;
 
         /// <summary>每帧内容不同（onChange 判据用）。</summary>
         public bool ChangingPayload { get; set; }
 
+        /// <summary>测试在 WaitForNewFrame 完成基线读取后收到通知，再推进帧号。</summary>
+        public bool SignalFrameIndexReads { get; set; }
+        public TaskCompletionSource WaitingForNextFrame { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public int Captures => (int)Interlocked.Read(ref _pushes);
 
-        public long? FrameIndex => ProvideIndex ? Interlocked.Read(ref _index) : null;
+        public long? FrameIndex
+        {
+            get
+            {
+                long? index = ProvideIndex ? Interlocked.Read(ref _index) : null;
+                if (SignalFrameIndexReads && Interlocked.Increment(ref _frameIndexReads) >= 2)
+                    WaitingForNextFrame.TrySetResult();
+                return index;
+            }
+        }
 
         /// <summary>外部推进帧号（模拟采集卡又出了一帧）。</summary>
         public void Push(long count = 1) => Interlocked.Add(ref _index, count);
@@ -482,7 +496,7 @@ public class FlowExecutorTests
     }
 
     [Test]
-    public void CaptureFrame_WaitForNew_ReturnsWhenFrameAdvances()
+    public async Task CaptureFrame_WaitForNew_ReturnsWhenFrameAdvances()
     {
         var source = new FakeFrameSource();
         // 先耗尽一帧，使首次抓帧后帧号停住；等待期间由外部推帧
@@ -496,9 +510,10 @@ public class FlowExecutorTests
           "exec": [ ["cap", "end"] ]
         }
         """);
-        _ = Task.Run(async () =>
+        source.SignalFrameIndexReads = true;
+        Task pusher = Task.Run(async () =>
         {
-            await Task.Delay(30);
+            await source.WaitingForNextFrame.Task.WaitAsync(TimeSpan.FromSeconds(5));
             source.Push();
         });
 
@@ -506,6 +521,7 @@ public class FlowExecutorTests
         var report = new FlowExecutor(graph, new FlowHostContext { Capture = source })
             .Run(new CancellationTokenSource().Token);
         sw.Stop();
+        await pusher;
 
         Assert.Multiple(() =>
         {

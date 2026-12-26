@@ -75,6 +75,9 @@ public sealed class SplatoonDrawing
     private double _waitExcess;
     private long _lastTick;
 
+    /// <summary>测试注入的单调时钟（Stopwatch ticks）；默认真实高精度计时。</summary>
+    internal Func<long> Clock { get; set; } = Stopwatch.GetTimestamp;
+
     /// <param name="pad">运行租约下的手柄输入（与脚本运行同一条独占通道），见 <see cref="IDrawingRunner"/>。</param>
     /// <param name="sleep">等待实现；默认为可取消的真实等待，估算耗时时替换为累加器。</param>
     /// <param name="progress">
@@ -176,7 +179,7 @@ public sealed class SplatoonDrawing
         _penDown = false;
         _done = default;
         _clickExcess = _toggleExcess = _waitExcess = 0;
-        _lastTick = Stopwatch.GetTimestamp();
+        _lastTick = Clock();
         // 没有要画的点就不碰手柄（也不归位）
         if (rows.Count == 0)
             return;
@@ -260,7 +263,7 @@ public sealed class SplatoonDrawing
             _sleep(_wait, token);
         }
         // 暂停及恢复时的重新落笔不计入下一次操作的额外耗时
-        _lastTick = Stopwatch.GetTimestamp();
+        _lastTick = Clock();
     }
 
     private enum Operation { Click, Toggle, Wait }
@@ -269,8 +272,8 @@ public sealed class SplatoonDrawing
     private void Advance(Operation operation, int milliseconds)
     {
         milliseconds = Math.Max(0, milliseconds);
-        long now = Stopwatch.GetTimestamp();
-        double excess = Stopwatch.GetElapsedTime(_lastTick, now).TotalMilliseconds - milliseconds;
+        long now = Clock();
+        double excess = (now - _lastTick) * 1000.0 / Stopwatch.Frequency - milliseconds;
         _lastTick = now;
         _done = _done with { PlannedMs = _done.PlannedMs + milliseconds };
         switch (operation)

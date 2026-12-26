@@ -1,7 +1,6 @@
 #nullable enable
 
 using EasyCon.Core.Config;
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -19,8 +18,11 @@ public sealed class QQNotificationClient : IDisposable
     private const string ApiBase = "https://api.sgroup.qq.com";
     private const string TokenEndpoint = "https://bots.qq.com/app/getAppAccessToken";
 
+    private static readonly TimeSpan BindPollInterval = TimeSpan.FromMilliseconds(200);
+
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
+    private readonly TimeProvider _timeProvider;
     private string _appId = "";
     private string _secret = "";
     private string _token = "";
@@ -28,8 +30,14 @@ public sealed class QQNotificationClient : IDisposable
     private bool _disposed;
 
     public QQNotificationClient(HttpClient? http = null)
+        : this(http, TimeProvider.System)
+    {
+    }
+
+    internal QQNotificationClient(HttpClient? http, TimeProvider timeProvider)
     {
         _ownsHttp = http == null;
+        _timeProvider = timeProvider;
         _http = http ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(20),
@@ -96,7 +104,8 @@ public sealed class QQNotificationClient : IDisposable
         // 保持唯一的 ReceiveAsync；取消一次接收会中止 ClientWebSocket，不能用它刷新绑定码。
         using CancellationTokenSource session = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task<JsonDocument> receive = ReceiveJsonAsync(socket, session.Token);
-        Stopwatch clock = Stopwatch.StartNew();
+        long bindStarted = _timeProvider.GetTimestamp();
+        TimeSpan Elapsed() => _timeProvider.GetElapsedTime(bindStarted);
         TimeSpan nextHeartbeat = TimeSpan.FromMilliseconds(heartbeatMs);
         TimeSpan codeExpires = TimeSpan.Zero;
         bool ready = false;
@@ -110,19 +119,19 @@ public sealed class QQNotificationClient : IDisposable
             while (true)
             {
                 session.Token.ThrowIfCancellationRequested();
-                if (!ready && clock.Elapsed > TimeSpan.FromSeconds(20))
+                if (!ready && Elapsed() > TimeSpan.FromSeconds(20))
                     throw new InvalidOperationException("QQ 网关鉴权超时，请重新绑定。");
 
-                if (ready && clock.Elapsed >= codeExpires)
+                if (ready && Elapsed() >= codeExpires)
                 {
                     code = NewBindingCode(code);
                     generation++;
-                    codeExpires = clock.Elapsed + TimeSpan.FromSeconds(60);
+                    codeExpires = Elapsed() + TimeSpan.FromSeconds(60);
                     lastSeconds = -1;
                 }
                 if (ready)
                 {
-                    int seconds = Math.Max(0, (int)Math.Ceiling((codeExpires - clock.Elapsed).TotalSeconds));
+                    int seconds = Math.Max(0, (int)Math.Ceiling((codeExpires - Elapsed()).TotalSeconds));
                     if (seconds != lastSeconds)
                     {
                         codeChanged?.Invoke(new QQBindingCode(kind, code, seconds, generation));
@@ -131,7 +140,7 @@ public sealed class QQNotificationClient : IDisposable
                 }
 
                 using CancellationTokenSource tick = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
-                Task delay = Task.Delay(200, tick.Token);
+                Task delay = Task.Delay(BindPollInterval, _timeProvider, tick.Token);
                 await Task.WhenAny(receive, delay).ConfigureAwait(false);
                 if (receive.IsCompleted)
                 {
@@ -149,7 +158,7 @@ public sealed class QQNotificationClient : IDisposable
                     {
                         await SendJsonAsync(socket, new { op = 1, d = sequence }, session.Token).ConfigureAwait(false);
                         awaitingAck = true;
-                        nextHeartbeat = clock.Elapsed + TimeSpan.FromMilliseconds(heartbeatMs);
+                        nextHeartbeat = Elapsed() + TimeSpan.FromMilliseconds(heartbeatMs);
                     }
                     else if (op is 7 or 9)
                         throw new InvalidOperationException("QQ 网关要求重连或鉴权失败，请检查机器人权限后重新绑定。");
@@ -159,7 +168,7 @@ public sealed class QQNotificationClient : IDisposable
                             ? eventValue.GetString() ?? "" : "";
                         if (eventName == "READY")
                             ready = true;
-                        else if (ready && IsBindingEvent(kind, eventName) && clock.Elapsed < codeExpires &&
+                        else if (ready && IsBindingEvent(kind, eventName) && Elapsed() < codeExpires &&
                             root.TryGetProperty("d", out JsonElement data))
                         {
                             string content = data.TryGetProperty("content", out JsonElement contentValue)
@@ -180,13 +189,13 @@ public sealed class QQNotificationClient : IDisposable
                     }
                 }
 
-                if (clock.Elapsed >= nextHeartbeat)
+                if (Elapsed() >= nextHeartbeat)
                 {
                     if (awaitingAck)
                         throw new InvalidOperationException("QQ 网关心跳未响应，请重新绑定。");
                     await SendJsonAsync(socket, new { op = 1, d = sequence }, session.Token).ConfigureAwait(false);
                     awaitingAck = true;
-                    nextHeartbeat = clock.Elapsed + TimeSpan.FromMilliseconds(heartbeatMs);
+                    nextHeartbeat = Elapsed() + TimeSpan.FromMilliseconds(heartbeatMs);
                 }
             }
         }

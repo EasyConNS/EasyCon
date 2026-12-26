@@ -29,25 +29,40 @@ public class AgentOrchestratorOrchestrationTests
             => Task.FromResult(ToolResult.Ok(new string('x', length)));
     }
 
-    /// <summary>并发探针：执行期间计数重叠。同一时刻只允许一个 Exclusive 工具在跑。</summary>
-    private sealed class ConcurrencyProbeTool(string name, ToolConcurrency concurrency) : IAiTool
+    /// <summary>并发探针的执行计数：每个测试独立一份，避免并行测试相互污染。</summary>
+    private sealed class ConcurrencyCounter
     {
-        private static int _inFlight;
+        private int _inFlight;
+        public int Violations;
 
+        public async Task<ToolResult> RunAsync(string name, Func<Task> body)
+        {
+            if (Interlocked.Increment(ref _inFlight) > 1)
+                Interlocked.Increment(ref Violations);
+            try
+            {
+                await body();
+                return ToolResult.Ok($"{name}-ok");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+    }
+
+    /// <summary>并发探针：执行期间计数重叠。同一时刻只允许一个 Exclusive 工具在跑。</summary>
+    private sealed class ConcurrencyProbeTool(
+        string name, ToolConcurrency concurrency, ConcurrencyCounter counter, Func<Task>? body = null) : IAiTool
+    {
         public string Name => name;
         public string Description => "probe";
         public JsonSchema Parameters => new() { Type = "object" };
         public ToolConcurrency Concurrency => concurrency;
-        public int Violations;
+        public int Violations => counter.Violations;
 
-        public async Task<ToolResult> ExecuteAsync(Dictionary<string, JsonElement> args, CancellationToken ct = default)
-        {
-            if (Interlocked.Increment(ref _inFlight) > 1)
-                Interlocked.Increment(ref Violations);
-            await Task.Delay(75, ct);
-            Interlocked.Decrement(ref _inFlight);
-            return ToolResult.Ok($"{name}-ok");
-        }
+        public Task<ToolResult> ExecuteAsync(Dictionary<string, JsonElement> args, CancellationToken ct = default)
+            => counter.RunAsync(name, body ?? (() => Task.Delay(20, ct)));
     }
 
     /// <summary>按轮次脚本返回 delta 的假客户端。</summary>
@@ -146,8 +161,9 @@ public class AgentOrchestratorOrchestrationTests
     [Test]
     public async Task ExclusiveTools_InSameRound_NeverOverlap()
     {
-        var p1 = new ConcurrencyProbeTool("p1", ToolConcurrency.Exclusive);
-        var p2 = new ConcurrencyProbeTool("p2", ToolConcurrency.Exclusive);
+        var counter = new ConcurrencyCounter();
+        var p1 = new ConcurrencyProbeTool("p1", ToolConcurrency.Exclusive, counter);
+        var p2 = new ConcurrencyProbeTool("p2", ToolConcurrency.Exclusive, counter);
         var client = new ScriptedClient(
             ToolCallRound(("c1", "p1"), ("c2", "p2")),
             [StreamDelta.Content("完成")]);
@@ -166,16 +182,29 @@ public class AgentOrchestratorOrchestrationTests
     [Test]
     public async Task ParallelTools_InSameRound_BothExecute()
     {
-        var p1 = new ConcurrencyProbeTool("p1", ToolConcurrency.Parallel);
-        var p2 = new ConcurrencyProbeTool("p2", ToolConcurrency.Parallel);
+        var counter = new ConcurrencyCounter();
+        TaskCompletionSource bothEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int entered = 0;
+        async Task WaitForPeer()
+        {
+            if (Interlocked.Increment(ref entered) == 2)
+                bothEntered.TrySetResult();
+            await bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        var p1 = new ConcurrencyProbeTool("p1", ToolConcurrency.Parallel, counter, WaitForPeer);
+        var p2 = new ConcurrencyProbeTool("p2", ToolConcurrency.Parallel, counter, WaitForPeer);
         var client = new ScriptedClient(
             ToolCallRound(("c1", "p1"), ("c2", "p2")),
             [StreamDelta.Content("完成")]);
 
         var history = await RunAsync(new RecordingTools(p1, p2), client);
 
-        Assert.That(history.Where(m => m.Role == "tool").Select(m => m.Content),
-            Is.EquivalentTo(new[] { "p1-ok", "p2-ok" }), "只读工具应并行成组且均执行成功");
+        Assert.Multiple(() =>
+        {
+            Assert.That(bothEntered.Task.IsCompletedSuccessfully, Is.True, "Parallel 工具应同时进入执行");
+            Assert.That(history.Where(m => m.Role == "tool").Select(m => m.Content),
+                Is.EquivalentTo(new[] { "p1-ok", "p2-ok" }), "只读工具应并行成组且均执行成功");
+        });
     }
 
     [Test]

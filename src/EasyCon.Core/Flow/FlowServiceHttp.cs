@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
@@ -11,7 +12,8 @@ namespace EasyCon.Core.Flow;
 public sealed class FlowServiceHttp : IAsyncDisposable
 {
     private readonly FlowServiceState _state;
-    private readonly int _port;
+    private readonly int _requestedPort;
+    private int _port;
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
 
@@ -21,12 +23,16 @@ public sealed class FlowServiceHttp : IAsyncDisposable
         WriteIndented = false,
     };
 
-    /// <param name="port">监听端口（0 = 失败静默由调用方处理；建议 19391）。</param>
+    /// <param name="port">监听端口（0 = 启动时向系统申请空闲 loopback 端口；建议 19391）。</param>
     public FlowServiceHttp(FlowServiceState state, int port)
     {
         _state = state;
+        _requestedPort = port;
         _port = port;
     }
+
+    /// <summary>实际监听端口；<see cref="StartAsync"/> 后有效（port=0 时为系统分配端口）。</summary>
+    public int Port => _port;
 
     public string Url => $"http://127.0.0.1:{_port}";
 
@@ -34,11 +40,45 @@ public sealed class FlowServiceHttp : IAsyncDisposable
     public Task StartAsync(CancellationToken ct)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _listener = new HttpListener();
-        _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
-        _listener.Start();
+        _listener = StartListener();
         _ = AcceptLoopAsync(_cts.Token);
         return Task.CompletedTask;
+    }
+
+    private HttpListener StartListener()
+    {
+        if (_requestedPort != 0)
+        {
+            HttpListener listener = new();
+            listener.Prefixes.Add($"http://127.0.0.1:{_requestedPort}/");
+            listener.Start();
+            return listener;
+        }
+
+        // HttpListener 不接受端口 0：先取一个系统分配的空闲端口再绑定，若被抢占用则重试。
+        for (int attempt = 0; ; attempt++)
+        {
+            int candidate = AllocateLoopbackPort();
+            HttpListener listener = new();
+            listener.Prefixes.Add($"http://127.0.0.1:{candidate}/");
+            try
+            {
+                listener.Start();
+                _port = candidate;
+                return listener;
+            }
+            catch (HttpListenerException) when (attempt < 5)
+            {
+                listener.Close();
+            }
+        }
+    }
+
+    private static int AllocateLoopbackPort()
+    {
+        using TcpListener probe = new(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)

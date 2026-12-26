@@ -325,7 +325,7 @@ public sealed partial class MaaVisionTests
     private sealed class StaticFrameSource(Mat image) : IFrameSource
     {
         public bool IsOpened => true;
-        public Mat GetMatFrame() { Thread.Sleep(15); return image.Clone(); }
+        public Mat GetMatFrame() => image.Clone();
         public void SetProperties(int width, int height) { }
         public void Dispose() { }
     }

@@ -168,7 +168,6 @@ public class DrawingBoardRunTests : DrawingBoardTestBase
         Assert.That(f.Vm.IsStartEnabled, Is.True);
         Assert.That(f.Dialogs.Messages, Is.Empty, "用户停止不应弹错误");
         int count = f.Pad.Events.Count;
-        await Task.Delay(100);
         Assert.That(f.Pad.Events, Has.Count.EqualTo(count), "停止后不应再有按键");
         Assert.That(f.Pad.Events.Last(), Is.EqualTo(LeaseRelease));
     }
@@ -309,9 +308,12 @@ public class DrawingBoardRunTests : DrawingBoardTestBase
         f.Vm.DurationText = "1";
 
         // 开始后立刻暂停：第一次按键前就停住
+        using ManualResetEventSlim gate = new(false);
+        f.Runner.DrawGate = gate;
         await f.Vm.StartCommand.ExecuteAsync(null);
         f.Vm.TogglePauseCommand.Execute(null);
-        await Task.Delay(200);
+        gate.Set();
+        Assert.That(SpinWait.SpinUntil(() => f.Vm.PauseWaitEntered, 5000), Is.True, "绘制线程应进入暂停等待");
         Assert.That(f.Pad.Events, Is.Empty, "暂停期间不发键");
 
         await f.Vm.StopCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(5));

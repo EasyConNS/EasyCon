@@ -1299,18 +1299,7 @@ public partial class MainWindowSaveTests
     }
 
     private static void WaitUntil(Func<bool> condition, TimeSpan timeout, string message)
-    {
-        DateTime deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            Dispatcher.UIThread.RunJobs();
-            if (condition())
-                return;
-            Thread.Sleep(10);
-        }
-        Dispatcher.UIThread.RunJobs();
-        Assert.That(condition(), Is.True, message);
-    }
+        => UiTestPump.Until(condition, timeout, message);
 
     private sealed partial class TestServices : ILogService, IDeviceService, ICaptureService, IScriptService,
         IControllerService, IDialogService, IWindowService

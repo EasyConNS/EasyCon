@@ -197,7 +197,7 @@ public class SplatoonDrawingTests : DrawingBoardTestBase
     }
 
     [Test]
-    public void Draw_PausedWhilePenDown_LiftsAndRepressesThePen()
+    public async Task Draw_PausedWhilePenDown_LiftsAndRepressesThePen()
     {
         List<List<DrawingLine>> rows = Scan(Canvas((0, 5), (0, 6)), FullCanvas);
         RecordingPad pad = new();
@@ -209,14 +209,16 @@ public class SplatoonDrawingTests : DrawingBoardTestBase
                 return;
             paused = true;
             pause.Pause();
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(100);
-                pause.Resume();
-            });
         };
+        Task resume = Task.Run(() =>
+        {
+            if (!pause.WaitEntered.Wait(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("绘制线程未进入暂停等待");
+            pause.Resume();
+        });
 
         new SplatoonDrawing(pad, 0, 0, pause: pause).Draw(rows, CancellationToken.None);
+        await resume;
 
         // 落笔后暂停：下一次按键前先松开画笔，继续后原位重新按下再走
         List<string> expected = [.. HomeKeys, .. Clicks(GamePadKey.RIGHT, 5), "press A", "release A", "press A", "click RIGHT", "release A"];
@@ -224,36 +226,46 @@ public class SplatoonDrawingTests : DrawingBoardTestBase
     }
 
     [Test]
-    public void Draw_PausedDoesNotChangePlannedProgress()
+    public async Task Draw_PausedDoesNotChangePlannedProgress()
     {
         List<List<DrawingLine>> rows = Scan(Canvas((0, 5), (0, 6), (2, 1)), FullCanvas);
         TimeSpan estimated = SplatoonDrawing.Estimate(rows, 45, 50);
         DrawPause pause = new();
         pause.Pause();
-        _ = Task.Run(async () =>
+        Task resume = Task.Run(() =>
         {
-            await Task.Delay(100);
+            if (!pause.WaitEntered.Wait(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("绘制线程未进入暂停等待");
             pause.Resume();
         });
         long last = 0;
 
         new SplatoonDrawing(new RecordingPad(), 45, 50, (_, _) => { }, (done, _) => last = done.PlannedMs, pause: pause)
             .Draw(rows, CancellationToken.None);
+        await resume;
 
         Assert.That(last, Is.EqualTo((long)estimated.TotalMilliseconds));
     }
 
     [Test]
-    public void Draw_CancelledWhilePaused_StopsPromptly()
+    public async Task Draw_CancelledWhilePaused_StopsPromptly()
     {
         List<List<DrawingLine>> rows = Scan(Canvas((0, 5)), FullCanvas);
         DrawPause pause = new();
         pause.Pause();
-        using CancellationTokenSource cts = new(TimeSpan.FromMilliseconds(100));
+        using CancellationTokenSource cts = new();
+        Task<bool> canceller = Task.Run(() =>
+        {
+            if (!pause.WaitEntered.Wait(TimeSpan.FromSeconds(5)))
+                return false;
+            cts.Cancel();
+            return true;
+        });
         System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
 
         Assert.Throws<OperationCanceledException>(() => new SplatoonDrawing(new RecordingPad(), 0, 0, pause: pause).Draw(rows, cts.Token));
         Assert.That(elapsed.ElapsedMilliseconds, Is.LessThan(2_000));
+        Assert.That(await canceller, Is.True, "绘制线程应进入暂停等待");
     }
 
     [Test]
@@ -339,13 +351,18 @@ public class SplatoonDrawingTests : DrawingBoardTestBase
     [Test]
     public void Draw_MeasuresTimeBeyondThePlanPerOperation()
     {
-        // 每次点按与落笔在手柄上多花约 5 ms（模拟设备通信往返；抬笔不花），等待则不花时间
+        // 每次点按与落笔在手柄上多花 5 ms（模拟设备通信往返；抬笔不花），等待则不花时间
         List<List<DrawingLine>> rows = Scan(Canvas((0, 5), (0, 6), (2, 1)), FullCanvas);
-        RecordingPad pad = new() { OnKey = () => Thread.Sleep(5) };
+        long ticks = 0;
+        long fiveMs = System.Diagnostics.Stopwatch.Frequency / 200;
+        RecordingPad pad = new() { OnKey = () => ticks += fiveMs };
         DrawingOverhead overhead = default;
 
         // 不归位：假手柄不真的推住 4 秒，归位那一下会显得比计划快得多
-        SplatoonDrawing drawing = new(pad, 0, 0, (_, _) => { }, (_, measured) => overhead = measured, home: false);
+        SplatoonDrawing drawing = new(pad, 0, 0, (_, _) => { }, (_, measured) => overhead = measured, home: false)
+        {
+            Clock = () => ticks,
+        };
         drawing.Draw(rows, CancellationToken.None);
 
         Assert.That(overhead.ClickMs, Is.GreaterThanOrEqualTo(4));

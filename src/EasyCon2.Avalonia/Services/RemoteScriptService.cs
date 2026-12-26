@@ -15,6 +15,8 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     private readonly ILogService _log;
     private readonly ScriptService _compileService;
     private readonly object _optionsGate = new();
+    private readonly object _pendingGate = new();
+    private readonly HashSet<Task> _pendingOptions = [];
     private bool _running;
     private bool _highResolutionTiming;
 
@@ -32,7 +34,7 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
             if (_server.Snapshot?.Options is { } options)
                 ApplyServerOptions(options);
             else
-                _ = Task.Run(LoadOptionsAsync);
+                TrackOptionsTask(Task.Run(LoadOptionsAsync));
         }
     }
 
@@ -55,7 +57,7 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
                 _highResolutionTiming = value;
             }
             if (changed)
-                _ = Task.Run(() => PatchOptionsAsync(value));
+                TrackOptionsTask(Task.Run(() => PatchOptionsAsync(value)));
         }
     }
 
@@ -171,7 +173,34 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     private void OnStateChanged(ServerConnectionState state)
     {
         if (state == ServerConnectionState.Connected)
-            _ = Task.Run(LoadOptionsAsync);
+            TrackOptionsTask(Task.Run(LoadOptionsAsync));
+    }
+
+    private void TrackOptionsTask(Task task)
+    {
+        lock (_pendingGate)
+        {
+            _pendingOptions.RemoveWhere(completed => completed.IsCompleted);
+            _pendingOptions.Add(task);
+        }
+        _ = task.ContinueWith(completed =>
+        {
+            lock (_pendingGate)
+                _pendingOptions.Remove(completed);
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    internal async Task WaitForPendingOptionsAsync()
+    {
+        while (true)
+        {
+            Task[] pending;
+            lock (_pendingGate)
+                pending = [.. _pendingOptions];
+            if (pending.Length == 0)
+                return;
+            await Task.WhenAll(pending).ConfigureAwait(false);
+        }
     }
 
     /// <summary>连接后仅读取 server 选项进行初始化，不回写（server 是选项所有者）。</summary>

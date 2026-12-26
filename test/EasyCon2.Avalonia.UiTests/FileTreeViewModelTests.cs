@@ -564,21 +564,7 @@ public class FileTreeViewModelTests
     }
 
     private static void PumpUntil(Window window, Func<bool> condition, string failureMessage)
-    {
-        System.Diagnostics.Stopwatch timeout = System.Diagnostics.Stopwatch.StartNew();
-        while (timeout.Elapsed < TimeSpan.FromSeconds(5))
-        {
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            if (condition())
-                return;
-            Thread.Yield();
-        }
-
-        window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-        Assert.That(condition(), Is.True, failureMessage);
-    }
+        => UiTestPump.Until(window, condition, failureMessage);
 
     private static void AddStyleIfMissing(string uri)
     {

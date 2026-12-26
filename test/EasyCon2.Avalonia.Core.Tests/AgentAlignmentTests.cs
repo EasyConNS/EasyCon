@@ -52,6 +52,7 @@ public class AgentAlignmentTests
     {
         private readonly Queue<StreamDelta[]> _script = new(calls);
         public List<ChatRequest> Requests { get; } = [];
+        public TaskCompletionSource EnteredStream { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Hang { get; init; }
 
         public Task<ChatResponse> SendAsync(ChatRequest request, CancellationToken ct = default)
@@ -64,6 +65,7 @@ public class AgentAlignmentTests
             Requests.Add(request);
             if (Hang)
             {
+                EnteredStream.TrySetResult();
                 await Task.Delay(Timeout.Infinite, ct);
                 yield break;
             }
@@ -183,7 +185,7 @@ public class AgentAlignmentTests
         using var cts = new CancellationTokenSource();
 
         var run = orchestrator.RunAsync(history, "test-model", new ProviderConfig(), _ => { }, cts.Token);
-        await Task.Delay(150);
+        await client.EnteredStream.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await cts.CancelAsync();
 
         Assert.Multiple(() =>

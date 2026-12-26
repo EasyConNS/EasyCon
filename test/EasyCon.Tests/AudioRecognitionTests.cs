@@ -22,9 +22,10 @@ public class AudioRecognitionTests
         Assert.That(recognition.Score, Is.EqualTo(peak));
         for (int second = 0; second < 16; second++)
         {
+            int polls = recognition.PollCompleted;
             rig.Feed(new byte[16000]);
-            // Give the background consumer a chance to drain its bounded queue.
-            await Task.Delay(40);
+            // Wait until a poll that starts after this feed has drained the bounded queue.
+            await AudioTestRig.UntilAsync(() => recognition.PollCompleted >= polls + 2);
             Assert.That(recognition.Score, Is.EqualTo(peak));
         }
         Assert.That(rig.Time, Is.GreaterThan(AudioTestRig.Epoch + 15_000_000_000L));
@@ -62,7 +63,8 @@ public class AudioRecognitionTests
         rig.Source.Emit(new AudioChunk(oldTimestamp, rig.Source.State.Format!, rig.Sound, rig.Sound.Length) { Session = rig.Source.State });
         rig.Advance(300);
         rig.Source.Emit(rig.Sound); // First half precedes LOAD and must be trimmed.
-        await Task.Delay(50);
+        int polls = recognition.PollCompleted;
+        await AudioTestRig.UntilAsync(() => recognition.PollCompleted >= polls + 2);
         Assert.That(recognition.Score, Is.Zero);
         rig.Feed(rig.Sound);
         await AudioTestRig.UntilAsync(() => recognition.Score > 98);
@@ -83,7 +85,8 @@ public class AudioRecognitionTests
         AudioChunk delayed = new(rig.Time, oldState.Format!, rig.Sound, rig.Sound.Length) { Session = oldState };
         callbacks?.Invoke(delayed);
         rig.Source.Emit(delayed);
-        await Task.Delay(50);
+        int polls = next.PollCompleted;
+        await AudioTestRig.UntilAsync(() => next.PollCompleted >= polls + 2);
         Assert.That(next.Score, Is.Zero);
         rig.Feed(rig.Sound);
         await AudioTestRig.UntilAsync(() => next.Score > 98);

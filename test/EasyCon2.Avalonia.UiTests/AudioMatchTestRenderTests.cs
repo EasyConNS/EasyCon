@@ -131,13 +131,7 @@ public class AudioMatchTestRenderTests
         {
             window.Show();
             Task loading = vm.OpenCommand.ExecuteAsync(null);
-            Stopwatch timeout = Stopwatch.StartNew();
-            while (!loading.IsCompleted && timeout.Elapsed < TimeSpan.FromSeconds(5))
-            {
-                Dispatcher.UIThread.RunJobs();
-                Thread.Yield();
-            }
-            Assert.That(loading.IsCompletedSuccessfully, Is.True);
+            UiTestPump.UntilCompleted(loading);
             Dispatcher.UIThread.RunJobs();
             Assert.That(vm.HasTemplate, Is.True);
             action(window, vm);
