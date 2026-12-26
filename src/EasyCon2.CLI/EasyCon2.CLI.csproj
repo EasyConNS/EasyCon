@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\EasyCon.Core\EasyCon.Core.csproj" />
     <ProjectReference Include="..\EasyCon.Lsp\EasyCon.Lsp.csproj" />
+    <ProjectReference Include="..\EasyCon.Server\EasyCon.Server.csproj" />
   </ItemGroup>
 
 </Project>

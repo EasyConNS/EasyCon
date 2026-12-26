@@ -1,14 +1,8 @@
 using Avalonia.Platform.Storage;
 using EasyCon.Capture;
-using EasyCon.Core;
-using EasyCon.Core.Config;
-using EasyCon.Core.Maa;
 using EasyCon2.Avalonia.Markup;
 using EasyCon2.Avalonia.Models;
 using EasyCon2.Avalonia.Services;
-using OpenCvSharp;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ILogService = EasyCon.Core.Services.ILogService;
@@ -25,6 +19,7 @@ public sealed class TagEditorCoordinator : IDisposable
     private readonly ICaptureService _captureService;
     private readonly IDialogService _dialogService;
     private readonly ILogService _logService;
+    private readonly IRemoteRecognitionService? _recognition;
 
     private TagEditorViewModel? _boundVm;
 
@@ -32,11 +27,13 @@ public sealed class TagEditorCoordinator : IDisposable
         ICaptureService captureService,
         IDialogService dialogService,
         ILogService logService,
-        IImageProcessor? imageProcessor = null)
+        IImageProcessor? imageProcessor = null,
+        IRemoteRecognitionService? recognition = null)
     {
         _captureService = captureService;
         _dialogService = dialogService;
         _logService = logService;
+        _recognition = recognition;
         ViewModel = new TagEditorViewModel(imageProcessor);
     }
 
@@ -74,7 +71,7 @@ public sealed class TagEditorCoordinator : IDisposable
     {
         try
         {
-            var label = ECCore.LoadIL(filePath);
+            var label = ImgLabel.Load(filePath);
             ViewModel.LoadFromLabel(label);
         }
         catch (Exception ex)
@@ -128,61 +125,21 @@ public sealed class TagEditorCoordinator : IDisposable
             return;
         }
 
+        if (_recognition == null)
+        {
+            _logService.AddLog(string.Format(L10n.T("Text.Msg.TagTestFail"), "识别服务不可用，请先连接服务端"));
+            return;
+        }
+
         try
         {
-            byte[]? resultPng = null;
-            double matchDegree = 0;
-            string labelName = "";
             string content = JsonSerializer.Serialize(ViewModel.Label);
             ImgLabel label = JsonSerializer.Deserialize<ImgLabel>(content)!;
             label.name = ViewModel.Label.name;
 
-            // 帧租约与 OpenCV 模板匹配都在线程池完成，避免大图匹配冻结 UI
-            await Task.Run(() =>
-            {
-                using FrameLease? lease = _captureService.AcquireLatestFrame();
-                if (lease == null || lease.Mat.Empty())
-                    throw new InvalidOperationException(L10n.T("Text.Msg.TagTestNoFrame"));
-
-                Mat mat = lease.Mat;
-                LegacyLabelSource source = new(label.name, Path.Combine(AppPaths.DataDir, "preview.IL"), content,
-                    Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))), 0);
-                string? ocrPath = Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE");
-                LabelGeneration generation = MaaLabelConverter.Build(new([source], [], 1),
-                    MaaLabelConverter.CacheRoot(Path.Combine(AppPaths.DataDir, "preview")), LegacyCompatibilityProfile.LegacyGui,
-                    ocrProfile: string.IsNullOrWhiteSpace(ocrPath) ? null : MaaOcrProfile.Load(ocrPath)).Generation!;
-                generation.Preflight([label.name]);
-                using MaaVisionService vision = new(generation);
-                LegacyRecognitionTrace match = vision.MatchImage(label.name, lease.EncodedPng, lease.Metadata.FrameId, lease.Metadata.SourceEpoch);
-                matchDegree = match.LegacyFloat;
-
-                byte[]? png = null;
-                if (match.Box.Length == 4)
-                {
-                    int roiX = Math.Clamp(match.Box[0], 0, mat.Width);
-                    int roiY = Math.Clamp(match.Box[1], 0, mat.Height);
-                    int roiW = Math.Clamp(label.TargetWidth, 0, mat.Width - roiX);
-                    int roiH = Math.Clamp(label.TargetHeight, 0, mat.Height - roiY);
-
-                    if (roiW > 0 && roiH > 0)
-                    {
-                        using Mat roi = new(mat, new Rect(roiX, roiY, roiW, roiH));
-                        png = roi.ToBytes(".png");
-                    }
-                }
-
-                resultPng = png;
-                labelName = label.name;
-            });
-
-            // 更新匹配度显示和结果图
-            ViewModel.SetTestResult(matchDegree, resultPng);
-
-            _logService.AddLog(string.Format(L10n.T("Text.Msg.TagTestResult"), labelName, matchDegree));
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logService.AddLog(ex.Message);
+            LabelTestResult remote = await _recognition.TestLabelAsync(label, content).ConfigureAwait(false);
+            ViewModel.SetTestResult(remote.Match, remote.RoiPng);
+            _logService.AddLog(string.Format(L10n.T("Text.Msg.TagTestResult"), remote.LabelName, remote.Match));
         }
         catch (Exception ex)
         {
@@ -221,16 +178,20 @@ public sealed class TagEditorCoordinator : IDisposable
         try
         {
             using var lease = _captureService.AcquireLatestFrame();
-            if (lease == null || lease.Mat.Empty())
+            if (lease == null || lease.Pixels.IsEmpty)
             {
                 _logService.AddLog("截图失败：无法获取视频帧");
                 return;
             }
-            var mat = lease.Mat;
 
-            // Mat 编码为 PNG 字节交给 VM（VM 内部解码显示并保留字节供裁剪）；
+            // 纯像素帧编码为 PNG 字节交给 VM（VM 内部解码显示并保留字节供裁剪）；
             // 1080p PNG 编码可达百毫秒级，放后台执行避免冻结 UI（租约保活至编码完成）
-            var imageBytes = await Task.Run(() => mat.ToBytes(".png"));
+            byte[]? imageBytes = await Task.Run(() => FramePngEncoder.Encode(lease));
+            if (imageBytes == null)
+            {
+                _logService.AddLog("截图失败：无法获取视频帧");
+                return;
+            }
             ViewModel.SetScreenshot(imageBytes);
             _logService.AddLog("截图成功");
         }

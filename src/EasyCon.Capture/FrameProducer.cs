@@ -33,6 +33,7 @@ public sealed class FrameProducer : IDisposable
     public bool IsOpened => Volatile.Read(ref _sourceOpened);
     public bool IsStopping => _cts?.IsCancellationRequested == true && _loopTask?.IsCompleted == false;
     public string? LastError => Volatile.Read(ref _lastError);
+    public FrameNormalization Normalization => _normalization;
     public void SetProperties(int width, int height) => _capture.SetProperties(width, height);
 
     public void Start()
@@ -80,7 +81,7 @@ public sealed class FrameProducer : IDisposable
                 try
                 {
                     FrameMetadata metadata = new(_sourceId, epoch, 0, arrival, Stopwatch.Frequency,
-                        raw.Size(), normalized.Size(), _normalization.Id);
+                        new FrameSize(raw.Width, raw.Height), new FrameSize(normalized.Width, normalized.Height), _normalization.Id);
                     lock (_lifecycleLock)
                     {
                         if (token.IsCancellationRequested) break;

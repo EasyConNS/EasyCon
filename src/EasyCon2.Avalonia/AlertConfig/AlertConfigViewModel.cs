@@ -1,6 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EasyCon.Client;
 using EasyCon.Core.Config;
+using EasyCon.Protocol;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using AlertConfigType = EasyCon.Core.Config.AlertConfig;
@@ -13,11 +15,11 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
     private const int DefaultTimeoutSeconds = 10;
     private List<AlertItemViewModel> _allViewModels = [];
     private int _timeoutSeconds = DefaultTimeoutSeconds;
-    private readonly Action<AlertConfigType> _saveConfiguration;
+    private readonly IAlertClient _alerts;
 
-    public AlertConfigViewModel(Action<AlertConfigType>? saveConfiguration = null)
+    public AlertConfigViewModel(IAlertClient alerts)
     {
-        _saveConfiguration = saveConfiguration ?? (config => ConfigManager.SaveAlert(config));
+        _alerts = alerts;
     }
 
     public bool CanSave => _allViewModels.All(item => item.CanEdit);
@@ -43,10 +45,26 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
 
     public Action? OnSaveCallback { get; set; }
 
-    public void Load(AlertConfigType? config = null)
+    public async Task LoadAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            AlertConfigDto dto = await _alerts.GetConfigAsync(ct);
+            Load(AlertDtoMapper.FromDto(dto));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            ErrorMessage = "推送配置加载失败：" + ex.Message;
+            HasError = true;
+        }
+    }
+
+    public void Load(AlertConfigType config)
     {
         Dispose();
-        config ??= ConfigManager.LoadAlert();
         _timeoutSeconds = config.timeout > 0 ? config.timeout : DefaultTimeoutSeconds;
         _allViewModels = [.. config.alerts.Select(CreateViewModel)];
         RefreshVisibleItems();
@@ -54,7 +72,7 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
         HasError = ErrorMessage.Length > 0;
     }
 
-    public bool Save()
+    public async Task<bool> SaveAsync(CancellationToken ct = default)
     {
         if (!Validate(out var error))
         {
@@ -71,7 +89,8 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
                 timeout = _timeoutSeconds,
                 alerts = [.. _allViewModels.Select(vm => vm.ToAlertItem())]
             };
-            _saveConfiguration(config);
+            AlertConfigDto dto = AlertDtoMapper.ToDto(config);
+            await _alerts.SaveConfigAsync(dto, ct);
             OnSaveCallback?.Invoke();
             ClearError();
             return true;
@@ -105,7 +124,7 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
 
             if (vm.IsQq)
             {
-                if (vm.Enable && !vm.Qq!.GetSettings().IsReady())
+                if (vm.Enable && !vm.Qq!.IsReadyForEnable)
                 {
                     error = $"{label}：请填写 QQ 凭据并绑定所有勾选的接收方。";
                     return false;
@@ -180,7 +199,7 @@ public partial class AlertConfigViewModel : ObservableObject, IDisposable
 
     private AlertItemViewModel CreateViewModel(AlertItem item)
     {
-        var vm = new AlertItemViewModel(item);
+        var vm = new AlertItemViewModel(item, _alerts);
         vm.RequestDelete = OnItemDeleteRequested;
         vm.PropertyChanged += OnItemPropertyChanged;
         return vm;

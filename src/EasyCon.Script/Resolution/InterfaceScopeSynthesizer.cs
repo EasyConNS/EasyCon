@@ -100,7 +100,7 @@ internal static class InterfaceScopeSynthesizer
                 ExternFuncStmt ext => ext.Name,
                 _ => null,
             };
-            if (name != null && BuiltinFunctions.GetAll().Any(b => b.Name == name.ToUpper()))
+            if (name != null && BuiltinFunctions.IsReserved(name))
                 diagnostics.ReportFunctionAlreadyDeclared(member.Location, name);
         }
 

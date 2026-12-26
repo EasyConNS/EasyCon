@@ -51,8 +51,4 @@ public static class SdlKeyMappingDefaults
 
         return Create();
     }
-
-    /// <summary>真实磁盘读取 + 解析（仅由 KeyMappingStore 的默认 loader 调用）。</summary>
-    public static KeyMappingConfig LoadFromDiskOrDefaults()
-        => ResolveEffective(ConfigManager.LoadKeyMapping());
 }

@@ -61,12 +61,12 @@ public sealed class EcsGlobal
 }
 
 /// <summary>
-/// 唯一指令表示（解码形态，docs/SingleStreamFormat.md §2）：完整宽度操作数，形态与线格式无关。
+/// 唯一指令表示（解码形态，docs/VM2.md §3.1）：完整宽度操作数，形态与线格式无关。
 /// 线格式的 iABC/ABx/AsBx/IsJ 打包与 EXT 数据字只是 v3 定长序列化投影（<see cref="InstructionCodec"/>），
 /// 内存中不存在第二套字节码。
 /// Jump 仅对 Jmp/Jpt/Jpf 有效，语义 = 相对**指令下标**偏移（前插平移不变；
 /// 线格式投影时由 InstructionCodec 换算为相对字节偏移——内存解释器按下标取指，字节偏移无处落点）。
-/// Call/CallN 的接收槽 C 恒为寄存器号（0 = RET 固定落点）。
+/// Call/CallN 的接收槽 C 为寄存器号：C=255 = 无接收槽哨兵（宿主不写寄存器），0 = RET 固定落点。
 /// </summary>
 public readonly record struct EcsInstruction(EcsOpcode Op, int A, int B, int C = 0, uint Ext = 0, int Jump = 0)
 {
@@ -194,8 +194,8 @@ public sealed class EcxImage
     /// <summary>程序引用图像标签——对齐 CompileResult.NeedIL。</summary>
     public bool NeedIL;
     /// <summary>
-    /// 特征需求掩码（EcsImageFeatures：CAPTURE/FFI/FILE；IL 由 NeedIL 投影，写入头部保留位
-    /// u16 @0x0A）。加载规则：host 掩码缺位 → 拒跑（IL → ECS_ERR_IL，其余 → ECS_ERR_FEAT）。
+    /// 特征需求掩码（EcsImageFeatures：CAPTURE/FFI/FILE；IL 由 NeedIL 投影，写入头部 feats:u16 @8，
+    /// 见 docs/VM2.md §5）。加载规则：host 掩码缺位 → 拒跑（IL → ECS_ERR_IL，其余 → ECS_ERR_FEAT）。
     /// </summary>
     public uint Features;
     /// <summary>全程序最大帧槽数（max(funcs.nslots)，静态预分配帧区用）。</summary>

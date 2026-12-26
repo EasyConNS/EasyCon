@@ -1,3 +1,4 @@
+using EasyCon.Core.Capabilities;
 using EasyCon.Core.Config;
 using EasyCon.Core.Input;
 using EasyCon.Core.Maa;
@@ -9,15 +10,15 @@ namespace EasyCon.SDLInput;
 public sealed class SdlKeyboardInputBinder : IInputBinder, IDisposable
 {
     private readonly SdlEventLoop _eventLoop;
-    private readonly IControllerSession _switch;
+    private readonly IManualInputSink _switch;
     private bool _enabled;
     private bool _started;
     private Func<bool>? _escapeKeydown;
     private Func<bool>? _escapeKeyup;
 
-    private Dictionary<int, Action<IControllerSession, bool>> _keyMap = [];
+    private Dictionary<int, Action<IManualInputSink, bool>> _keyMap = [];
 
-    public SdlKeyboardInputBinder(SdlEventLoop eventLoop, IControllerSession @switch)
+    public SdlKeyboardInputBinder(SdlEventLoop eventLoop, IManualInputSink @switch)
     {
         _eventLoop = eventLoop;
         _switch = @switch;
@@ -45,7 +46,7 @@ public sealed class SdlKeyboardInputBinder : IInputBinder, IDisposable
 
     public void UpdateKeyMapping(KeyMappingConfig mapping)
     {
-        Dictionary<int, Action<IControllerSession, bool>> map = new();
+        Dictionary<int, Action<IManualInputSink, bool>> map = new();
 
         void AddButton(int scancode, SwitchButton button)
         {

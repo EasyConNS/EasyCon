@@ -41,7 +41,7 @@ public sealed class GiteeUpdateService : IUpdateService
             // tag 名不保证是合法版本号（v 前缀/任意命名），解析失败按“已是最新”处理，
             // 不能让单条坏 tag 使更新检查报“检查失败”
             var curVer = Assembly.GetEntryAssembly()?.GetName().Version;
-            if (ConfigService.TryParseTagVersion(latest.name) is { } latestVer && latestVer > curVer)
+            if (TryParseTagVersion(latest.name) is { } latestVer && latestVer > curVer)
                 return new UpdateCheckResult(UpdateStatus.UpdateAvailable, latestVer);
             return new UpdateCheckResult(UpdateStatus.UpToDate, null);
         }
@@ -50,6 +50,13 @@ public sealed class GiteeUpdateService : IUpdateService
             // 与原实现 catch 对齐：网络故障/解析失败一律归为 CheckFailed，不向调用方抛异常
             return new UpdateCheckResult(UpdateStatus.CheckFailed, null);
         }
+    }
+
+    internal static Version? TryParseTagVersion(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        var s = name.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? name[1..] : name;
+        return Version.TryParse(s, out var v) ? v : null;
     }
 
     private record CommitInfo

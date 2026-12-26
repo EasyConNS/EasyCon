@@ -43,11 +43,6 @@ sealed partial class SsaBuilder
             var dur = EmitExpression(call.Arguments[0]);
             return EmitAndAdd(SsaOp.Wait, ScriptType.Void, dur);
         }
-        if (fn == BuiltinFunctions.Rand)
-        {
-            var max = EmitExpression(call.Arguments[0]);
-            return EmitAndAdd(SsaOp.Rand, ScriptType.Int, max);
-        }
         throw new InvalidOperationException($"未知内联函数: {fn.Name}");
     }
 

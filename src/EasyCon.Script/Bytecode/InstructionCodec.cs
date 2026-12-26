@@ -1,7 +1,7 @@
 namespace EasyCon.Script.Bytecode;
 
 /// <summary>
-/// 解码形态 ↔ 定长字节流的单处换算（docs/SingleStreamFormat.md §2/§5，v3 定长编码）。
+/// 解码形态 ↔ 定长字节流的单处换算（docs/VM2.md §3.1，v3 定长编码）。
 ///
 /// 线格式 = 定长指令：4B（Iabc / ABx / AsBx / IsJ）或 8B（Ext / IabcJ = iABC + u32 数据字），
 /// 尺寸由 <see cref="EcsFormat.WordCount"/> 唯一决定；操作数位宽由格式锁定——

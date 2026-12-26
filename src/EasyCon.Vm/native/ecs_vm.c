@@ -9,7 +9,7 @@
  * v3 定长取指：4B/8B 定宽指令直接从镜像读取（XIP），取指通路局部化）/
  * 结构体布局（§4.4）/ 核心原生表（§4.5）。
  * C99，仅依赖 libc + libm；malloc 族仅用于**加载期**表分配（运行期零分配——
- * docs/ZeroAllocVm.md P2 帧池 + P3 对象池；加载期表入池为 P3c，暂缓）。
+ * docs/VmBudget.md §3 帧段 + 对象段；加载期表入池暂缓）。
  */
 #include "ecs_vm.h"
 
@@ -23,7 +23,7 @@
 #define ECS_MAX_CALL_DEPTH 64   /* 与 C# EcxInterpreter.MaxCallDepth 对齐（对拍分裂防线） */
 #endif
 
-/* ---- 零分配固定池（docs/ZeroAllocVm.md §3/§4；固件常量，参考宿主取宽裕值） ----
+/* ---- 零分配固定池（docs/VmBudget.md §3；固件常量，参考宿主取宽裕值） ----
  * D-C：单一 arena 切两段（帧段 + 对象段），两段独立判定满溢（ECS_ERR_POOL 分别归因）。
  * 参考宿主帧段须容纳 ECS_MAX_CALL_DEPTH 层典型帧（深递归对拍要求 DEPTH 先于 POOL 触发）；
  * 真实固件按 RAM 调小，深度上界随之由帧段容量自然收窄。 */
@@ -73,7 +73,7 @@ enum {
 typedef struct ecs_obj ecs_obj;
 typedef struct ecs_structdef ecs_structdef;
 
-/* ECSC 段 id（与 C# EcsContainer 段注册表一致，docs/SingleStreamFormat.md §3.3） */
+/* ECSC 段 id（历史段流容器；现行 ECX1 平铺容器见 docs/VM2.md §5） */
 enum {
     SEC_END = 0x0000, SEC_MANIFEST = 0x0001, SEC_CONSTANTS = 0x0002, SEC_STRUCTS = 0x0003,
     SEC_GLOBALS = 0x0004, SEC_NATIVES = 0x0005, SEC_FUNCTIONS = 0x0006, SEC_CODE = 0x0007,
@@ -250,7 +250,7 @@ static int is_heap_tag(uint8_t tag)
     return is_ref_tag(tag) || is_boxed_tag(tag);
 }
 
-/* 静态（pinned）字符串（契约 S-20 / docs/ZeroAllocVm.md §2）：ECS_STRING 的句柄 bit31 置位时，
+/* 静态（pinned）字符串（契约 S-20 / docs/VmBudget.md §2）：ECS_STRING 的句柄 bit31 置位时，
    低 31 位是常量池索引——字符数据直接引用镜像缓冲（const_ent.units 已零拷贝指向镜像），
    该字符串是唯一实例、内容不可变、**不参与引用计数**（retain/release/弹帧对其为 no-op）。
    编码天然安全：静态句柄在 int32 下为负，一切 `handle <= 0` 守卫都会拒绝它，
@@ -288,7 +288,7 @@ static uint32_t rd_u32(const uint8_t *p)
 }
 
 /* ============================================================
- * §4.2 堆 —— 固定对象池（单块 = 一对象，超限拒绝；docs/ZeroAllocVm.md §4）
+ * §4.2 堆 —— 固定对象池（单块 = 一对象，超限拒绝；docs/VmBudget.md §3）
  * ============================================================ */
 
 static ecs_obj *obj_at(ecs_vm *vm, int32_t handle)
@@ -1358,7 +1358,6 @@ static int ecs_cap_syscall_default(ecs_vm *vm, int32_t id, ecs_value *args, ecs_
         ret->i32 = ecs_vm_arg_str(vm, args[1], &u);
         return 1;
     case ECS_SYSCALL_FREAD:
-    case ECS_SYSCALL_READFILE:
         ecs_vm_ret_str(vm, ret, NULL, 0);
         return 1;
     case ECS_SYSCALL_FOPEN:
@@ -1368,6 +1367,7 @@ static int ecs_cap_syscall_default(ecs_vm *vm, int32_t id, ecs_value *args, ecs_
     }
     case ECS_SYSCALL_FEOF:
     case ECS_SYSCALL_FILE_EXISTS:
+    case ECS_SYSCALL_RAND:
     case ECS_SYSCALL_TIME:
     case ECS_SYSCALL_OCR_CONF:
         *ret = (ecs_value){0};
@@ -1375,11 +1375,11 @@ static int ecs_cap_syscall_default(ecs_vm *vm, int32_t id, ecs_value *args, ecs_
         ret->i32 = 0;
         return 1;
     case ECS_SYSCALL_FCLOSE:
-    case ECS_SYSCALL_WRITEFILE:
-    case ECS_SYSCALL_APPENDFILE:
+    case ECS_SYSCALL_PRINT:
     case ECS_SYSCALL_ALERT:
     case ECS_SYSCALL_BEEP:
     case ECS_SYSCALL_AMIIBO:
+    case ECS_SYSCALL_REBOOT:
         *ret = (ecs_value){0}; /* Void：无接收槽语义，等价 no-op（S-13：任何宿主不写寄存器） */
         return 1;
     case ECS_SYSCALL_ARG:
@@ -1568,7 +1568,7 @@ static ecs_value do_conv(ecs_vm *vm, uint32_t kind, ecs_value v, int *err)
     return r;
 }
 
-/* 帧段 bump 分配（P2，docs/ZeroAllocVm.md §3）：无碎片、O(1)、无元数据；
+/* 帧段 bump 分配（P2，docs/VmBudget.md §3）：无碎片、O(1)、无元数据；
    深度上界由帧段容量自然给出，ECS_MAX_CALL_DEPTH 仍为先行硬上限（双端对拍 DEPTH 一致性）。 */
 static int push_frame(ecs_vm *vm, const ecs_funcdef *fn, int32_t func_index)
 {
@@ -1776,7 +1776,7 @@ int ecs_vm_run(ecs_vm *vm)
         [OP_WaitI] = &&L_OP_WaitI, [OP_WaitV] = &&L_OP_WaitV,
         [OP_KeyI] = &&L_OP_KeyI, [OP_KeyV] = &&L_OP_KeyV, [OP_KeySt] = &&L_OP_KeySt,
         [OP_StickSet] = &&L_OP_StickSet, [OP_StickP] = &&L_OP_StickP, [OP_StickPv] = &&L_OP_StickPv,
-        [OP_Img] = &&L_OP_Img, [OP_Rand] = &&L_OP_Rand,
+        [OP_Img] = &&L_OP_Img,
         [OP_ForStep] = &&L_OP_ForStep, [OP_CmpJ] = &&L_OP_CmpJ,
     };
     /* 取指（线程化）：取消/预算/边界预检 + 操作码与尺寸；操作数由 handler 特化取 */
@@ -2341,6 +2341,7 @@ VM_CASE(OP_CallN)
     if ((ext_ & ECS_SYSCALL_FLAG) != 0)
     {
         int32_t sid = (int32_t)(ext_ & ~ECS_SYSCALL_FLAG);
+        if (sid == ECS_SYSCALL_RAND && (b_ != 1 || args[0].i32 < 0)) VM_FAIL(ECS_ERR_INDEX);
         int handled = vm->host.syscall && vm->host.syscall(vm->host.ud, sid, args, b_, &ret) == 0;
         if (!handled && !vm->host_error)
         {
@@ -2806,17 +2807,6 @@ VM_CASE(OP_Img)
     store_fresh(vm, &R[a_], make_int(-1));
     VM_NEXT();
 }
-VM_CASE(OP_Rand)   /* S-12 */
-{
-    FETCH_OPS_ABC();
-    int32_t max = R[b_].i32;
-    if (max < 0) VM_FAIL(ECS_ERR_INDEX);
-    int32_t v = 0;
-    if (max != 0 && vm->host.rand) v = vm->host.rand(vm->host.ud, max);
-    store_fresh(vm, &R[a_], make_int(v));
-    VM_NEXT();
-}
-
 /* ---- FOR 快速路径 / 比较跳转融合 ---- */
 VM_CASE(OP_ForStep)
 {

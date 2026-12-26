@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using EasyCon.Core.Config;
 using EasyCon.SDLInput;
 using EasyCon2.Avalonia.Input;
+using EasyCon2.Avalonia.Services;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -112,7 +113,7 @@ public partial class KeyMappingViewModel : ViewModelBase
     private static KeyMappingConfig LoadCurrent()
     {
         // 无文件或旧版（VK）格式文件时回退到 SDL 默认值，且不改写用户文件。
-        return KeyMappingStore.Instance.Current;
+        return KeyMappingConfigStore.Instance.Current;
     }
 
     private void LoadFromConfig(KeyMappingConfig config)
@@ -177,7 +178,7 @@ public partial class KeyMappingViewModel : ViewModelBase
         try
         {
             KeyMappingConfig config = BuildConfig();
-            KeyMappingStore.Instance.Save(config);
+            KeyMappingConfigStore.Instance.Save(config);
             CloseWindow();
         }
         catch (Exception ex)

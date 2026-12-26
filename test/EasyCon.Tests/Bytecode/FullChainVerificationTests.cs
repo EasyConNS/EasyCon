@@ -151,22 +151,20 @@ public class FullChainVerificationTests
     public void FullChain_ModuleProject_TwoImportsFuncCalls()
     {
         // 循环内跨模块函数调用（链接期 import 标记解析 / 模块局部 fid → 镜像 fid 重映射）。
-        // 第二行 PRINT add(answer(), 1)：PRINT 参数按「文本片段」解析，非常量/变量的调用文本原样输出
-        //（现行解析行为）——锁双端一致即可。
         var dir = Path.Combine(_workDir, "proj-imports");
         Directory.CreateDirectory(Path.Combine(dir, "lib"));
         File.WriteAllText(Path.Combine(dir, "lib", "answer.ecs"),
             "FUNC answer():INT\n    RETURN 42\nENDFUNC\n");
         File.WriteAllText(Path.Combine(dir, "lib", "math.ecs"),
-            "FUNC add($a:INT, $b:INT):INT\n    RETURN $a + $b\nENDFUNC\n");
+            "FUNC add($a:INT, $b:INT = 1):INT\n    RETURN $a + $b\nENDFUNC\n");
         File.WriteAllText(Path.Combine(dir, "main.ecs"),
-            "$total = 0\nFOR $i = 1 TO 5\n    $total = add($total, answer())\nNEXT\nPRINT $total\nPRINT add(answer(), 1)\n");
+            "$total = 0\nFOR $i = 1 TO 5\n    $total = add($total, answer())\nNEXT\nPRINT $total\nPRINT add(answer(), 1)\n$default = add(answer())\nPRINT $default\n$explicit = add(answer(), 5)\nPRINT $explicit\n");
 
         var project = ProjectCompiler.CompileProject(Path.Combine(dir, "main.ecs"),
             new CompileOptions { UseDiskCache = false });
         Assert.That(project.Success, Is.True, string.Join("\n", project.Diagnostics));
 
-        var expected = new[] { "210", "add(answer(), 1)" };
+        var expected = new[] { "210", "add(answer(), 1)", "43", "47" };
         var host = EcsTestHost.CreateRecording();
         Assert.That(EcxInterpreter.Run(project.Image!, host), Is.EqualTo(0));
         Assert.That(host.Lines, Is.EqualTo(expected));

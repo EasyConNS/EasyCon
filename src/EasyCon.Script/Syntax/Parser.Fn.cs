@@ -355,51 +355,37 @@ internal partial class Parser
     {
         var first = Match(TokenType.IDENT);
 
-        // 命名空间调用：IDENT.IDENT(args)
-        if (Check(TokenType.DOT))
+        if (first.Value.Equals("call", StringComparison.OrdinalIgnoreCase))
         {
-            Advance();
-            var funcName = Match(TokenType.IDENT);
-            var args = ParseArguments();
+            Token name = Match(TokenType.IDENT);
             MatchEOF();
-            return new CallStmt(first, funcName.Value, [.. args], CallType.CallStmtWithArgs)
-            {
-                Namespace = first
-            };
+            return new CallStmt(new CallExpression(name, []), explicitCall: true);
         }
-
-        switch (first.Value.ToLower())
-        {
-            case "wait":
-                var durat = Match(type => type == TokenType.INT || type == TokenType.CONST || type == TokenType.VAR);
-                MatchEOF();
-                return new Wait(first, Formatter.GetValueEx(durat));
-            case "call":
-                var fnname = Match(TokenType.IDENT);
-                MatchEOF();
-                return new CallStmt(first, fnname.Value, []);
 #if DEBUG
-            case "sprint":
-            case "smem":
-                var idxreg = Match(TokenType.INT);
-                MatchEOF();
-                var ism = first.Value.Equals("smem", StringComparison.CurrentCultureIgnoreCase);
-                return new SerialPrint(uint.Parse(Peek(1).Value), ism);
-#endif
-            default:
-                if (CursorEOF)
-                {
-                    _diagnostics.ReportInvalidExpressionStatement(first.Location);
-                }
-                var args = ParseArguments();
-                // PRINT 的「&」是输出分隔符（PRINT 语法的一部分），语句装配时吞掉
-                if (first.Value.Equals("print", StringComparison.CurrentCultureIgnoreCase))
-                {
-                    if (Check(TokenType.BitAnd)) Advance();
-                }
-                MatchEOF();
-                return new CallStmt(first, first.Value, [.. args], CallType.CallStmtWithArgs);
+        if (first.Value.ToLowerInvariant() is "sprint" or "smem")
+        {
+            Token index = Match(TokenType.INT);
+            MatchEOF();
+            return new SerialPrint(uint.TryParse(index.Value, out uint value) ? value : 0,
+                first.Value.Equals("smem", StringComparison.OrdinalIgnoreCase));
         }
+#endif
+        if (CursorEOF && !Binding.BuiltinFunctions.CanOmitArguments(first.Value))
+            _diagnostics.ReportInvalidExpressionStatement(first.Location);
+        if (Binding.BuiltinFunctions.AcceptsBareText(first.Value))
+        {
+            var parts = ImmutableArray.CreateBuilder<BaseExpr>();
+            while (!CursorEOF)
+            {
+                Token part = Advance();
+                if (part.Type != TokenType.BitAnd) parts.Add(Formatter.GetValueEx(part));
+            }
+            ImmutableArray<BaseExpr> output = parts.Count == 0 ? [] : [new OutputTextExpr(first, parts.ToImmutable())];
+            return new CallStmt(new CallExpression(first, output));
+        }
+        CallExpression call = ParseCall(first, statement: true);
+        MatchEOF();
+        return new CallStmt(call);
     }
 
     #endregion
@@ -408,6 +394,11 @@ internal partial class Parser
 
     private BaseExpr ParseExpression(int parentPrecedence = 0)
     {
+        if (CursorEOF)
+        {
+            _diagnostics.ReportUnexpectedToken(Current.Location, Current, TokenType.INT);
+            return new LiteralExpr(Current, 0);
+        }
         BaseExpr left;
         var unaryOperatorPrecedence = Current.Type.GetUnaryOperatorPrecedence();
         if (unaryOperatorPrecedence != 0 && unaryOperatorPrecedence >= parentPrecedence && !CursorEOF)
@@ -447,10 +438,7 @@ internal partial class Parser
                 // 常量/运行时变量后跟 ( → 函数调用（如 __CAPTURE__(args)）
                 if (Check(TokenType.LeftParen))
                 {
-                    var openParen = Match(TokenType.LeftParen);
-                    var arguments = ParseArguments();
-                    var closeParen = Match(TokenType.RightParen);
-                    primary = new Callv1Expression(tokenct, openParen, arguments, closeParen);
+                    primary = ParseCall(tokenct);
                 }
                 return ParsePostfixChain(primary);
             case TokenType.VAR:
@@ -460,10 +448,7 @@ internal partial class Parser
                 // 变量后跟 ( → 函数调用（如 $fn(args)）
                 if (Check(TokenType.LeftParen))
                 {
-                    var openParen = Match(TokenType.LeftParen);
-                    var arguments = ParseArguments();
-                    var closeParen = Match(TokenType.RightParen);
-                    primary = new Callv1Expression(token, openParen, arguments, closeParen);
+                    primary = ParseCall(token);
                 }
                 return ParsePostfixChain(primary);
             case TokenType.LeftBracket:
@@ -477,18 +462,11 @@ internal partial class Parser
             case TokenType.IDENT:
                 primary = Peek(1).Type == TokenType.OpenBrace
                     ? ParseStructInit()
-                    : ParseCallExpression();
+                    : ParseCall(Advance());
                 return ParsePostfixChain(primary);
             case TokenType.INT:
-                var toknum = Advance();
-                var ok = int.TryParse(toknum.Value, out var intval);
-                if (!ok) _diagnostics.ReportInvalidNumber(toknum.Location, toknum.Value);
-                return new LiteralExpr(toknum, intval);
             case TokenType.Number:
-                var tokdbl = Advance();
-                var okd = double.TryParse(tokdbl.Value, out var dblval);
-                if (!okd) _diagnostics.ReportInvalidNumber(tokdbl.Location, tokdbl.Value);
-                return new LiteralExpr(tokdbl, dblval);
+                return ParseNumericLiteral();
             case TokenType.TRUE:
             case TokenType.FALSE:
                 var tokbool = Advance();
@@ -530,27 +508,45 @@ internal partial class Parser
         return new StructInitExpr(nameToken, lb, rb);
     }
 
-    private BaseExpr ParseCallExpression()
+    private CallExpression ParseCall(Token identifier, bool statement = false)
     {
-        var identifier = Match(TokenType.IDENT);
-
-        // 检查是否是命名空间调用: name.func()
+        Token? ns = null;
         if (Check(TokenType.DOT))
         {
             Advance();
-            var member = Match(TokenType.IDENT);
-            var openParenToken = Match(TokenType.LeftParen);
-            var argumentsList = ParseArguments();
-            var closeParenToken = Match(TokenType.RightParen);
-
-            // 创建命名空间调用表达式
-            return new NamespaceCallExpr(identifier, member, openParenToken, argumentsList, closeParenToken);
+            ns = identifier;
+            identifier = Match(TokenType.IDENT);
         }
 
-        var openParen = Match(TokenType.LeftParen);
-        var arguments = ParseArguments();
-        var closeParen = Match(TokenType.RightParen);
-        return new Callv1Expression(identifier, openParen, arguments, closeParen);
+        if (statement)
+        {
+            if (HasArgumentParentheses())
+            {
+                _diagnostics.ReportParenthesizedStatement(Current.Location, identifier.Value);
+                _position = _grouptokens.Length;
+                return new CallExpression(identifier, [], ns);
+            }
+            return new CallExpression(identifier, ParseArguments(), ns);
+        }
+
+        Match(TokenType.LeftParen);
+        ImmutableArray<BaseExpr> arguments = ParseArguments();
+        Match(TokenType.RightParen);
+        return new CallExpression(identifier, arguments, ns, parenthesized: true);
+    }
+
+    // BEEP (400 + 40), 100 中的括号仅包围首个子表达式。
+    private bool HasArgumentParentheses()
+    {
+        if (!Check(TokenType.LeftParen)) return false;
+        int depth = 0;
+        for (int i = _position; i < _grouptokens.Length; i++)
+        {
+            if (_grouptokens[i].Type == TokenType.LeftParen) depth++;
+            if (_grouptokens[i].Type == TokenType.RightParen && --depth == 0)
+                return i == _grouptokens.Length - 1;
+        }
+        return true;
     }
 
     // [1,2,3] or []int
@@ -631,7 +627,7 @@ internal partial class Parser
             if (!ok) _diagnostics.ReportInvalidNumber(tok.Location, tok.Value);
             return new LiteralExpr(tok, intval);
         }
-        var okd = double.TryParse(tok.Value, out var dblval);
+        var okd = double.TryParse(tok.Value, System.Globalization.CultureInfo.InvariantCulture, out var dblval);
         if (!okd) _diagnostics.ReportInvalidNumber(tok.Location, tok.Value);
         return new LiteralExpr(tok, dblval);
     }
@@ -660,14 +656,17 @@ internal partial class Parser
     private ImmutableArray<BaseExpr> ParseArguments()
     {
         var args = ImmutableArray.CreateBuilder<BaseExpr>();
-        var parseNext = true;
-        while (parseNext && !Check(TokenType.RightParen) && !CursorEOF)
+        if (CursorEOF || Check(TokenType.RightParen)) return [];
+        while (true)
         {
             args.Add(ParseExpression());
-            if (Check(TokenType.COMMA))
-                Advance();
-            else
-                parseNext = false;
+            if (!Check(TokenType.COMMA)) break;
+            Advance();
+            if (CursorEOF || Check(TokenType.RightParen))
+            {
+                _diagnostics.ReportUnexpectedToken(Current.Location, Current, TokenType.IDENT);
+                break;
+            }
         }
         return args.ToImmutable();
     }
@@ -696,18 +695,22 @@ internal partial class Parser
         return new FuncStmt(functionName, parameters, hasPar, typeClause);
     }
 
-    private ImmutableArray<ParameterSyntax> ParseParameterList()
+    private ImmutableArray<ParameterSyntax> ParseParameterList(bool allowDefaults = true)
     {
         var parameters = ImmutableArray.CreateBuilder<ParameterSyntax>();
 
-        var parseNext = true;
-        while (parseNext && !Check(TokenType.RightParen) && !CursorEOF)
+        while (!Check(TokenType.RightParen) && !CursorEOF)
         {
-            parameters.Add(ParseParameter());
-            if (Check(TokenType.COMMA))
-                Advance();
-            else
-                parseNext = false;
+            ParameterSyntax parameter = ParseParameter();
+            if (parameter.Default != null && !allowDefaults)
+                _diagnostics.ReportInvalidDefault(parameter.Identifier.Syntax.Location, "EXTERN 函数不支持默认参数");
+            if (parameter.Default is null && parameters.Count > 0 && parameters[^1].Default != null)
+                _diagnostics.ReportInvalidDefault(parameter.Identifier.Syntax.Location, "必填参数不能位于可选参数之后");
+            parameters.Add(parameter);
+            if (!Check(TokenType.COMMA)) break;
+            Advance();
+            if (Check(TokenType.RightParen))
+                _diagnostics.ReportUnexpectedToken(Current.Location, Current, TokenType.VAR);
         }
         return parameters.ToImmutable();
     }
@@ -715,9 +718,11 @@ internal partial class Parser
     private ParameterSyntax ParseParameter()
     {
         var identifier = Match(TokenType.VAR, "函数参数只能是变量");
-        var parameter = (VariableExpr)Formatter.GetValueEx(identifier);
+        var parameter = new VariableExpr(identifier);
         var type = ParseOptionalTypeClause();
-        return new ParameterSyntax(parameter, type);
+        if (!Check(TokenType.ASSIGN)) return new ParameterSyntax(parameter, type);
+        Advance();
+        return new ParameterSyntax(parameter, type, ParseExpression());
     }
 
     private TypeClauseSyntax? ParseOptionalTypeClause()
@@ -753,7 +758,7 @@ internal partial class Parser
 
         // Parameter list (parentheses required)
         Match(TokenType.LeftParen, "EXTERN FUNC 声明需要左括号");
-        var parameters = ParseParameterList();
+        var parameters = ParseParameterList(allowDefaults: false);
         Match(TokenType.RightParen, "EXTERN FUNC 声明缺少右括号");
 
         // Return type (optional)

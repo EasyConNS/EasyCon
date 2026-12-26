@@ -133,11 +133,11 @@ runScriptCommand.SetAction(async (parseResult, cancellationToken) =>
     }
 
     // 输出接口（同时写入滚动日志文件）。using 声明确保早退路径也会落盘。
-    var logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
-    Directory.CreateDirectory(logDir);
+    // 日志落在用户配置目录而非 APP 安装目录，保证应用可原地更新。
+    string logDir = AppPaths.LogDir;
     using var fileLogger = new LoggerConfiguration()
         .WriteTo.File(
-            Path.Combine(logDir, "easycon-.log"),
+            Path.Combine(logDir, "easycon-run-.log"),
             rollingInterval: RollingInterval.Day,
             rollOnFileSizeLimit: true,
             fileSizeLimitBytes: 10 * 1024 * 1024,
@@ -396,7 +396,6 @@ formatCommand.SetAction(async (parseResult, cancellationToken) =>
     session = engine.LoadFile(file, new EasyCon.Core.Script.ScriptHostOptions
     {
         Compile = ScriptCompileProfiles.Interactive(label.Select(il => il.name)),
-        Capabilities = new EasyCon.Core.Capabilities.CapabilitySet(),
     });
     var diag = session.Info.Diagnostics;
 
@@ -439,7 +438,6 @@ irCommand.SetAction(async (parseResult, cancellationToken) =>
     session = engine.LoadFile(file, new EasyCon.Core.Script.ScriptHostOptions
     {
         Compile = ScriptCompileProfiles.Interactive(label.Select(il => il.name)),
-        Capabilities = new EasyCon.Core.Capabilities.CapabilitySet(),
     });
     var diag = session.Info.Diagnostics;
 
@@ -484,6 +482,7 @@ rootCommand.Subcommands.Add(portDevCommand);
 rootCommand.Subcommands.Add(videoCommand);
 rootCommand.Subcommands.Add(formatCommand);
 rootCommand.Subcommands.Add(irCommand);
+rootCommand.Subcommands.Add(ServeCommand.Create());
 
 modulesCommand.Arguments.Add(scriptOption);
 modulesCommand.SetAction(async (parseResult, cancellationToken) =>

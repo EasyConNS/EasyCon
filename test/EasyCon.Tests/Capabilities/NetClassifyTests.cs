@@ -74,9 +74,12 @@ public class NetClassifyTests
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
         io = new RecordingIo();
-        var caps = new CapabilitySet { Console = new ConsoleIoAdapter(io), Inference = inference };
-        if (capture != null)
-            caps.Capture = new DelegateCaptureSource((_, _, _, _) => capture);
+        var caps = new CapabilitySet
+        {
+            Console = new ConsoleIoAdapter(io),
+            Inference = inference,
+            Capture = capture is null ? null : new DelegateCaptureSource((_, _, _, _) => capture),
+        };
         session.Run(new CancellationTokenSource().Token, caps);
         return string.Join("\n", io.Lines);
     }

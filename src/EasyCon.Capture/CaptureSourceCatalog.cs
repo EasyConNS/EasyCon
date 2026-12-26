@@ -7,29 +7,25 @@ using System.Text;
 
 namespace EasyCon.Capture;
 
-public sealed record CaptureSourceDescriptor(string Id, string Name, int Index, VideoCaptureAPIs Backend,
-    bool Persistent, string EnumerationRevision)
-{
-    public string DisplayKey => $"{Name} [{Backend}/{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Id)))[..8]}]";
-}
-
 /// <summary>来源与后端一起枚举。不能确认对应关系的后端明确失败，不套用其他后端的索引。</summary>
 public static class CaptureSourceCatalog
 {
     private static readonly string EnumerationSession = Guid.NewGuid().ToString("N");
 
-    public static IReadOnlyList<string> GetBackendOptions()
-        => OperatingSystem.IsMacOS() ? ["ANY", "AVFOUNDATION"]
-            : OperatingSystem.IsLinux() ? ["ANY", "V4L2"]
-            : ["ANY", "DSHOW", "MSMF", "DC1394"];
+    public static IReadOnlyList<string> GetBackendOptions() => CaptureBackends.GetBackendOptions();
 
-    public static string NormalizeBackendName(string? name)
-        => GetBackendOptions().FirstOrDefault(option => string.Equals(option, name, StringComparison.OrdinalIgnoreCase)) ?? "ANY";
+    public static string NormalizeBackendName(string? name) => CaptureBackends.NormalizeBackendName(name);
 
     public static VideoCaptureAPIs ResolveBackend(VideoCaptureAPIs requested)
-        => requested != VideoCaptureAPIs.ANY ? requested
-            : OperatingSystem.IsWindows() ? VideoCaptureAPIs.DSHOW
-            : OperatingSystem.IsLinux() ? VideoCaptureAPIs.V4L2 : VideoCaptureAPIs.AVFOUNDATION;
+        => requested != VideoCaptureAPIs.ANY ? requested : CaptureBackends.Resolve(CaptureBackend.ANY).ToOpenCv();
+
+    public static CaptureBackend ResolveBackend(CaptureBackend requested) => CaptureBackends.Resolve(requested);
+
+    public static IReadOnlyList<CaptureSourceDescriptor> Enumerate(CaptureBackend backend)
+    {
+        VideoCaptureAPIs resolved = CaptureBackends.Resolve(backend).ToOpenCv();
+        return Enumerate(resolved);
+    }
 
     public static IReadOnlyList<CaptureSourceDescriptor> Enumerate(VideoCaptureAPIs backend)
     {
@@ -67,9 +63,10 @@ public static class CaptureSourceCatalog
     {
         string revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join('\n', devices.Select(d => $"{d.Index}:{d.Name}:{d.StableId}")))));
+        CaptureBackend pure = backend.ToPure();
         return devices.Select(d => new CaptureSourceDescriptor(
-            string.IsNullOrEmpty(d.StableId) ? $"temporary:{EnumerationSession}:{backend}:{revision}:{d.Index}" : $"{backend}:{d.StableId}",
-            d.Name, d.Index, backend, !string.IsNullOrEmpty(d.StableId), revision)).ToArray();
+            string.IsNullOrEmpty(d.StableId) ? $"temporary:{EnumerationSession}:{pure}:{revision}:{d.Index}" : $"{pure}:{d.StableId}",
+            d.Name, d.Index, pure, !string.IsNullOrEmpty(d.StableId), revision)).ToArray();
     }
 
     public static CaptureSourceDescriptor Resolve(CaptureSourceDescriptor selection,

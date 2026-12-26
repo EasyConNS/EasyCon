@@ -1,5 +1,5 @@
 using Avalonia;
-using EasyCon.Capture;
+using EasyCon.Client;
 using EasyCon2.Avalonia.Models;
 using EasyCon2.Avalonia.Services;
 using EasyCon2.Avalonia.TagEditor;

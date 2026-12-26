@@ -48,9 +48,9 @@ public partial class MainWindowSaveTests
         {
             window.Show();
             window.Activate();
-            string prefix = layout == "classic" ? "Classic" : "Card";
-            ComboBox input = window.FindControl<ComboBox>(prefix + "ControllerSource")!;
-            ComboBox capture = window.FindControl<ComboBox>(prefix + "CaptureSource")!;
+            vm.ToggleDevicePanelCommand.Execute(null);
+            ComboBox input = window.FindControl<ComboBox>("ControllerSource")!;
+            ComboBox capture = window.FindControl<ComboBox>("CaptureSource")!;
             WaitUntil(() => input.IsEffectivelyVisible && input.Bounds.Width > 0, TimeSpan.FromSeconds(5), "连接区域没有显示");
             window.CaptureRenderedFrame()?.Dispose();
             double inputWidth = input.Bounds.Width, captureWidth = capture.Bounds.Width;
@@ -115,13 +115,127 @@ public partial class MainWindowSaveTests
         }
         finally
         {
-            ToolTip.SetIsOpen(window.FindControl<ComboBox>((layout == "classic" ? "Classic" : "Card") + "CaptureSource")!, false);
+            ToolTip.SetIsOpen(window.FindControl<ComboBox>("CaptureSource")!, false);
             window.Close();
             vm.OnMainWindowClosing();
             L10nBridge.Resolver = previousResolver;
             Application.Current.Resources.MergedDictionaries.Remove(locale);
         }
     }
+
+    [Test]
+    [Explicit("诊断：断开采集时状态栏胶囊颜色/类是否切换")]
+    [Category("Manual")]
+    public void CapturePill_ColorSwitchesOnDisconnect()
+    {
+        ResourceDictionary locale = (ResourceDictionary)AvaloniaXamlLoader.Load(new Uri("avares://EasyCon2.Avalonia/Resources/Locales/zh_CN.axaml"));
+        Application.Current!.Resources.MergedDictionaries.Add(locale);
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        L10nBridge.Resolver = L10n.T;
+        TestServices services = new() { Ports = ["COM3"], VideoSources = ["USB Video"] };
+        MainWindowViewModel vm = CreateViewModel(services, new ConfigState(), new AvaloniaUiDispatcher());
+        MainWindow window = new(initializeEditorServices: false) { DataContext = vm, Width = 1200, Height = 800 };
+        try
+        {
+            window.Show();
+            window.Activate();
+            Dispatcher.UIThread.RunJobs();
+            StatusBarView bar = window.GetVisualDescendants().OfType<StatusBarView>().Single();
+            Border[] pills = bar.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("status-pill")).ToArray();
+            TestContext.Out.WriteLine($"pill count={pills.Length}");
+            // 状态栏已移除后台服务胶囊：顺序为单片机、采集、音频、手柄
+            Border capture = pills[1];
+            vm.Capture.SelectedCaptureSource = "USB Video";
+            Dispatcher.UIThread.RunJobs();
+            SetConnected(vm, services, false, true);
+            Dispatcher.UIThread.RunJobs();
+            TestContext.Out.WriteLine($"CONNECTED vm={vm.Capture.IsCaptureSourceConnected} classes=[{string.Join(",", capture.Classes)}] bg={Describe(capture.Background)}");
+            Assert.That(capture.Classes.Contains("connected"), Is.True, "连接后应有 connected 类");
+            SetConnected(vm, services, false, false);
+            Dispatcher.UIThread.RunJobs();
+            TestContext.Out.WriteLine($"DISCONNECTED vm={vm.Capture.IsCaptureSourceConnected} classes=[{string.Join(",", capture.Classes)}] bg={Describe(capture.Background)}");
+            Assert.That(capture.Classes.Contains("connected"), Is.False, "断开后 connected 类应移除");
+            Assert.That(capture.Classes.Contains("disconnected"), Is.True, "断开后应有 disconnected 类");
+        }
+        finally
+        {
+            window.Close();
+            vm.OnMainWindowClosing();
+            L10nBridge.Resolver = previousResolver;
+            Application.Current.Resources.MergedDictionaries.Remove(locale);
+        }
+    }
+
+    [Test]
+    public void DeviceDrawerCards_MatchDrawerHeightDynamically()
+    {
+        ResourceDictionary locale = (ResourceDictionary)AvaloniaXamlLoader.Load(new Uri("avares://EasyCon2.Avalonia/Resources/Locales/zh_CN.axaml"));
+        Application.Current!.Resources.MergedDictionaries.Add(locale);
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        L10nBridge.Resolver = L10n.T;
+        TestServices services = new() { Ports = ["COM3"], VideoSources = ["USB Video"] };
+        MainWindowViewModel vm = CreateViewModel(services, new ConfigState(), new AvaloniaUiDispatcher());
+        MainWindow window = new(initializeEditorServices: false) { DataContext = vm, Width = 1200, Height = 800 };
+        try
+        {
+            window.Show();
+            vm.ToggleDevicePanelCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+
+            Border drawer = window.FindControl<Border>("DeviceDrawer")!;
+            Border[] Cards() => drawer.GetVisualDescendants().OfType<Border>()
+                .Where(border => border.Classes.Contains("workbench-card")).ToArray();
+
+            double initialCardHeight = Cards()[0].Bounds.Height;
+            Assert.Multiple(() =>
+            {
+                Assert.That(drawer.Height, Is.EqualTo(260).Within(0.5));
+                AssertCardsFillDrawer(drawer, Cards(), "四张卡片应等高并铺满抽屉内容区");
+            });
+
+            window.Height = 1200;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Multiple(() =>
+            {
+                Assert.That(drawer.Height, Is.EqualTo(300).Within(0.5));
+                AssertCardsFillDrawer(drawer, Cards(), "窗口放大后卡片高度应同步增长");
+                Assert.That(Cards()[0].Bounds.Height, Is.EqualTo(initialCardHeight + 40).Within(0.5));
+            });
+
+            window.Height = 600;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Multiple(() =>
+            {
+                Assert.That(drawer.Height, Is.EqualTo(260).Within(0.5));
+                AssertCardsFillDrawer(drawer, Cards(), "窗口过小时抽屉保持最小高度，卡片仍与外框一致");
+                Assert.That(Cards()[0].Bounds.Height, Is.EqualTo(initialCardHeight).Within(0.5));
+            });
+        }
+        finally
+        {
+            window.Close();
+            vm.OnMainWindowClosing();
+            L10nBridge.Resolver = previousResolver;
+            Application.Current.Resources.MergedDictionaries.Remove(locale);
+        }
+    }
+
+    private static void AssertCardsFillDrawer(Border drawer, Border[] cards, string message)
+    {
+        Assert.That(cards, Has.Length.EqualTo(4), message);
+        double height = cards[0].Bounds.Height;
+        Assert.That(height, Is.GreaterThan(0), message);
+        foreach (Border card in cards)
+            Assert.That(card.Bounds.Height, Is.EqualTo(height).Within(0.5), message);
+        Assert.That(drawer.Bounds.Height - height, Is.InRange(40, 90), message);
+    }
+
+    private static string Describe(IBrush? brush) => brush switch
+    {
+        ISolidColorBrush solid => $"#{solid.Color}",
+        null => "null",
+        _ => brush.GetType().Name,
+    };
 
     private static void SetConnected(MainWindowViewModel vm, TestServices services, bool input, bool capture)
     {
@@ -154,8 +268,8 @@ public partial class MainWindowSaveTests
 
     private sealed partial class TestServices
     {
-        public string[] Ports { get; init; } = [];
-        public string[] VideoSources { get; init; } = [];
+        public string[] Ports { get; set; } = [];
+        public string[] VideoSources { get; set; } = [];
         public bool InputConnected { get; private set; }
         public bool VideoConnected { get; private set; }
         bool IDeviceService.IsConnected => InputConnected;

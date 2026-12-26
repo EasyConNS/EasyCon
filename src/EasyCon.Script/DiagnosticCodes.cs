@@ -22,6 +22,8 @@ public static class DiagnosticCodes
     public const string KeywordMustBeLowercase = "ECX0012";     // true/false 字面量仅接受全小写
     public const string ArrayConstantRequired = "ECX0013";      // 数组初始化元素仅允许编译期常量
 
+    public const string ParenthesizedStatement = "ECX0014";
+
     // ---- 声明与绑定 ----
     public const string VariableNotFound = "ECX0101";
     public const string FunctionNotFound = "ECX0102";
@@ -40,6 +42,8 @@ public static class DiagnosticCodes
     public const string ImageLabelNotFound = "ECX0115";
     public const string InvalidConstantExpression = "ECX0116";
     public const string ParamWindowOverflow = "ECX0117";    // 参数个数超过字节码参数上限
+
+    public const string InvalidDefault = "ECX0118";
 
     // ---- 类型 ----
     public const string CannotConvert = "ECX0201";

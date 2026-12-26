@@ -1,6 +1,3 @@
-using EasyCon.Core.Maa;
-using EasyDevice;
-
 namespace EasyCon2.Avalonia.Services;
 
 public interface IDeviceService
@@ -19,7 +16,7 @@ public interface IDeviceService
     bool TryConnect(string port);
     string? AutoConnect();
     void Disconnect();
-    IControllerSession GetDevice();
+    IControllerDevice GetDevice();
 
     /// <summary>
     /// 释放所有按键并清空待发送队列，脚本终止时调用。

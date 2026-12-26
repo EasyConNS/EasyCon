@@ -93,7 +93,6 @@ public enum SsaOp : byte
     StickAction,
     StickPress,     // Arg0=duration
     Wait,           // Arg0=duration
-    Rand,           // Arg0=max, 返回 [0, max) 随机整数
 
     // ---- OCR 引擎初始化 ----,        // Arg0=lang, Arg1=dataPath, ExtraArgs=[engineMode, psmode], 结果=0/1(bool)
 

@@ -1,11 +1,10 @@
 using EasyCon.Capture;
-using EasyCon.Core.Maa;
+using EasyCon.Client;
 
 namespace EasyCon2.Avalonia.Services;
 
 public interface ICaptureService
 {
-    FrameHub? FrameHub => null;
     string? ActiveSource => null;
     string? ActiveBackend => null;
     FrameNormalization? Normalization { get => null; set { } }
@@ -28,11 +27,24 @@ public interface ICaptureService
     Task DisconnectAsync();
     /// <summary>
     /// 获取最新一帧的租约。未连接或尚无帧时返回 null。
-    /// 调用者须持有租约直至不再使用其中的 Mat（含其 ROI 视图）。
+    /// 调用者须持有租约直至不再使用其中的像素。
     /// </summary>
     FrameLease? AcquireLatestFrame();
     /// <summary>
     /// 设置采集参数（分辨率等）。
     /// </summary>
     void SetCaptureProperties(int width, int height);
+    /// <summary>
+    /// 登记一个帧消费者（按需拉流）：持有期间保持帧流活跃，Dispose 释放。
+    /// 监视器可见、脚本识别运行等场景各持有一份；无消费者时不拉流。
+    /// 默认实现为空操作（本地直连等无需按需拉流的实现不必覆写）。
+    /// </summary>
+    IDisposable AcquireFrameDemand() => NoopFrameDemand.Instance;
+}
+
+/// <summary>空操作帧需求凭证（默认实现用）。</summary>
+internal sealed class NoopFrameDemand : IDisposable
+{
+    public static readonly NoopFrameDemand Instance = new();
+    public void Dispose() { }
 }

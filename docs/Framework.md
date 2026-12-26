@@ -27,7 +27,7 @@ graph TD
 | `EasyCon.Script` | 解析与绑定、SSA 优化、模块编译与缓存、链接、C# 解释器和 ECX1 编码 |
 | `EasyCon.Device` | [串口与桥接协议](DeviceConnections.md)、HID 报文、发送队列与节流 |
 | `EasyCon.Capture`、`EzTesseract` | 前者管理采集、帧租约、OpenCV 视觉处理和 OCR 引擎缓存；后者提供 Tesseract/Leptonica 绑定 |
-| `EasyCon.Core` | [脚本宿主与执行桥](../src/EasyCon.Core/README.md)、Maa 运行协调、节点编排、配置、Agent 与 MCP |
+| `EasyCon.Core` | 脚本宿主与执行桥（`Hosting/` + `Runner/`）、Maa 运行协调、节点编排、配置、Agent 与 MCP |
 | `EasyCon.SDLInput` | SDL3 事件循环、键盘与手柄映射 |
 | `EasyCon.Lsp` | ECS 诊断、补全、悬停、定义跳转和文档符号 |
 | `EasyCon2.Avalonia` | GUI、编辑器、ViewModel 与平台服务按功能组织；ViewModel 不依赖控件类型是代码约定，不由独立工程强制 |
@@ -44,7 +44,7 @@ GUI 与 CLI 显式组合服务，不依赖 DI 容器。宿主通过 `ScriptHostC
 
 ## 5. 统一编译、执行与导出
 
-GUI 和 CLI 使用 [ScriptCompileProfiles.Interactive](../src/EasyCon.Core/Hosting/ScriptCompileProfiles.cs)。源码经模块解析、独立编译和链接生成一个保留完整整数操作数的 `EcxImage` 内存计划。**磁盘缓存与执行目标无关**：默认启用进程缓存，`ezcon compile` 和 `ezcon modules` 另传 `useDiskCache: true` 使用 `obj/`。详见 [编译管线](Pipeline.md) 和 [模块系统](ModuleSystem.md)。
+GUI 和 CLI 使用 [ScriptCompileProfiles.Interactive](../src/EasyCon.Script/Hosting/ScriptCompileProfiles.cs)。源码经模块解析、独立编译和链接生成一个保留完整整数操作数的 `EcxImage` 内存计划。**磁盘缓存与执行目标无关**：默认启用进程缓存，`ezcon compile` 和 `ezcon modules` 另传 `useDiskCache: true` 使用 `obj/`。详见 [编译管线](Pipeline.md) 和 [模块系统](ModuleSystem.md)。
 
 ### 5.1 桌面执行
 
@@ -52,7 +52,7 @@ GUI 和 CLI 使用 [ScriptCompileProfiles.Interactive](../src/EasyCon.Core/Hosti
 
 ### 5.2 单片机导出
 
-GUI 传入已有编译结果，CLI `compile` 传入源码和路径，二者共用 [EcxExportService.Export](../src/EasyCon.Core/Script/EcxExportService.cs)。导出依次检查：
+GUI 传入已有编译结果，CLI `compile` 传入源码和路径，二者共用 [EcxExportService.Export](../src/EasyCon.Script/Script/EcxExportService.cs)。导出依次检查：
 
 1. 编译结果有可用计划且无错误级诊断。
 2. 链接后的计划不依赖仅桌面可用的能力。

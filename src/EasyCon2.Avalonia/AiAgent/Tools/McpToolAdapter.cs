@@ -1,10 +1,9 @@
 using EasyCon.Core.LLM.Agent;
 using EasyCon.Core.LLM.Agent.Tools;
+using EasyCon.Core.LLM.Mcp;
 using EasyCon.Core.LLM.Messages;
 using EasyCon.Core.LLM.Tools;
 using EasyCon2.Avalonia.Mcp;
-using ModelContextProtocol.Client;
-using ModelContextProtocol.Protocol;
 using System.Text.Json;
 
 namespace EasyCon2.Avalonia.AiAgent.Tools;
@@ -16,7 +15,7 @@ namespace EasyCon2.Avalonia.AiAgent.Tools;
 public sealed class McpToolAdapter : IAiTool
 {
     private readonly McpServerConnection _connection;
-    private readonly McpClientTool _tool;
+    private readonly McpToolInfo _tool;
     private readonly string _name;
     private readonly string _description;
     private readonly JsonSchema _parameters;
@@ -24,7 +23,7 @@ public sealed class McpToolAdapter : IAiTool
     /// <summary>OpenAI 工具名长度上限（function name ≤ 64 chars）。</summary>
     private const int MaxToolNameLength = 64;
 
-    public McpToolAdapter(McpServerConnection connection, McpClientTool tool)
+    public McpToolAdapter(McpServerConnection connection, McpToolInfo tool)
     {
         _connection = connection;
         _tool = tool;
@@ -51,7 +50,7 @@ public sealed class McpToolAdapter : IAiTool
             : tool.Description;
 
         // 透传 MCP 的 inputSchema（可能含嵌套结构）
-        _parameters = JsonSchema.FromRaw(tool.ProtocolTool.InputSchema);
+        _parameters = JsonSchema.FromRaw(tool.InputSchema);
     }
 
     public string Name => _name;
@@ -60,7 +59,7 @@ public sealed class McpToolAdapter : IAiTool
 
     public async Task<ToolResult> ExecuteAsync(Dictionary<string, JsonElement> args, CancellationToken ct = default)
     {
-        if (_connection.Session is null)
+        if (_connection.Status != McpConnectionStatus.Connected)
             return ToolResult.Error($"[错误] MCP 服务器 '{_connection.ServerKey}' 未连接");
 
         try
@@ -70,9 +69,9 @@ public sealed class McpToolAdapter : IAiTool
                 kv => kv.Key,
                 kv => (object?)kv.Value.Deserialize<object>());
 
-            var result = await _connection.Session.CallToolAsync(_tool.Name, dict, ct);
+            McpCallToolResult result = await _connection.CallToolAsync(_tool.Name, dict, ct);
 
-            if (result.IsError == true)
+            if (result.IsError)
             {
                 var errorText = JoinTextContent(result.Content);
                 return ToolResult.Error(string.IsNullOrWhiteSpace(errorText) ? "MCP 工具返回错误" : errorText);
@@ -96,13 +95,13 @@ public sealed class McpToolAdapter : IAiTool
     }
 
     /// <summary>拼接所有 TextContentBlock 的文本。</summary>
-    private static string JoinTextContent(IList<ContentBlock>? content)
+    private static string JoinTextContent(IReadOnlyList<McpContentBlock>? content)
     {
         if (content is null || content.Count == 0)
             return "";
 
         var parts = content
-            .OfType<TextContentBlock>()
+            .Where(b => b.Type == "text")
             .Select(b => b.Text)
             .Where(s => !string.IsNullOrEmpty(s));
 
@@ -110,18 +109,14 @@ public sealed class McpToolAdapter : IAiTool
     }
 
     /// <summary>从结果中提取第一个 ImageContentBlock，构建多模态 ChatMessage（与 GetFrameTool 一致）。</summary>
-    private static ChatMessage? TryBuildImageMessage(IList<ContentBlock>? content)
+    private static ChatMessage? TryBuildImageMessage(IReadOnlyList<McpContentBlock>? content)
     {
         if (content is null) return null;
 
-        var imageBlock = content.OfType<ImageContentBlock>().FirstOrDefault();
-        if (imageBlock is null) return null;
+        var imageBlock = content.FirstOrDefault(b => b.Type == "image");
+        if (imageBlock?.Data is not { Length: > 0 } data) return null;
 
-        // ImageContentBlock.Data 是 ReadOnlyMemory<byte>，需转换为 base64 字符串
-        var data = imageBlock.Data;
-        if (data.Length == 0) return null;
-
-        var base64 = Convert.ToBase64String(data.Span);
+        var base64 = Convert.ToBase64String(data);
         var mimeType = imageBlock.MimeType ?? "image/png";
 
         // 使用 user 角色消息注入图片（与 GetFrameTool 一致）

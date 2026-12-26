@@ -50,7 +50,7 @@ public sealed class FrameFoundationTests
         FrameStore store = new();
         long epoch = store.BeginSource();
         Mat pixels = new(1080, 1920, MatType.CV_8UC3, new Scalar(1, 73, 211));
-        FrameMetadata metadata = FrameMetadata.FromImage(pixels) with { SourceId = "A", SourceEpoch = epoch };
+        FrameMetadata metadata = FrameMetadataFactory.FromImage(pixels) with { SourceId = "A", SourceEpoch = epoch };
         store.Publish(pixels, metadata);
         using FrameLease frame = store.AcquireLatest()!;
         ReadOnlyMemory<byte> png = frame.EncodedPng;
@@ -81,7 +81,7 @@ public sealed class FrameFoundationTests
         Assert.That(grayBgr.At<Vec3b>(0, 0), Is.EqualTo(new Vec3b(77, 77, 77)));
         using Mat square = new(100, 100, MatType.CV_8UC3, Scalar.All(0));
         Assert.Throws<ArgumentException>(() => new FrameNormalization().Apply(square));
-        using Mat cropped = new FrameNormalization(new Rect(0, 0, 80, 45)).Apply(square);
+        using Mat cropped = new FrameNormalization(new FrameCrop(0, 0, 80, 45)).Apply(square);
         Assert.That(cropped.Size(), Is.EqualTo(new Size(1920, 1080)));
         using Mat portrait = new(64, 36, MatType.CV_8UC3, Scalar.All(18));
         using Mat rotated = new FrameNormalization(Rotation: 90).Apply(portrait);
@@ -113,7 +113,7 @@ public sealed class FrameFoundationTests
         HostProfiles original = new()
         {
             Controller = new("COM3"),
-            Capture = new(source, 1, "DSHOW", new FrameNormalization(new Rect(1, 2, 80, 45)), source.DisplayKey),
+            Capture = new(source, 1, "DSHOW", new FrameNormalization(new FrameCrop(1, 2, 80, 45)), source.DisplayKey),
         };
         string path = Path.Combine(TestContext.CurrentContext.WorkDirectory, "profiles-" + Guid.NewGuid().ToString("N") + ".json");
         try

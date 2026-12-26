@@ -14,15 +14,15 @@ public partial class AlertConfigControl : UserControl
         InitializeComponent();
     }
 
-    public void LoadData()
+    public async void LoadData()
     {
         if (DataContext is AlertConfigViewModel vm)
-            vm.Load();
+            await vm.LoadAsync();
     }
 
-    private void OnSave(object? sender, RoutedEventArgs e)
+    private async void OnSave(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is AlertConfigViewModel vm && vm.Save())
+        if (DataContext is AlertConfigViewModel vm && await vm.SaveAsync())
             SaveRequested?.Invoke();
     }
 

@@ -18,6 +18,7 @@
          xmlns:views="using:EasyCon2.Avalonia.Shell"
          xmlns:ftview="using:EasyCon2.Avalonia.FileTree"
          xmlns:monview="using:EasyCon2.Avalonia.Monitoring"
+         xmlns:shell="using:EasyCon2.Avalonia.Shell"
          xmlns:shared="using:EasyCon2.Avalonia.Shell"
          xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
          xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -35,12 +36,8 @@
            CanResize="True"
            ExtendClientAreaToDecorationsHint="True"
             ExtendClientAreaTitleBarHeightHint="{DynamicResource WorkbenchTitleBarHeight}"
-           behaviors:FileDropBehavior.Command="{Binding DropFileCommand}">
-
-    <Window.KeyBindings>
-        <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveScriptCommand}"/>
-        <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveScriptAsCommand}"/>
-    </Window.KeyBindings>
+           behaviors:FileDropBehavior.Command="{Binding DropFileCommand}"
+           KeyDown="OnWindowKeyDown">
 
     <Window.Resources>
         <DataTemplate x:Key="ConnectionButtonContent">
@@ -122,6 +119,32 @@
             <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+
+        <Style Selector="Button.titlebar-command-action">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.titlebar-command-action:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchButtonHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+        </Style>
+        <Style Selector="Border.titlebar-command-kbd">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.titlebar-command-kbd TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
         </Style>
 
         <!-- 限制用户配置行的最小可读宽度，避免窗口过窄时控件挤出卡片。 -->
@@ -241,7 +264,7 @@
     <Border Classes="window-root"
             Background="{DynamicResource WorkbenchWindowBrush}">
     <Grid Background="{DynamicResource WorkbenchWindowBrush}">
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
         <Border Grid.Row="0"
                 Height="{DynamicResource WorkbenchTitleBarHeight}"
                 Background="{DynamicResource WorkbenchTitleBrush}"
@@ -287,619 +310,42 @@
                                HorizontalAlignment="Right"
                                IsHitTestVisible="False"/>
                 </Grid>
-                <!-- 标签栏与平台无关：原在 Windows/macOS 两套标题栏里各写一份，此处抽为
-                     单一共享实例，居中叠在两套标题栏之上；仅卡片风格（CardLayout）可见。 -->
-                <StackPanel Orientation="Horizontal"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Bottom"
-                            Spacing="10"
-                            IsVisible="{DynamicResource WorkbenchCardLayoutVisible}">
-                    <Button Classes="title-tab"
-                            Classes.selected="{Binding IsTextEditorTabSelected}"
-                            Command="{Binding SelectEditorTabCommand}"
-                            CommandParameter="0">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="M2,14 L5.5,13 L14,4.5 L11.5,2 L3,10.5 Z M10.5,3 L13,5.5 M2,14 L6,14"
-                                      Width="15" Height="15"/>
-                            <TextBlock Text="{loc:Translate Text.Tab.Editor}"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Classes="title-tab"
-                            Classes.selected="{Binding IsTagEditorTabSelected}"
-                            Command="{Binding SelectEditorTabCommand}"
-                            CommandParameter="1">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="M2,2 H8 L15,9 L9,15 L2,8 Z M5,5 H5.1"
-                                      Width="15" Height="15"/>
-                            <TextBlock Text="{loc:Translate Text.Tab.TagEditor}"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Classes="title-tab"
-                            Classes.selected="{Binding IsUserConfigTabSelected}"
-                            Command="{Binding SelectEditorTabCommand}"
-                            CommandParameter="2">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="M8,1 L9,4 L12,5 L15,4 L14,7 L15,10 L12,11 L9,10 L8,15 L7,10 L4,11 L1,10 L2,7 L1,4 L4,5 L7,4 Z"
-                                      Width="15" Height="15"/>
-                            <TextBlock Text="{loc:Translate Text.Tab.UserConfig}"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Classes="title-tab"
-                            Classes.selected="{Binding IsFeatureCenterTabSelected}"
-                            Command="{Binding SelectEditorTabCommand}"
-                            CommandParameter="3">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <PathIcon Data="M1,1 H6 V6 H1 Z M10,1 H15 V6 H10 Z M1,10 H6 V15 H1 Z M10,10 H15 V15 H10 Z"
-                                      Width="15" Height="15"/>
-                            <TextBlock Text="{loc:Translate Text.Tab.FeatureCenter}"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Grid>
-        </Border>
-        <Grid Grid.Row="1">
-        <Grid RowDefinitions="*,Auto"
-              IsVisible="{DynamicResource WorkbenchClassicLayoutVisible}">
-
-            <!-- 上部主操作区：三列布局 -->
-            <Grid Grid.Row="0" ColumnDefinitions="*,400"
-                  ClipToBounds="True">
-
-            <Grid Grid.Column="0"
-                  ColumnDefinitions="220,*"
-                  ClipToBounds="True">
-
-            <!-- 第一列：文件层级侧边栏 -->
-            <Border Grid.Column="0"
-                    Background="{DynamicResource WorkbenchSideBrush}"
-                    BorderBrush="{DynamicResource WorkbenchBorderBrush}"
-                    BorderThickness="{DynamicResource WorkbenchSidebarDividerThickness}">
-                <Grid>
-                    <ftview:FileTreeView DataContext="{Binding FileTreeVM}" />
-                    <Border Width="10"
-                            HorizontalAlignment="Right"
-                            VerticalAlignment="Stretch"
-                            Background="{DynamicResource WorkbenchShadowToLeftBrush}"
-                            IsHitTestVisible="False"
-                            IsVisible="{DynamicResource WorkbenchClassicShadowVisible}"
-                            ZIndex="1"/>
-                </Grid>
-            </Border>
-
-            <GridSplitter Grid.Column="0"
-                          Width="4"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Stretch"
-                          Background="Transparent"
-                          ResizeBehavior="CurrentAndNext"
-                          ResizeDirection="Columns"
-                          ZIndex="10"/>
-
-            <!-- 第二列：标签切换（文本编辑器 / 标签编辑器 / 用户配置 / 功能中心） -->
-            <Border Grid.Column="1"
-                    Background="{DynamicResource WorkbenchPanelBrush}">
-                <TabControl Classes="folder-tabs"
-                            SelectedIndex="{Binding SelectedEditorTab}">
-                    <TabControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <UniformGrid Rows="1"
-                                         ClipToBounds="True"/>
-                        </ItemsPanelTemplate>
-                    </TabControl.ItemsPanel>
-                    <TabItem Classes="tab-layer-0"
-                             Header="{loc:Translate Text.Tab.Editor}">
-                        <Grid RowDefinitions="Auto,*"
-                              Background="{DynamicResource WorkbenchPanelBrush}">
-                            <!-- 脚本路径栏 -->
-                            <Border Grid.Row="0"
-                                    Padding="8,4"
-                                    Background="{DynamicResource WorkbenchPanelBrush}"
-                                    BorderBrush="{DynamicResource WorkbenchBorderBrush}"
-                                    BorderThickness="0,0,0,1">
-                                <Grid ColumnDefinitions="*,Auto,Auto,24">
-                                    <Grid ColumnDefinitions="Auto,*"
-                                          ColumnSpacing="5">
-                                        <TextBlock Grid.Column="0"
-                                                   Text="●"
-                                                   FontSize="10"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource WorkbenchAccentBrush}"
-                                                   IsVisible="{Binding IsScriptModified}"
-                                                   ToolTip.Tip="有未保存的修改"/>
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding ScriptDisplayPath}"
-                                                   FontSize="12"
-                                                   Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </Grid>
-                                    <StackPanel Grid.Column="1"
-                                                Orientation="Horizontal"
-                                                Spacing="2"
-                                                VerticalAlignment="Center"
-                                                Margin="8,0,12,0">
-                                        <Button Classes="editor-toolbar-button"
-                                                Command="{Binding SaveScriptCommand}"
-                                                ToolTip.Tip="{loc:Translate Text.Btn.SaveScript}">
-                                            <PathIcon Data="M0,0 H12 L16,4 V16 H0 Z M3,0 V6 H11 V0 Z M3,10 H13 V15 H3 Z"
-                                                       Width="13" Height="13"/>
-                                        </Button>
-                                        <Button Classes="editor-toolbar-button"
-                                                Command="{Binding SaveScriptAsCommand}"
-                                                ToolTip.Tip="{loc:Translate Text.Btn.SaveScriptAs}">
-                                            <PathIcon Data="M0,0 H12 L16,4 V16 H0 Z M3,0 V6 H11 V0 Z M3,10 H13 V15 H3 Z M10,10 L16,13 L10,16 Z"
-                                                       Width="13" Height="13"/>
-                                        </Button>
-                                        <Button Classes="editor-toolbar-button"
-                                                Command="{Binding CloseScriptCommand}"
-                                                ToolTip.Tip="关闭">
-                                            <PathIcon Data="M1,0 L8,7 L15,0 L16,1 L9,8 L16,15 L15,16 L8,9 L1,16 L0,15 L7,8 L0,1 Z"
-                                                       Width="12" Height="12"/>
-                                        </Button>
-                                        <Button Classes="editor-toolbar-button"
-                                                Command="{Binding FormatScriptCommand}"
-                                                ToolTip.Tip="格式化">
-                                            <PathIcon Data="M13,3 C16,6 16,10 13,13 L11,11 C13,9 13,7 11,5 Z M3,13 C0,10 0,6 3,3 L5,5 C3,7 3,9 5,11 Z M12,1 L16,4 L12,4 Z M4,15 L0,12 L4,12 Z"
-                                                       Width="13" Height="13"/>
-                                        </Button>
-                                    </StackPanel>
-                                    <Button Grid.Column="2"
-                                            Classes="flat-link"
-                                            Content="{loc:Translate Text.Btn.ScriptSyntax}"
-                                            Command="{Binding ShowScriptSyntaxCommand}"/>
-                                    <Border Grid.Column="3"
-                                            Classes="help-dot"
-                                            Margin="6,0,0,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="?"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource WorkbenchOnAccentBrush}"
-                                                   FontSize="12"
-                                                   FontWeight="Bold"/>
-                                    </Border>
-                                </Grid>
-                            </Border>
-                            <!-- 编辑器始终显示 -->
-                            <Grid Grid.Row="1"
-                                  Background="{DynamicResource WorkbenchInputBrush}">
-                                <editor:ScriptEditorControl x:Name="ClassicScriptEditor"
-                                                             EditorText="{Binding EditorText, Mode=TwoWay}"
-                                                             EnableAutoCompletion="{Binding IsAutoCompletionEnabled}"/>
-                                <Button Classes="ai-agent"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Bottom"
-                                        Margin="0,0,10,10"
-                                        Content="✦ AI Agent"
-                                        Command="{Binding OpenAiAgentCommand}"
-                                        IsVisible="{Binding !AiAgent.IsOpen}"/>
-                            </Grid>
-                            <agent:AiAgentView Grid.RowSpan="2"
-                                                DataContext="{Binding AiAgent}"/>
-                        </Grid>
-                    </TabItem>
-                    <TabItem Classes="tab-layer-1"
-                             Header="{loc:Translate Text.Tab.TagEditor}">
-                        <Border Background="{DynamicResource WorkbenchPanelBrush}">
-                            <tag:TagEditorView x:Name="ClassicTagEditor" DataContext="{Binding TagEditorViewModel}"/>
+                <!-- 命令面板入口与版本号同处标题栏行并居中；仅按钮本身可命中，其余空白区域仍由标题栏拖动。 -->
+                <Button x:Name="CommandSearchButton"
+                        Classes="titlebar-command-action"
+                        MinWidth="220"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Command="{Binding OpenCommandPaletteCommand}"
+                        ToolTip.Tip="{loc:Translate Text.Command.Hint}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Path Data="M11,11 L15,15 M12.5,6.5 A6,6 0 1 1 0.5,6.5 A6,6 0 1 1 12.5,6.5 Z"
+                              Width="14" Height="14"
+                              Stroke="{DynamicResource WorkbenchMutedTextBrush}"
+                              StrokeThickness="1.6"
+                              Stretch="Uniform"
+                              VerticalAlignment="Center"/>
+                        <TextBlock Text="{loc:Translate Text.Command.Open}" VerticalAlignment="Center"/>
+                        <Border Classes="titlebar-command-kbd">
+                            <TextBlock Text="Ctrl K"/>
                         </Border>
-                    </TabItem>
-                    <TabItem Classes="tab-layer-2"
-                             Header="{loc:Translate Text.Tab.UserConfig}">
-                        <shared:UserConfigPage/>
-                    </TabItem>
-                    <TabItem Classes="tab-layer-3"
-                             Header="{loc:Translate Text.Tab.FeatureCenter}">
-                        <shared:FeatureCenterPage/>
-                    </TabItem>
-                </TabControl>
-            </Border>
-
-            </Grid>
-
-            <!-- 第二列与第三列之间的拖拽分割线 -->
-            <GridSplitter Grid.Column="0"
-                          Width="4"
-                          HorizontalAlignment="Right"
-                          VerticalAlignment="Stretch"
-                          Background="Transparent"
-                          ResizeBehavior="CurrentAndNext"
-                          ResizeDirection="Columns"
-                          ZIndex="10"/>
-
-            <!-- 第三列：监视器（上） + 日志（下） -->
-            <Grid Grid.Column="1"
-                  RowDefinitions="*,*"
-                  Background="{DynamicResource WorkbenchPanelBrush}">
-
-                <!-- 第三列上半部分：监视器 -->
-                <Border Grid.Row="0"
-                        Background="{DynamicResource WorkbenchPanelBrush}"
-                        BorderBrush="{DynamicResource WorkbenchBorderBrush}"
-                        BorderThickness="{DynamicResource WorkbenchBottomDividerThickness}"
-                        ClipToBounds="True"
-                        DoubleTapped="MonitorArea_DoubleTapped">
-                    <Grid Background="{DynamicResource WorkbenchPanelBrush}">
-                        <Grid IsVisible="{Binding IsMonitorVisible}">
-                            <monview:MonitorView DataContext="{Binding MonitorVM}" />
-                        </Grid>
-                        <Button HorizontalAlignment="Right"
-                                VerticalAlignment="Top"
-                                Margin="8"
-                                Classes="flat-link"
-                                Content="{Binding MonitorVisibilityButtonText}"
-                                Command="{Binding ToggleMonitorVisibilityCommand}"/>
-                        <Border Height="10"
-                                VerticalAlignment="Bottom"
-                                Background="{DynamicResource WorkbenchShadowToTopBrush}"
-                                IsHitTestVisible="False"
-                                IsVisible="{DynamicResource WorkbenchClassicShadowVisible}"/>
-                    </Grid>
-                </Border>
-
-                <GridSplitter Grid.Row="0"
-                              Height="4"
-                              HorizontalAlignment="Stretch"
-                              VerticalAlignment="Bottom"
-                              Background="Transparent"
-                              ResizeBehavior="CurrentAndNext"
-                              ResizeDirection="Rows"
-                              ZIndex="10"/>
-
-                <!-- 第三列下半部分：日志输出 -->
-                <Grid Grid.Row="1"
-                      RowDefinitions="34,*"
-                      Background="{DynamicResource WorkbenchLogBrush}">
-                    <Grid Grid.Row="0"
-                          ColumnDefinitions="*,Auto,34"
-                          Background="{DynamicResource WorkbenchPanelBrush}">
-                        <TextBlock Text="{loc:Translate Text.Panel.Output}"
-                                   Margin="8,0,0,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                   FontSize="12"/>
-                        <TextBlock Grid.Column="1"
-                                   Text="{loc:Translate Text.Panel.DebugMode}"
-                                   Margin="0,0,4,0"
-                                   VerticalAlignment="Center"
-                                   Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                   FontSize="12"/>
-                        <ToggleSwitch Grid.Column="2"
-                                      Classes="compact-switch"
-                                      OnContent=""
-                                      OffContent=""
-                                      IsChecked="{Binding ShowDebugInfo}"
-                                      HorizontalAlignment="Left"
-                                      VerticalAlignment="Center"/>
-                    </Grid>
-                    <Grid Grid.Row="1" RowDefinitions="26,*">
-                        <Grid Grid.Row="0"
-                              ColumnDefinitions="*,Auto"
-                              Background="{DynamicResource WorkbenchLogBrush}"
-                              ClipToBounds="True">
-                            <terminal:TerminalControl Grid.Column="0"
-                                                      ItemsSource="{Binding Welcome.WelcomeLines}"
-                                                      Background="{DynamicResource WorkbenchLogBrush}"
-                                                      Foreground="{DynamicResource WorkbenchLogTextBrush}"
-                                                      MaxLineCount="1"
-                                                      AutoScroll="False"
-                                                      MarqueeHorizontalOverflow="True"
-                                                      ContentPadding="10,4,0,0"/>
-                            <Button Grid.Column="1"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Center"
-                                    Classes="flat-link"
-                                    Content="清空输出 ↻"
-                                    Foreground="{DynamicResource WorkbenchAmberBrush}"
-                                    Command="{Binding ClearLogCommand}"
-                                    Margin="8,0,12,0"/>
-                        </Grid>
-                        <Grid Grid.Row="1"
-                              Background="{DynamicResource WorkbenchLogBrush}">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Auto"
-                                          Background="{DynamicResource WorkbenchLogBrush}">
-                                <terminal:TerminalControl
-                                    ItemsSource="{Binding LogLines}"
-                                    ContentPadding="10,0,0,0"/>
-                            </ScrollViewer>
-                        </Grid>
-                    </Grid>
-                </Grid>
-                <Border Grid.RowSpan="2"
-                        Width="10"
-                        HorizontalAlignment="Left"
-                        VerticalAlignment="Stretch"
-                        Background="{DynamicResource WorkbenchShadowToRightBrush}"
-                        IsHitTestVisible="False"
-                        IsVisible="{DynamicResource WorkbenchClassicShadowVisible}"
-                        ZIndex="20"/>
-            </Grid>
-
-            <Border Grid.ColumnSpan="3"
-                    Height="12"
-                    VerticalAlignment="Bottom"
-                    Background="{DynamicResource WorkbenchShadowToTopBrush}"
-                    IsHitTestVisible="False"
-                    IsVisible="{DynamicResource WorkbenchClassicShadowVisible}"
-                    ZIndex="20"/>
-        </Grid>
-
-        <!-- 下部模块操作区 -->
-        <Border Grid.Row="1"
-               Classes="module-actions dark-disabled-buttons"
-               Padding="10"
-               Background="{DynamicResource WorkbenchPanelBrush}"
-               BorderBrush="{DynamicResource WorkbenchBorderBrush}"
-               BorderThickness="{DynamicResource WorkbenchTopDividerThickness}">
-            <Grid ColumnDefinitions="*,*,*,*,*"
-                 HorizontalAlignment="Stretch">
-
-                <!-- 第一个模块：单片机连接 -->
-                <GroupBox Grid.Column="0"
-                          Margin="5"
-                          Padding="10">
-                    <GroupBox.Header>
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="{loc:Translate Text.Panel.Switch}" FontWeight="Bold" FontSize="12"/>
-                            <Ellipse Classes="connection-indicator"
-                                     Classes.connected="{Binding Switch.IsNintendoSwitchConnected}"
-                                     Classes.disconnected="{Binding !Switch.IsNintendoSwitchConnected}"/>
-                            <TextBlock Text="{Binding Switch.NintendoSwitchStatus}"
-                                       FontSize="12"
-                                       FontWeight="Bold"
-                                       Classes="connection-status"
-                                       Classes.connected="{Binding Switch.IsNintendoSwitchConnected}"
-                                       Classes.disconnected="{Binding !Switch.IsNintendoSwitchConnected}"/>
-                        </StackPanel>
-                    </GroupBox.Header>
-                    <StackPanel Orientation="Vertical" Spacing="10">
-                        <ComboBox x:Name="ClassicControllerSource" ItemsSource="{Binding Switch.SerialPortOptions}"
-                                  SelectedItem="{Binding Switch.SelectedSerialPort}"
-                                  HorizontalAlignment="Stretch"
-                                  HorizontalContentAlignment="Stretch"
-                                  MinWidth="0"
-                                  ToolTip.Tip="{Binding Switch.SelectedSerialPort}"
-                                  behaviors:DropDownRefreshBehavior.RefreshCommand="{Binding Switch.RefreshSerialPortsCommand}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <TextBlock Grid.Row="2" VerticalAlignment="Bottom" Text="{Binding Switch.SelectionNotice}" IsVisible="{Binding Switch.SelectionUnavailable}" FontSize="11" TextWrapping="Wrap"/>
-                        <Grid ColumnDefinitions="*,*">
-                            <Button Grid.Column="0"
-                                    Classes="connection-action"
-                                    Content="{Binding Switch.NintendoSwitchButtonText}"
-                                    Command="{Binding Switch.ConnectNintendoSwitchCommand}"
-                                    IsEnabled="{Binding !Switch.IsConnectingNintendoSwitch}"
-                                    Margin="0,0,5,0"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                            <Button Grid.Column="1"
-                                    Content="{loc:Translate Text.Btn.AutoConnect}"
-                                    Command="{Binding Switch.AutoConnectNintendoSwitchCommand}"
-                                    IsEnabled="{Binding !Switch.IsConnectingNintendoSwitch}"
-                                    Classes="outline-accent connection-action"
-                                    Margin="5,0,0,0"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                        </Grid>
                     </StackPanel>
-                </GroupBox>
-
-                <!-- 第二个模块：视频源 -->
-                <GroupBox Grid.Column="1"
-                          Margin="5"
-                          Padding="10">
-                    <GroupBox.Header>
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="{loc:Translate Text.Panel.Capture}" FontWeight="Bold" FontSize="12"/>
-                            <Ellipse Classes="connection-indicator"
-                                     Classes.connected="{Binding Capture.IsCaptureSourceConnected}"
-                                     Classes.disconnected="{Binding !Capture.IsCaptureSourceConnected}"/>
-                            <TextBlock Text="{Binding Capture.CaptureSourceStatus}"
-                                       FontSize="12"
-                                       FontWeight="Bold"
-                                       Classes="connection-status"
-                                       Classes.connected="{Binding Capture.IsCaptureSourceConnected}"
-                                       Classes.disconnected="{Binding !Capture.IsCaptureSourceConnected}"/>
-                        </StackPanel>
-                    </GroupBox.Header>
-                    <StackPanel Orientation="Vertical" Spacing="10">
-                        <ComboBox x:Name="ClassicCaptureSource" ItemsSource="{Binding Capture.CaptureSourceOptions}"
-                                  SelectedItem="{Binding Capture.SelectedCaptureSource}"
-                                  HorizontalAlignment="Stretch"
-                                  HorizontalContentAlignment="Stretch"
-                                  MinWidth="0"
-                                  ToolTip.Tip="{Binding Capture.SelectedCaptureSource}"
-                                  behaviors:DropDownRefreshBehavior.RefreshCommand="{Binding Capture.RefreshCaptureSourcesCommand}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding}"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <TextBlock Grid.Row="2" VerticalAlignment="Bottom" Text="{Binding Capture.SelectionNotice}" IsVisible="{Binding Capture.SelectionUnavailable}" FontSize="11" TextWrapping="Wrap"/>
-                        <Button Classes="connection-action" Content="{Binding Capture.CaptureSourceButtonText}"
-                                Command="{Binding Capture.ConnectCaptureSourceCommand}"
-                                IsEnabled="{Binding !Capture.IsConnectingCaptureSource}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"/>
-                    </StackPanel>
-                </GroupBox>
-
-                <!-- 第三个模块：游戏音频 -->
-                <GroupBox Grid.Column="2"
-                          Margin="5"
-                          Padding="10">
-                    <GroupBox.Header>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{loc:Translate Text.Panel.Audio}" FontWeight="Bold"/>
-                            <Ellipse Classes="connection-indicator"
-                                     Classes.connected="{Binding Audio.IsAudioSourceConnected}"
-                                     Classes.disconnected="{Binding !Audio.IsAudioSourceConnected}"/>
-                            <TextBlock Text="{Binding Audio.AudioSourceStatus}"
-                                       FontWeight="Bold"
-                                       Classes="connection-status"
-                                       Classes.connected="{Binding Audio.IsAudioSourceConnected}"
-                                       Classes.disconnected="{Binding !Audio.IsAudioSourceConnected}"/>
-                        </StackPanel>
-                    </GroupBox.Header>
-                    <StackPanel Orientation="Vertical" Spacing="6">
-                        <ComboBox ItemsSource="{Binding Audio.AudioSourceOptions}"
-                                  SelectedItem="{Binding Audio.SelectedAudioSource}"
-                                  HorizontalAlignment="Stretch"
-                                  IsVisible="{Binding Audio.IsSupported}"
-                                  IsEnabled="{Binding Audio.IsSupported}"
-                                  behaviors:DropDownRefreshBehavior.RefreshCommand="{Binding Audio.RefreshAudioSourcesCommand}">
-                            <ComboBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-                                </DataTemplate>
-                            </ComboBox.ItemTemplate>
-                        </ComboBox>
-                        <TextBlock Text="{Binding Audio.AudioFormatText}"
-                                   Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Audio.AudioLevelText}"
-                                   Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                   TextTrimming="CharacterEllipsis"/>
-                        <Button Content="{Binding Audio.AudioSourceButtonText}"
-                                Command="{Binding Audio.ConnectAudioSourceCommand}"
-                                IsEnabled="{Binding !Audio.IsConnectingAudioSource}"
-                                IsVisible="{Binding Audio.IsSupported}"
-                                HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"/>
-                        <Button Content="{loc:Translate Text.AudioLabel.Title}"
-                                Command="{Binding OpenAudioLabelsCommand}" HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"/>
-                        <Button Content="{loc:Translate Text.AudioMatch.Title}"
-                                Command="{Binding OpenAudioMatchTestCommand}" HorizontalAlignment="Stretch"
-                                HorizontalContentAlignment="Center"/>
-                    </StackPanel>
-                </GroupBox>
-
-                <!-- 第四个模块：虚拟手柄 -->
-                <GroupBox Grid.Column="3"
-                          Margin="5"
-                          Padding="10">
-                    <GroupBox.Header>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <TextBlock Text="{loc:Translate Text.Panel.Controller}" FontWeight="Bold"/>
-                            <Ellipse Classes="connection-indicator"
-                                     Classes.connected="{Binding Controller.IsControllerConnected}"
-                                     Classes.disconnected="{Binding !Controller.IsControllerConnected}"/>
-                            <TextBlock Text="{Binding Controller.ControlSourceStatus}"
-                                       FontWeight="Bold"
-                                       Classes="connection-status"
-                                       Classes.connected="{Binding Controller.IsControllerConnected}"
-                                       Classes.disconnected="{Binding !Controller.IsControllerConnected}"/>
-                        </StackPanel>
-                    </GroupBox.Header>
-                    <Grid RowDefinitions="Auto,Auto"
-                          ColumnDefinitions="*,Auto,Auto"
-                          RowSpacing="10"
-                          ColumnSpacing="10">
-                        <!-- 第一排：下拉框 + 开启映射按钮 -->
-                        <Grid Grid.Row="0"
-                              Grid.Column="0"
-                              Grid.ColumnSpan="2"
-                              ColumnDefinitions="*">
-                            <ComboBox Grid.Column="0"
-                                      ItemsSource="{Binding Controller.ControlSourceOptions}"
-                                      SelectedItem="{Binding Controller.SelectedControlSource}"
-                                      HorizontalAlignment="Stretch"
-                                      behaviors:DropDownRefreshBehavior.RefreshCommand="{Binding Controller.RefreshControlSourcesCommand}">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding DisplayName}"/>
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                        </Grid>
-                        <Button Grid.Row="0"
-                                Grid.Column="2"
-                                Content="{Binding Controller.ControllerButtonText}"
-                                Command="{Binding Controller.ConnectControllerCommand}"
-                                IsEnabled="{Binding !Controller.IsConnectingController}"
-                                Padding="8,4"
-                                VerticalAlignment="Center"
-                                HorizontalAlignment="Stretch"/>
-                        <!-- 第二排：录制脚本 + 停止录制 + 按键映射 -->
-                        <Grid Grid.Row="1"
-                              Grid.Column="0"
-                              Grid.ColumnSpan="3"
-                              ColumnDefinitions="*,*,*"
-                              ColumnSpacing="10">
-                            <Button Grid.Column="0"
-                                    Content="{loc:Translate Text.Btn.RecordStart}"
-                                    Command="{Binding StartRecordCommand}"
-                                    IsEnabled="{Binding IsStartRecordEnabled}"
-                                    Padding="12,4"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                            <Button Grid.Column="1"
-                                    Content="{loc:Translate Text.Btn.RecordStop}"
-                                    Command="{Binding StopRecordCommand}"
-                                    IsEnabled="{Binding IsStopRecordEnabled}"
-                                    Padding="12,4"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                            <Button Grid.Column="2"
-                                    Content="{loc:Translate Text.Btn.KeyMapping}"
-                                    Command="{Binding Controller.EditKeyMappingCommand}"
-                                    IsEnabled="{Binding Controller.IsEditKeyMappingEnabled}"
-                                    Padding="12,4"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                        </Grid>
-                    </Grid>
-                </GroupBox>
-
-                <!-- 运行脚本按钮（不变） -->
-                <Border Grid.Column="4"
-                        Margin="5"
-                        Padding="10"
-                        Background="{DynamicResource WorkbenchPanelBrush}">
-                    <Grid>
-                        <StackPanel Orientation="Vertical"
-                                    HorizontalAlignment="Stretch"
-                                    Spacing="8">
-                            <TextBlock Text="{Binding RunTimeDisplay}"
-                                       FontSize="24"
-                                       FontWeight="Bold"
-                                       FontFamily="Consolas"
-                                       Foreground="{DynamicResource WorkbenchMutedTextBrush}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"/>
-                            <Button Content="{Binding RunButtonText}"
-                                    Command="{Binding RunScriptCommand}"
-                                    Classes="run-button"
-                                    Classes.running="{Binding IsRunning}"
-                                    FontSize="18"
-                                    FontWeight="Bold"
-                                    Foreground="{DynamicResource WorkbenchOnAccentBrush}"
-                                    HorizontalAlignment="Stretch"
-                                    VerticalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"
-                                    VerticalContentAlignment="Center"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                </Button>
             </Grid>
         </Border>
-        </Grid>
+        <!-- 统一命令条：文档/页面导航 + 紧凑运行控制（两种外观共用） -->
+        <shell:CommandBarView Grid.Row="1" x:Name="CommandBar"/>
+        <!-- 统一工作台主体：不再区分经典/卡片两套骨架；外观风格只切换圆角、阴影、间距等令牌 -->
+        <Grid Grid.Row="2" Background="{DynamicResource WorkbenchWindowBrush}">
+        <Grid x:Name="ContentLayoutGrid"
+              Margin="{DynamicResource WorkbenchCardPagePadding}"
+              RowDefinitions="*,18,240"
+              ColumnDefinitions="*,0,0">
 
-        <Grid RowDefinitions="*,Auto"
-              IsVisible="{DynamicResource WorkbenchCardLayoutVisible}"
-              Background="{DynamicResource WorkbenchWindowBrush}">
-            <Grid Grid.Row="0"
-                  Margin="{DynamicResource WorkbenchCardPagePadding}"
-                  ColumnDefinitions="*,18,300">
-
-                <Grid Grid.Column="0"
+                <Grid Grid.Row="0"
+                      Grid.Column="0"
+                      Grid.ColumnSpan="3"
+                      x:Name="FileTreeLayoutGrid"
                       ColumnDefinitions="220,18,*">
 
                 <Border Grid.Column="0"
@@ -986,7 +432,7 @@
                         <Grid Grid.Row="2"
                               Background="{DynamicResource WorkbenchInputBrush}"
                               IsVisible="{Binding IsTextEditorTabSelected}">
-                            <editor:ScriptEditorControl x:Name="CardScriptEditor"
+                            <editor:ScriptEditorControl x:Name="ScriptEditor"
                                                         EditorText="{Binding EditorText, Mode=TwoWay}"
                                                         EnableAutoCompletion="{Binding IsAutoCompletionEnabled}"/>
                             <Button Classes="ai-agent"
@@ -1002,7 +448,7 @@
                         <Border Grid.Row="2"
                                 Background="{DynamicResource WorkbenchPanelBrush}"
                                 IsVisible="{Binding IsTagEditorTabSelected}">
-                            <tag:TagEditorView x:Name="CardTagEditor"
+                            <tag:TagEditorView x:Name="TagEditor"
                                                DataContext="{Binding TagEditorViewModel}"/>
                         </Border>
 
@@ -1019,18 +465,30 @@
 
                 </Grid>
 
-                <GridSplitter Grid.Column="1"
-                              Width="18"
+                <GridSplitter Grid.Row="1"
+                              Grid.Column="0"
+                              Grid.ColumnSpan="3"
+                              x:Name="BottomPanelSplitter"
+                              IsVisible="{Binding IsBottomPanelVisible}"
+                              Height="18"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               Background="Transparent"
                               ResizeBehavior="PreviousAndNext"
-                              ResizeDirection="Columns"
+                              ResizeDirection="Rows"
                               ZIndex="10"/>
 
-                <Grid Grid.Column="2"
-                      RowDefinitions="*,18,*">
+                <!-- 监视器 + 输出面板：停靠上/下时横向分栏，停靠左/右时纵向上下排列 -->
+                <Grid Grid.Row="2"
+                      Grid.Column="0"
+                      Grid.ColumnSpan="3"
+                      x:Name="BottomPanel"
+                      IsVisible="{Binding IsBottomPanelVisible}"
+                      RowDefinitions="*,0,0"
+                      ColumnDefinitions="380,18,*">
                     <Border Grid.Row="0"
+                            Grid.Column="0"
+                            x:Name="MonitorCard"
                             Classes="workbench-card"
                             DoubleTapped="MonitorArea_DoubleTapped">
                         <Border Classes="workbench-card-content"
@@ -1054,16 +512,20 @@
                         </Border>
                     </Border>
 
-                    <GridSplitter Grid.Row="1"
-                                  Height="18"
+                    <GridSplitter Grid.Row="0"
+                                  Grid.Column="1"
+                                  x:Name="BottomPanelColumnSplitter"
+                                  Width="18"
                                   HorizontalAlignment="Stretch"
                                   VerticalAlignment="Stretch"
                                   Background="Transparent"
                                   ResizeBehavior="PreviousAndNext"
-                                  ResizeDirection="Rows"
+                                  ResizeDirection="Columns"
                                   ZIndex="10"/>
 
-                    <Border Grid.Row="2"
+                    <Border Grid.Row="0"
+                            Grid.Column="2"
+                            x:Name="OutputCard"
                             Classes="workbench-card">
                         <Border Classes="workbench-card-content"
                                 Margin="1">
@@ -1101,7 +563,7 @@
                                             HorizontalAlignment="Right"
                                             VerticalAlignment="Center"
                                             Classes="flat-link"
-                                            Content="清空输出"
+                                            Content="{loc:Translate Text.Btn.ClearOutput}"
                                             Command="{Binding ClearLogCommand}"
                                             Margin="8,0,14,0"/>
                                 </Grid>
@@ -1119,14 +581,54 @@
                         </Border>
                     </Border>
                 </Grid>
-            </Grid>
 
-            <Grid Grid.Row="1"
-                  Margin="18,0,18,18"
-                  ColumnDefinitions="*,*,*,*,*"
-                  ColumnSpacing="{DynamicResource WorkbenchCardGap}"
-                  Classes="module-actions dark-disabled-buttons">
+            <!-- 设备抽屉遮罩：跨满工作区整行整列，避免面板停靠左侧时只盖住侧栏 -->
+            <Border x:Name="DeviceDrawerScrim"
+                    Grid.RowSpan="3"
+                    Grid.ColumnSpan="3"
+                    Background="#33000000"
+                    IsVisible="{Binding IsDevicePanelOpen}"
+                    ZIndex="20"
+                    PointerPressed="OnDeviceDrawerScrimPressed"/>
 
+            <!-- 设备连接抽屉：始终覆盖在工作区底部，由状态栏设备胶囊 / 命令面板 / Ctrl+Shift+D 打开 -->
+            <Border Grid.RowSpan="3"
+                    Grid.ColumnSpan="3"
+                    x:Name="DeviceDrawer"
+                    Focusable="True"
+                    Height="320"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    Margin="0"
+                    Background="{DynamicResource WorkbenchPanelBrush}"
+                    BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource WorkbenchCardRadius}"
+                    BoxShadow="{DynamicResource WorkbenchCardShadow}"
+                    IsVisible="{Binding IsDevicePanelOpen}"
+                    ZIndex="30">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="*,Auto"
+                          Margin="16,10,10,8">
+                        <TextBlock Classes="card-header-title"
+                                   Text="{loc:Translate Text.Device.Title}"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="1"
+                                Classes="flat-link"
+                                Content="×"
+                                Command="{Binding ToggleDevicePanelCommand}"
+                                ToolTip.Tip="{loc:Translate Text.Btn.Close}"/>
+                    </Grid>
+                    <Border Grid.Row="0"
+                            Height="1"
+                            VerticalAlignment="Bottom"
+                            Background="{DynamicResource WorkbenchBorderBrush}"/>
+                    <!-- 四张卡片等高并始终铺满抽屉内容区，随抽屉高度动态伸缩 -->
+                    <Grid Grid.Row="1"
+                          Margin="14,12,14,16"
+                          ColumnDefinitions="*,*,*,*"
+                          ColumnSpacing="12">
                 <Border Grid.Column="0"
                         Classes="workbench-card"
                         Padding="16,12">
@@ -1155,7 +657,7 @@
                         <Border Grid.Row="1"
                                 Height="1"
                                 Background="{DynamicResource WorkbenchBorderBrush}"/>
-                        <ComboBox x:Name="CardControllerSource" Grid.Row="2"
+                        <ComboBox x:Name="ControllerSource" Grid.Row="2"
                                   ItemsSource="{Binding Switch.SerialPortOptions}"
                                   SelectedItem="{Binding Switch.SelectedSerialPort}"
                                   HorizontalAlignment="Stretch"
@@ -1217,7 +719,7 @@
                         <Border Grid.Row="1"
                                 Height="1"
                                 Background="{DynamicResource WorkbenchBorderBrush}"/>
-                        <ComboBox x:Name="CardCaptureSource" Grid.Row="2"
+                        <ComboBox x:Name="CaptureSource" Grid.Row="2"
                                   ItemsSource="{Binding Capture.CaptureSourceOptions}"
                                   SelectedItem="{Binding Capture.SelectedCaptureSource}"
                                   HorizontalAlignment="Stretch"
@@ -1369,34 +871,48 @@
                         </Grid>
                     </Grid>
                 </Border>
-
-                <Border Grid.Column="4"
-                        Classes="workbench-card"
-                        Padding="16,12">
-                    <Grid RowDefinitions="Auto,*" RowSpacing="10">
-                        <TextBlock Classes="card-header-title" Text="{loc:Translate Text.Panel.RunControl}"/>
-                        <StackPanel Grid.Row="1" Spacing="10">
-                            <Border Classes="runtime-display">
-                                <TextBlock Text="{Binding RunTimeDisplay}"
-                                           FontSize="22"
-                                           FontWeight="SemiBold"
-                                           FontFamily="{DynamicResource WorkbenchMonoFontFamily}"
-                                           Foreground="{DynamicResource WorkbenchTextBrush}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"/>
-                            </Border>
-                            <Button Content="{Binding RunButtonText}"
-                                    Command="{Binding RunScriptCommand}"
-                                    Classes="run-button"
-                                    Classes.running="{Binding IsRunning}"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Center"/>
-                        </StackPanel>
                     </Grid>
-                </Border>
+                </Grid>
+            </Border>
+        </Grid>
+        </Grid>
+
+        <!-- 统一状态栏：设备连接状态聚合 + 文档保存状态 -->
+        <shell:StatusBarView Grid.Row="3" x:Name="StatusBar"/>
+
+        <!-- 监视器全屏遮罩：双击小窗进入（1080p），再双击退出。不覆盖标题栏（Row 0），
+             标题栏的系统按钮与拖拽移动保持可用；画面区域也可按住拖动移窗 -->
+        <Border x:Name="MonitorFullScreenOverlay"
+                Grid.Row="1"
+                Grid.RowSpan="3"
+                Background="#FF000000"
+                IsVisible="{Binding IsMonitorFullScreen}"
+                ZIndex="90"
+                DoubleTapped="MonitorFullScreenOverlay_DoubleTapped"
+                PointerPressed="MonitorFullScreenOverlay_PointerPressed">
+            <Grid>
+                <monview:MonitorView DataContext="{Binding MonitorVM}"/>
+                <TextBlock Text="双击退出全屏 · 拖动标题栏或画面移动窗口"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Top"
+                           Margin="0,10,0,0"
+                           Padding="10,4"
+                           FontSize="12"
+                           Foreground="#88FFFFFF"
+                           Background="#33000000"
+                           IsHitTestVisible="False"/>
             </Grid>
-        </Grid>
-        </Grid>
+        </Border>
+
+        <!-- 命令面板（Ctrl+K）顶层浮层 -->
+        <shell:CommandPaletteView Grid.RowSpan="4"
+                                  DataContext="{Binding Palette}"
+                                  ZIndex="100"/>
+
+        <!-- 未保存脚本关闭确认：应用内浮层，与命令面板同风格，不抢走主窗口键盘焦点 -->
+        <shell:CloseConfirmDialogView x:Name="CloseConfirmDialog"
+                                      Grid.RowSpan="4"
+                                      ZIndex="110"/>
     </Grid>
     </Grid>
     </Border>

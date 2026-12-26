@@ -95,11 +95,8 @@ internal sealed class DeclarationCollector
         for (int i = 0; i < syntax.Declare.Paramters.Length; i++)
         {
             var paramSyntax = syntax.Declare.Paramters[i];
-            var paramName = paramSyntax.Identifier.Tag;
             var paramType = ResolveType(paramSyntax.Type, syntax.Declare, scope) ?? ScriptType.Int;
-            var parameter = new ParamSymbol(paramName, paramType, parameters.Count);
-            parameter.SlotIndex = parameters.Count;
-            parameters.Add(parameter);
+            parameters.Add(Binder.CreateParameter(paramSyntax, paramType, parameters.Count, _diagnostics));
         }
 
         var returnType = ResolveType(syntax.Declare.Type, syntax.Declare, scope) ?? ScriptType.Void;
@@ -107,7 +104,7 @@ internal sealed class DeclarationCollector
         function.LocalSlotCount = parameters.Count;
 
         // 检查与 builtin 函数冲突
-        if (BuiltinFunctions.GetAll().Any(b => b.Name == syntax.Declare.Name.ToUpper()))
+        if (BuiltinFunctions.IsReserved(syntax.Declare.Name))
         {
             _diagnostics.ReportFunctionAlreadyDeclared(syntax.Declare.Location, syntax.Declare.Name);
             return;
@@ -125,11 +122,8 @@ internal sealed class DeclarationCollector
         for (int i = 0; i < syntax.Parameters.Length; i++)
         {
             var paramSyntax = syntax.Parameters[i];
-            var paramName = paramSyntax.Identifier.Tag;
             var paramType = ResolveType(paramSyntax.Type, syntax, scope) ?? ScriptType.Int;
-            var parameter = new ParamSymbol(paramName, paramType, parameters.Count);
-            parameter.SlotIndex = parameters.Count;
-            parameters.Add(parameter);
+            parameters.Add(Binder.CreateParameter(paramSyntax, paramType, parameters.Count, _diagnostics));
         }
 
         var returnType = ResolveType(syntax.ReturnType, syntax, scope) ?? ScriptType.Void;
@@ -138,7 +132,7 @@ internal sealed class DeclarationCollector
             externalName: syntax.ExportName != syntax.Name ? syntax.ExportName : null);
         function.LocalSlotCount = parameters.Count;
 
-        if (BuiltinFunctions.GetAll().Any(b => b.Name == syntax.Name.ToUpper()))
+        if (BuiltinFunctions.IsReserved(syntax.Name))
         {
             _diagnostics.ReportFunctionAlreadyDeclared(syntax.Location, syntax.Name);
             return;

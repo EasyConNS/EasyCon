@@ -379,20 +379,17 @@ public class CvmP0Tests
     }
 
     [Test]
-    public async Task FixedLegacyEcx_ExecutesUnchangedOnBothInterpretersAndBudget()
+    public async Task LegacyAbi_IsRejectedByBothInterpretersAndBudget()
     {
         string path = Path.Combine(CorpusAssert.RepoRoot(), "test", "EasyCon.Tests", "Bytecode", "native", "p0-legacy.ecx");
         byte[] bytes = File.ReadAllBytes(path);
         Assert.That(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)),
             Is.EqualTo("681429131EB83F03762413542F2C5B8BC113AA681365C3D4614AB693E0654089"));
-        EcxImage image = EcsContainer.ReadImage(bytes);
-        List<string> expected = Reference(image);
-        Assert.That(expected, Is.EqualTo(new[] { "6:4010000000000000", "5:ffffffffffffffff" }));
+        Assert.That(() => EcsContainer.ReadImage(bytes), Throws.TypeOf<BytecodeException>().With.Message.Contains("ABI"));
         foreach (string probe in new[] { _normal, _budget })
         {
-            (int exit, string stdout, string stderr) = await RunBytes(probe, "run", bytes);
-            Assert.That(exit, Is.Zero, stderr);
-            Assert.That(CvmRunner.SplitLines(stdout), Is.EqualTo(expected));
+            (int exit, _, string stderr) = await RunBytes(probe, "run", bytes);
+            Assert.That(exit, Is.EqualTo(16), stderr); // ECS_ERR_UNSUPPORTED
         }
     }
 }

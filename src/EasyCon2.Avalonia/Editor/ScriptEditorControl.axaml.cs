@@ -8,6 +8,7 @@ using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Highlighting;
 using AvaloniaEdit.Search;
+using EasyCon.Capture;
 using EasyCon.Core;
 using EasyCon.Core.Config;
 using EasyCon2.Avalonia.Editor.Lsp;
@@ -396,6 +397,31 @@ public partial class ScriptEditorControl : UserControl
             FileDropped?.Invoke(path);
     }
 
+    private static List<ImgLabel> LoadImgLabels(params string[] roots)
+    {
+        List<ImgLabel> labels = [];
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (string root in roots)
+        {
+            string dir = Path.Combine(root, "ImgLabel");
+            if (!Directory.Exists(dir))
+                continue;
+            foreach (string file in Directory.GetFiles(dir, "*.IL"))
+            {
+                try
+                {
+                    ImgLabel label = ImgLabel.Load(file);
+                    if (names.Add(label.name))
+                        labels.Add(label);
+                }
+                catch
+                {
+                }
+            }
+        }
+        return labels;
+    }
+
     private async Task UpdateImgLabelsAsync()
     {
         if (_lspCompletionAdapter == null) return;
@@ -417,7 +443,7 @@ public partial class ScriptEditorControl : UserControl
         try
         {
             // 标签目录可能在网络盘/慢盘上：磁盘 IO 移到线程池，避免冻结输入
-            var labels = await Task.Run(() => ECCore.LoadImgLabels(scriptDir, AppPaths.DataDir).Item1);
+            var labels = await Task.Run(() => LoadImgLabels(scriptDir, AppPaths.DataDir));
             _lspCompletionAdapter.UpdateImgLabels(labels.Select(il => il.name));
         }
         catch

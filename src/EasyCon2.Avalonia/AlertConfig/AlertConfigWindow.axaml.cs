@@ -1,11 +1,11 @@
 using Avalonia.Controls;
-using EasyCon2.Avalonia.AlertConfig;
+using EasyCon.Client;
 
 namespace EasyCon2.Avalonia.AlertConfig;
 
 public partial class AlertConfigWindow : Window
 {
-    public AlertConfigWindow() : this(new AlertConfigViewModel())
+    public AlertConfigWindow(IAlertClient alerts) : this(new AlertConfigViewModel(alerts))
     {
         AlertConfig.LoadData();
     }

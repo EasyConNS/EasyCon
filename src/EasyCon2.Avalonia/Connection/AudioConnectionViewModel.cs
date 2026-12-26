@@ -204,7 +204,7 @@ public partial class AudioConnectionViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void RefreshAudioSources()
+    public void RefreshAudioSources()
     {
         if (_disposed)
             return;

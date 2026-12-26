@@ -10,7 +10,6 @@
 
 	<ItemGroup>
 		<PackageReference Include="FlashCap" />
-		<PackageReference Include="NAudio" />
 		<PackageReference Include="System.Drawing.Common" />
 		<PackageReference Include="OpenCvSharp5" />
 		<PackageReference Include="OpenCvSharp5.runtime.win" />
@@ -20,6 +19,8 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\EzTesseract\EzTesseract.csproj" />
-	</ItemGroup>
+		<ProjectReference Include="..\EasyCon.Audio\EasyCon.Audio.csproj" />
+	    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
 
 </Project>

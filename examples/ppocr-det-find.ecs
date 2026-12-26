@@ -25,7 +25,7 @@ IF $det > 0 AND $rec > 0
     # det 全页一次找框，返回框数（-1 = 输出缺失/形状错）
     $count = PP_DET_FIND($det, $frame, 0, 0, 1920, 1080)
     PRINT "BOXES: " & $count
-    NET_UNLOAD($det)
+    NET_UNLOAD $det
 
     # 逐框 rec：数字窗口折叠收集页面数值；整字典折叠收集文本行
     $digits = ""
@@ -43,7 +43,7 @@ IF $det > 0 AND $rec > 0
         ENDIF
         $i = $i + 1
     END
-    NET_UNLOAD($rec)
+    NET_UNLOAD $rec
     PRINT "DIGITS: " & $digits
     PRINT "LINES: " & $lines
 ELSE

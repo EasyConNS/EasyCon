@@ -5,6 +5,15 @@ using System.Web;
 
 namespace EasyCon.Core.Config;
 
+/// <summary>单个告警通道一次分发的结构化结果（供 SSE、日志与测试接口复用）。</summary>
+public sealed record AlertDispatchResult(
+    string ChannelId,
+    string Name,
+    string Provider,
+    bool Ok,
+    string Message,
+    string? Detail = null);
+
 public class AlertDispatcher : IDisposable
 {
     private readonly object _sync = new();
@@ -18,6 +27,9 @@ public class AlertDispatcher : IDisposable
     public Func<byte[]?>? ImageProvider { get; set; }
 
     public event EventHandler<string> OnResult;
+
+    /// <summary>逐通道分发结果；Webhook 与 QQ 每条通道每次发送只触发一次。</summary>
+    public event EventHandler<AlertDispatchResult>? ChannelDispatched;
 
     public AlertDispatcher(AlertConfig config, HttpClient? http = null,
         Func<QQNotificationSettings, QQNotificationService>? qqFactory = null)
@@ -60,9 +72,10 @@ public class AlertDispatcher : IDisposable
                     }
                     existing.Service.Dispose();
                 }
-                QqChannel channel = new(item.name, _qqFactory(settings));
-                channel.Service.Result += result => OnResult?.Invoke(this, $"[{channel.Name}] {result}");
-                channel.Service.Error += result => OnResult?.Invoke(this, $"[{channel.Name}] {result}");
+                QQNotificationService service = _qqFactory(settings);
+                QqChannel channel = new(item.id, item.name, service);
+                service.Result += result => Emit(new AlertDispatchResult(channel.Id, channel.Name, AlertItem.QqProvider, true, result));
+                service.Error += result => Emit(new AlertDispatchResult(channel.Id, channel.Name, AlertItem.QqProvider, false, result));
                 _qqChannels[item.id] = channel;
             }
             foreach (string id in _qqChannels.Keys.Where(id => !activeIds.Contains(id)).ToArray())
@@ -77,7 +90,7 @@ public class AlertDispatcher : IDisposable
         byte[]? image = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        List<Task<string>> tasks = [];
+        List<Task> tasks = [];
         lock (_sync)
         {
             if (_disposed)
@@ -92,22 +105,107 @@ public class AlertDispatcher : IDisposable
                 }
                 else
                 {
-                    tasks.Add(SendAsync(item, content, title, cancellationToken));
+                    tasks.Add(SendWebhookAsync(item, content, title, cancellationToken));
                 }
             }
         }
-        string[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
-        foreach (string result in results.Where(result => result.Length > 0))
-            OnResult?.Invoke(this, result);
+        await Task.WhenAll(tasks).ConfigureAwait(false);
     }
 
-    private static async Task<string> WaitForQqAsync(Task dispatch)
+    /// <summary>
+    /// 测试发送：<paramref name="channel"/> 为空时测试所有已启用通道，否则按 id/provider/name 选择
+    /// （显式选择时即使通道未启用也直接测试）。不改变当前配置，不触发全局 ChannelDispatched/OnResult。
+    /// </summary>
+    public async Task<IReadOnlyList<AlertDispatchResult>> TestAsync(string content, string title = "伊机控消息",
+        string? channel = null, CancellationToken cancellationToken = default, byte[]? image = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        List<AlertItem> selected;
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (string.IsNullOrWhiteSpace(channel))
+            {
+                selected = [.. _items.Where(item => item.enable)];
+            }
+            else
+            {
+                string key = channel.Trim();
+                AlertItem[] byId = [.. _items.Where(item => string.Equals(item.id, key, StringComparison.OrdinalIgnoreCase))];
+                AlertItem[] byProvider = byId.Length > 0 ? [] :
+                    [.. _items.Where(item => string.Equals(item.provider, key, StringComparison.OrdinalIgnoreCase))];
+                AlertItem[] byName = byId.Length > 0 || byProvider.Length > 0 ? [] :
+                    [.. _items.Where(item => string.Equals(item.name, key, StringComparison.OrdinalIgnoreCase))];
+                selected = [.. byId, .. byProvider, .. byName];
+                if (selected.Count == 0) return [];
+            }
+        }
+        Task<AlertDispatchResult>[] tasks = [.. selected.Select(item =>
+            SendOneForTestAsync(item, content, title, image, cancellationToken))];
+        return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
+    private async Task<AlertDispatchResult> SendOneForTestAsync(AlertItem item, string content, string title,
+        byte[]? image, CancellationToken cancellationToken)
+    {
+        if (!item.IsQq)
+            return await SendAsync(item, content, title, cancellationToken).ConfigureAwait(false);
+
+        QQNotificationSettings settings = (item.qq ?? new QQNotificationSettings()).Clone();
+        settings.enabled = true;
+        QQNotificationService service = _qqFactory(settings);
+        AlertDispatchResult? captured = null;
+        object gate = new();
+        service.Result += result =>
+        {
+            lock (gate)
+                captured = new AlertDispatchResult(item.id, item.name, AlertItem.QqProvider, true, result);
+        };
+        service.Error += result =>
+        {
+            lock (gate)
+                captured = new AlertDispatchResult(item.id, item.name, AlertItem.QqProvider, false, result);
+        };
+        try
+        {
+            service.ImageProvider = ImageProvider;
+            await service.DispatchAsync(content, title, image, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            service.Dispose();
+            throw;
+        }
+        catch (Exception ex)
+        {
+            service.Dispose();
+            return new AlertDispatchResult(item.id, item.name, AlertItem.QqProvider, false, "推送失败",
+                Redact(ex.Message, settings.secret, item.token));
+        }
+        AlertDispatchResult? result;
+        lock (gate)
+            result = captured;
+        string lastError = service.LastError;
+        service.Dispose();
+        if (result != null)
+            return result with { Detail = result.Detail == null ? null : Redact(result.Detail, settings.secret, item.token) };
+        bool ok = string.IsNullOrWhiteSpace(lastError);
+        return new AlertDispatchResult(item.id, item.name, AlertItem.QqProvider, ok,
+            ok ? "推送成功" : Redact(lastError, settings.secret, item.token));
+    }
+
+    private async Task SendWebhookAsync(AlertItem item, string content, string title, CancellationToken cancellationToken)
+    {
+        AlertDispatchResult result = await SendAsync(item, content, title, cancellationToken).ConfigureAwait(false);
+        Emit(result);
+    }
+
+    private async Task WaitForQqAsync(Task dispatch)
     {
         await dispatch.ConfigureAwait(false);
-        return "";
     }
 
-    private async Task<string> SendAsync(AlertItem item, string content, string title, CancellationToken cancellationToken)
+    private async Task<AlertDispatchResult> SendAsync(AlertItem item, string content, string title, CancellationToken cancellationToken)
     {
         try
         {
@@ -148,9 +246,9 @@ public class AlertDispatcher : IDisposable
             var respBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
             if (response.IsSuccessStatusCode)
-                return $"[{item.name}] 推送成功";
-            else
-                return $"[{item.name}] 推送失败: HTTP {(int)response.StatusCode} - {respBody}";
+                return new AlertDispatchResult(item.id, item.name, item.provider, true, "推送成功");
+            return new AlertDispatchResult(item.id, item.name, item.provider, false, "推送失败",
+                Redact($"HTTP {(int)response.StatusCode} - {respBody}", item.token, item.headers?.GetValueOrDefault("Authorization")));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -158,8 +256,35 @@ public class AlertDispatcher : IDisposable
         }
         catch (Exception ex)
         {
-            return $"[{item.name}] 推送失败: {ex.Message}";
+            return new AlertDispatchResult(item.id, item.name, item.provider, false, "推送失败",
+                Redact(ex.Message, item.token, item.headers?.GetValueOrDefault("Authorization")));
         }
+    }
+
+    private void Emit(AlertDispatchResult result)
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+        }
+        string text = FormatResult(result);
+        try { OnResult?.Invoke(this, text); } catch { }
+        try { ChannelDispatched?.Invoke(this, result); } catch { }
+    }
+
+    private static string FormatResult(AlertDispatchResult result) =>
+        result.Detail == null
+            ? $"[{result.Name}] {result.Message}"
+            : $"[{result.Name}] {result.Message}: {result.Detail}";
+
+    private static string Redact(string text, params string?[] secrets)
+    {
+        foreach (string? secret in secrets)
+        {
+            if (string.IsNullOrEmpty(secret)) continue;
+            text = text.Replace(secret, "***", StringComparison.Ordinal);
+        }
+        return text;
     }
 
     private static string ReplaceVariables(string template, string token, Dictionary<string, string> variables, string content, string title)
@@ -196,8 +321,9 @@ public class AlertDispatcher : IDisposable
         }
     }
 
-    private sealed class QqChannel(string name, QQNotificationService service)
+    private sealed class QqChannel(string id, string name, QQNotificationService service)
     {
+        public string Id { get; } = id;
         public string Name { get; set; } = name;
         public QQNotificationService Service { get; } = service;
     }

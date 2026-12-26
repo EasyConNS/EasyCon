@@ -3,6 +3,7 @@ using EasyCon.Core.LLM.Agent.Mcp;
 using EasyCon.Core.LLM.Agent.Tools;
 using EasyCon.Core.LLM.Messages;
 using EasyCon.Core.LLM.Tools;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -64,47 +65,70 @@ public class McpServerHostTests
     public async Task HttpServer_RespondsToInitializeAndToolsListAndCall()
     {
         var port = 22000 + Random.Shared.Next(2000);
-        await using var server = await McpServerHost.StartHttpAsync(
-            CreateRegistry(), "easycon-test", "1.0", port, CancellationToken.None);
+        var endpoint = McpServerHost.CreateHttpEndpoint(
+            CreateRegistry(), "easycon-test", "1.0");
 
-        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/mcp") };
-        http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
-
-        // initialize
-        var initBody = JsonSerializer.Serialize(new
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/mcp/");
+        listener.Start();
+        using var cts = new CancellationTokenSource();
+        var acceptTask = Task.Run(async () =>
         {
-            jsonrpc = "2.0",
-            id = 1,
-            method = "initialize",
-            @params = new
+            while (!cts.IsCancellationRequested)
             {
-                protocolVersion = "2025-03-26",
-                capabilities = new { },
-                clientInfo = new { name = "test", version = "0" }
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync().WaitAsync(cts.Token); }
+                catch { return; }
+                _ = endpoint.HandleAsync(ctx, cts.Token);
             }
-        });
-        var init = await http.PostAsync("", new StringContent(initBody, Encoding.UTF8, "application/json"));
-        Assert.That((int)init.StatusCode, Is.EqualTo(200));
-        var initJson = await init.Content.ReadAsStringAsync();
-        Assert.That(initJson, Does.Contain("easycon-test"));
+        }, cts.Token);
 
-        // tools/list
-        var listBody = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 2, method = "tools/list" });
-        var list = await http.PostAsync("", new StringContent(listBody, Encoding.UTF8, "application/json"));
-        var listJson = await list.Content.ReadAsStringAsync();
-        Assert.That(listJson, Does.Contain("echo_test"));
-        Assert.That(listJson, Does.Not.Contain("danger_test"));
-
-        // tools/call
-        var callBody = JsonSerializer.Serialize(new
+        try
         {
-            jsonrpc = "2.0",
-            id = 3,
-            method = "tools/call",
-            @params = new { name = "echo_test", arguments = new { text = "hello-mcp" } }
-        });
-        var call = await http.PostAsync("", new StringContent(callBody, Encoding.UTF8, "application/json"));
-        var callJson = await call.Content.ReadAsStringAsync();
-        Assert.That(callJson, Does.Contain("hello-mcp"));
+            using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/mcp") };
+            http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json, text/event-stream");
+
+            // initialize
+            var initBody = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = 1,
+                method = "initialize",
+                @params = new
+                {
+                    protocolVersion = "2025-03-26",
+                    capabilities = new { },
+                    clientInfo = new { name = "test", version = "0" }
+                }
+            });
+            var init = await http.PostAsync("", new StringContent(initBody, Encoding.UTF8, "application/json"));
+            Assert.That((int)init.StatusCode, Is.EqualTo(200));
+            var initJson = await init.Content.ReadAsStringAsync();
+            Assert.That(initJson, Does.Contain("easycon-test"));
+
+            // tools/list
+            var listBody = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 2, method = "tools/list" });
+            var list = await http.PostAsync("", new StringContent(listBody, Encoding.UTF8, "application/json"));
+            var listJson = await list.Content.ReadAsStringAsync();
+            Assert.That(listJson, Does.Contain("echo_test"));
+            Assert.That(listJson, Does.Not.Contain("danger_test"));
+
+            // tools/call
+            var callBody = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = 3,
+                method = "tools/call",
+                @params = new { name = "echo_test", arguments = new { text = "hello-mcp" } }
+            });
+            var call = await http.PostAsync("", new StringContent(callBody, Encoding.UTF8, "application/json"));
+            var callJson = await call.Content.ReadAsStringAsync();
+            Assert.That(callJson, Does.Contain("hello-mcp"));
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+        }
     }
 }

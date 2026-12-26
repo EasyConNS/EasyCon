@@ -60,8 +60,7 @@ public sealed class SsaValue
         or SsaOp.StickAction or SsaOp.StickPress or SsaOp.Wait
         or SsaOp.StoreLocal or SsaOp.StoreGlobal or SsaOp.StoreField
         or SsaOp.StoreIndex or SsaOp.StoreFieldIndex or SsaOp.Return
-        or SsaOp.ImageLabel
-        or SsaOp.Rand;
+        or SsaOp.ImageLabel;
 
     public override string ToString() => $"v{Id}:{Op}({Type})";
 }

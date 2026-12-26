@@ -140,23 +140,43 @@ internal sealed partial class Lexer(SyntaxTree syntaxTree)
     private void AddToken(TokenType type, string value, int start)
     {
         _tokens.Add(new Token(_text, type, value, start));
-
-        // PRINT/ALERT 只在行首触发特殊参数解析
-        if (type == TokenType.IDENT &&
-            (value.Equals("print", StringComparison.OrdinalIgnoreCase) || value.Equals("alert", StringComparison.OrdinalIgnoreCase)) &&
-            IsLineStart())
-        {
-            ReadPrintArguments();
-        }
+        if (type == TokenType.IDENT && (_tokens.Count == 1 || _tokens[^2].Type == TokenType.NEWLINE)
+            && Binding.BuiltinFunctions.AcceptsBareText(value))
+            ReadOutputText();
     }
 
-    /// <summary>判断刚添加的 token 是否是当前行的第一个有效 token</summary>
-    private bool IsLineStart()
+    // PRINT / ALERT 的 & 分隔文本片段。仅完整的变量、常量和图像标签参与求值。
+    private void ReadOutputText()
     {
-        // tokens 中倒数第二个是前一个 token（最后一个是我们刚加的）
-        if (_tokens.Count < 2) return true;
-        var prev = _tokens[_tokens.Count - 2];
-        return prev.Type == TokenType.NEWLINE;
+        while (_position < _input.Length && Current is not ('\r' or '\n'))
+        {
+            if (char.IsWhiteSpace(Current))
+            {
+                Advance();
+                continue;
+            }
+            int start = _position;
+            if (Current == '&')
+            {
+                Advance();
+                AddToken(TokenType.BitAnd, "&", start);
+                continue;
+            }
+
+            char quote = Current is '"' or '\'' ? Advance() : '\0';
+            while (_position < _input.Length && Current is not ('\r' or '\n'))
+            {
+                if (quote == '\0' && Current == '&') break;
+                char c = Advance();
+                if (quote != '\0' && c == '\\' && Current is not ('\r' or '\n')) Advance();
+                else if (c == quote) quote = '\0';
+            }
+            string text = _input[start.._position].TrimEnd();
+            TokenType type = TokenType.STRING;
+            if (text.Length > 1 && text[0] is '$' or '_' or '@' && text.Skip(1).All(IsIdentifierChar))
+                type = text[0] switch { '$' => TokenType.VAR, '_' => TokenType.CONST, _ => TokenType.EX_VAR };
+            AddToken(type, text, start);
+        }
     }
 
     // 检查是否为标识符起始字符
@@ -244,7 +264,7 @@ internal sealed partial class Lexer(SyntaxTree syntaxTree)
         var number = _input.Substring(start, length);
         if (number.Contains('.'))
         {
-            if (!double.TryParse(number, out _))
+            if (!double.TryParse(number, System.Globalization.CultureInfo.InvariantCulture, out _))
             {
                 var span = new SourceSpan(start, length);
                 var location = new TextLocation(_text, span);
@@ -326,50 +346,6 @@ internal sealed partial class Lexer(SyntaxTree syntaxTree)
             case '@':
                 AddToken(TokenType.EX_VAR, identifier, start);
                 break;
-        }
-    }
-
-    private void ReadPrintArguments()
-    {
-        while (_position < _input.Length && Current != '\n' && Current != '\r')
-        {
-            // 1. 跳过空白，但不生成 NEWLINE Token（由 SkipWhitespace 统一处理或此处忽略）
-            if (char.IsWhiteSpace(Current))
-            {
-                Advance();
-                continue;
-            }
-
-            var start = _position;
-
-            // 2. 识别 & 符号
-            if (Current == '&')
-            {
-                AddToken(TokenType.BitAnd, "&", start);
-                Advance();
-                continue;
-            }
-
-            // 3. 识别变量或常量 ($, _, @)
-            if (Current == '$' || Current == '_' || Current == '@')
-            {
-                ReadVariable();
-                continue;
-            }
-
-            // 4. 识别普通字符串（直到遇到下一个 & 或 换行）
-            var sb = new StringBuilder();
-            while (_position < _input.Length && Current != '&' && Current != '\n' && Current != '\r')
-            {
-                sb.Append(Advance());
-            }
-
-            var text = sb.ToString().Trim();
-            if (!string.IsNullOrEmpty(text))
-            {
-                // 注意：这里的位置指向字符串开始的地方
-                AddToken(TokenType.STRING, text, start);
-            }
         }
     }
 

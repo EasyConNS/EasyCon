@@ -1,3 +1,4 @@
+using EasyCon.Script.Binding;
 using EasyCon.Script.Bytecode;
 using EasyCon.Tests.Support;
 using System.Text.RegularExpressions;
@@ -6,7 +7,7 @@ namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
 /// ecs_vm.h ↔ EcsOpcode/EcsSyscall/EcsImageFeatures 契约锁定（无需 cc，全平台可跑）：
-/// C 侧枚举按声明顺序隐式对齐 C# 数值（无显式赋值、无编译期联动），历史上只靠 AbiContract
+/// C 侧 opcode 按声明顺序隐式编号，syscall 从内置函数清单生成显式编号。历史上只靠 AbiContract
 /// 差分测试锁值——而那组测试依赖 cc，在无编译器环境恒为 Ignore。本测试直接解析头文件
 /// 声明序与 #define 值做机械比对，opcode/syscall/特征位任何一端漂移都显式失败。
 /// </summary>
@@ -79,7 +80,18 @@ public class VmHeaderContractTests
     [Test]
     public void Syscall_Numbering_MatchesCSharp()
     {
-        var body = FirstEnumBody(HeaderText(), "文件族 syscall 编号");
+        string header = HeaderText();
+        string body = FirstEnumBody(header, "平台 syscall 编号");
+        if (Environment.GetEnvironmentVariable("EASYCON_REGEN_SYSCALL_HEADER") == "1")
+        {
+            string newline = header.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            string[] entries = BuiltinFunctions.Manifest.Where(d => d.Route == BuiltinFunctions.BuiltinRoute.Syscall)
+                .OrderBy(d => d.SyscallId).Select(d => $"    ECS_SYSCALL_{d.Symbol.Name} = {d.SyscallId},").ToArray();
+            string generated = "enum {" + newline + string.Join(newline, entries) + newline;
+            string path = Path.Combine(CvmRunner.FindNativeDir()!, "ecs_vm.h");
+            File.WriteAllText(path, header.Replace(body, generated, StringComparison.Ordinal));
+            body = FirstEnumBody(HeaderText(), "平台 syscall 编号");
+        }
         var cNames = TokensInOrder(body, "ECS_SYSCALL_");
         // C# 侧 Names[1..] 与编号 1..N 一一对应（Names[0] 为空占位）
         var csNames = EcsSyscall.Names.Skip(1).ToList();

@@ -1,5 +1,4 @@
 using EasyCon.Core.LLM.Mcp;
-using ModelContextProtocol.Client;
 
 namespace EasyCon2.Avalonia.Mcp;
 
@@ -39,7 +38,7 @@ public sealed class McpServerConnection : IAsyncDisposable
     public string? Error { get; set; }
 
     /// <summary>服务器提供的工具列表（连接成功后填充）。</summary>
-    public IList<McpClientTool> Tools { get; set; } = [];
+    public IReadOnlyList<McpToolInfo> Tools { get; set; } = [];
 
     /// <summary>内部会话（连接成功后非空）。</summary>
     internal IMcpSession? Session { get; set; }
@@ -49,6 +48,26 @@ public sealed class McpServerConnection : IAsyncDisposable
         ServerKey = serverKey;
         Config = config;
     }
+
+    public Task<McpCallToolResult> CallToolAsync(string toolName, IReadOnlyDictionary<string, object?> args, CancellationToken ct)
+        => (Session ?? throw new InvalidOperationException($"MCP 服务器 '{ServerKey}' 未连接"))
+            .CallToolAsync(toolName, args, ct).AsTask();
+
+    public Task<IReadOnlyList<McpResourceInfo>> ListResourcesAsync(CancellationToken ct)
+        => (Session ?? throw new InvalidOperationException($"MCP 服务器 '{ServerKey}' 未连接"))
+            .ListResourcesAsync(ct).AsTask();
+
+    public Task<McpReadResourceResult> ReadResourceAsync(string uri, CancellationToken ct)
+        => (Session ?? throw new InvalidOperationException($"MCP 服务器 '{ServerKey}' 未连接"))
+            .ReadResourceAsync(uri, ct).AsTask();
+
+    public Task<IReadOnlyList<McpPromptInfo>> ListPromptsAsync(CancellationToken ct)
+        => (Session ?? throw new InvalidOperationException($"MCP 服务器 '{ServerKey}' 未连接"))
+            .ListPromptsAsync(ct).AsTask();
+
+    public Task<McpGetPromptResult> GetPromptAsync(string promptName, IReadOnlyDictionary<string, object?>? args, CancellationToken ct)
+        => (Session ?? throw new InvalidOperationException($"MCP 服务器 '{ServerKey}' 未连接"))
+            .GetPromptAsync(promptName, args, ct).AsTask();
 
     public async ValueTask DisposeAsync()
     {

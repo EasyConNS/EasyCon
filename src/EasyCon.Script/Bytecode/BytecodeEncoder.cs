@@ -166,7 +166,7 @@ public static partial class BytecodeEncoder
         readonly FunctionSymbol _symbol;
         readonly int _fid;
         readonly ModuleEncodeContext _ctx;
-        /// <summary>唯一指令流（解码形态；线格式只是序列化投影——SingleStreamFormat §2）。</summary>
+        /// <summary>唯一指令流（解码形态；线格式只是序列化投影——docs/VM2.md §3.1）。</summary>
         readonly List<EcsInstruction> _code = new();
         readonly Dictionary<SsaValue, int> _slots = new();
         /// <summary>存活局部槽位重编号（旧帧槽 → 压缩槽；AssignSlots 步骤 0 构建，SymSlot 消费）。</summary>
@@ -261,7 +261,7 @@ public static partial class BytecodeEncoder
         void Emit(in EcsInstruction ins) => _code.Add(ins);
 
         // 格式感知发射：仍以 EcsFormat 表自检「操作码与发射形态匹配」（漏登 fail-fast 原样保留），
-        // 只是写出的目标从打包字变成解码形态结构体（SingleStreamFormat §2）。
+        // 只是写出的目标从打包字变成解码形态结构体（docs/VM2.md §3.1）。
         void EmitIabc(EcsOpcode op, int a, int b, int c)
         {
             if (EcsFormat.Get(op) != EcsInsFormat.Iabc)

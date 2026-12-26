@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>本地 JSON 配置存储（依赖纯 Schema）</Description>
+    <LangVersion>latest</LangVersion>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EasyCon.Tests" />
+    <InternalsVisibleTo Include="EasyCon2.Avalonia.Core.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
+</Project>

@@ -55,7 +55,7 @@ internal sealed partial class Binder
     public static BoundProgram BindProgram(Resolution.ResolutionResult resolution, ImmutableHashSet<string>? externalVariables = default,
         bool eagerBindMainFunctions = false)
     {
-        var parentScope = resolution.GlobalScope ?? CreateRootScope();
+        var parentScope = resolution.GlobalScope ?? Resolution.DeclarationCollector.CreateRootScope();
         parentScope.SetValidExternalVariables(externalVariables ?? []);
 
         var diagnostics = new DiagnosticBag();
@@ -160,16 +160,6 @@ internal sealed partial class Binder
     private static BoundProgram ErrorProgram(DiagnosticBag diagnostics)
     {
         return new BoundProgram(new("$error", [], ScriptType.Void), [.. diagnostics], [], [], [], []);
-    }
-
-    private static BoundScope CreateRootScope()
-    {
-        var result = new BoundScope(null);
-
-        foreach (var f in BuiltinFunctions.GetAll())
-            result.TryDeclareFunction(f);
-
-        return result;
     }
 
     #region 共用辅助方法

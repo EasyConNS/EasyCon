@@ -1,0 +1,31 @@
+<Project>
+  <Target Name="CheckProjectLayering" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <!-- src/ 下每个工程都必须登记在这里（叶工程也要显式登记为「允许集为空」）。
+           首尾分号保证 Contains 不会把 EasyCon.Core 误判成 EasyCon2.Core 的子串。 -->
+      <_RegisteredLayeredProjects>;EasyCon.Ai;EasyCon.Audio;EasyCon.Capture;EasyCon.Client;EasyCon.Configuration;EasyCon.Core;EasyCon.Device;EasyCon.Lsp;EasyCon.Protocol;EasyCon.Schema;EasyCon.Script;EasyCon.SDLInput;EasyCon.Server;EasyCon2.Avalonia;EasyCon2.CLI;EzTesseract;</_RegisteredLayeredProjects>
+    </PropertyGroup>
+    <ItemGroup>
+      <!-- 允许的项目引用矩阵（与 RepoContractTests 保持一致） -->
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Audio;EzTesseract" Condition="'$(MSBuildProjectName)' == 'EasyCon.Capture'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.Audio'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.Ai'" />
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Configuration;EasyCon.Script;EasyCon.Device;EasyCon.Capture;EasyCon.Audio;EasyCon.Ai" Condition="'$(MSBuildProjectName)' == 'EasyCon.Core'" />
+      <_AllowedProjectReference Include="EasyCon.Script" Condition="'$(MSBuildProjectName)' == 'EasyCon.Lsp'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.SDLInput'" />
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Core;EasyCon.Protocol" Condition="'$(MSBuildProjectName)' == 'EasyCon.Server'" />
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Protocol" Condition="'$(MSBuildProjectName)' == 'EasyCon.Client'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.Configuration'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.Script'" />
+      <_AllowedProjectReference Include="EasyCon.Schema" Condition="'$(MSBuildProjectName)' == 'EasyCon.Device'" />
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Core;EasyCon.Lsp;EasyCon.Protocol;EasyCon.Server" Condition="'$(MSBuildProjectName)' == 'EasyCon2.CLI'" />
+      <_AllowedProjectReference Include="EasyCon.Schema;EasyCon.Configuration;EasyCon.Core;EasyCon.Lsp;EasyCon.SDLInput;EasyCon.Client;EasyCon.Protocol;EasyCon.Script;EasyCon.Audio;EasyCon.Ai" Condition="'$(MSBuildProjectName)' == 'EasyCon2.Avalonia'" />
+      <!-- EasyCon.Schema / EasyCon.Protocol / EzTesseract 是纯契约叶工程：显式空允许集 -->
+      <_ForbiddenProjectReference Include="@(ProjectReference->'%(Filename)')" />
+      <_ForbiddenProjectReference Remove="@(_AllowedProjectReference)" />
+    </ItemGroup>
+    <Error Condition="!$(_RegisteredLayeredProjects.Contains(';$(MSBuildProjectName);'))"
+           Text="$(MSBuildProjectName) 未登记在 src/Directory.Build.targets 的分层矩阵中。新增 src/ 工程时，请在该文件的 _RegisteredLayeredProjects 里加上 '$(MSBuildProjectName)'，并在其下方补一条 _AllowedProjectReference（叶工程显式写空允许集）；同时把它加入 test/EasyCon.Tests/Architecture/RepoContractTests.cs 的 AllowedProjectReferences。" />
+    <Error Condition="'@(_ForbiddenProjectReference)' != ''" Text="$(MSBuildProjectName) has forbidden project references: @(_ForbiddenProjectReference)" />
+  </Target>
+</Project>

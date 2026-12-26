@@ -1,0 +1,134 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             x:Class="EasyCon2.Avalonia.Shell.CommandBarView"
+             x:DataType="vm:MainWindowViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Button.command-bar-action">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.command-bar-action:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchButtonHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+        </Style>
+
+        <Style Selector="Border.command-bar-kbd">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.command-bar-kbd TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+        </Style>
+
+        <Style Selector="Button.run-compact">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="Background" Value="{DynamicResource WorkbenchRunBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchRunBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchOnAccentBrush}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.run-compact:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchRunBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchRunBrush}" />
+        </Style>
+        <Style Selector="Button.run-compact.running">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+        </Style>
+        <Style Selector="Button.run-compact.running:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Height="40"
+            Background="{DynamicResource WorkbenchPanelBrush}"
+            BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+            BorderThickness="0,1,0,1"
+            Padding="10,0">
+        <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="10">
+            <!-- 文档/页面导航：两种布局共用同一处，收进左侧菜单按钮 -->
+            <StackPanel Grid.Column="0"
+                        Orientation="Horizontal"
+                        Spacing="4"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center">
+                <Button x:Name="NavigationMenuButton"
+                        Classes="title-tab"
+                        ToolTip.Tip="{loc:Translate Text.Menu.Navigation}">
+                    <Button.Flyout>
+                        <MenuFlyout>
+                            <MenuItem Header="{loc:Translate Text.Tab.Editor}"
+                                      Command="{Binding SelectEditorTabCommand}"
+                                      CommandParameter="0"/>
+                            <MenuItem Header="{loc:Translate Text.Tab.TagEditor}"
+                                      Command="{Binding SelectEditorTabCommand}"
+                                      CommandParameter="1"/>
+                            <MenuItem Header="{loc:Translate Text.Tab.UserConfig}"
+                                      Command="{Binding SelectEditorTabCommand}"
+                                      CommandParameter="2"/>
+                            <MenuItem Header="{loc:Translate Text.Tab.FeatureCenter}"
+                                      Command="{Binding SelectEditorTabCommand}"
+                                      CommandParameter="3"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                    <Path Data="M2,3 H14 M2,8 H14 M2,13 H14"
+                          Width="16" Height="16"
+                          Stroke="{DynamicResource WorkbenchMutedTextBrush}"
+                          StrokeThickness="1.8"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"/>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                <Button Classes="command-bar-action"
+                        Command="{Binding ToggleBottomPanelCommand}"
+                        ToolTip.Tip="{loc:Translate Text.BottomPanel.Toggle}">
+                    <Path Data="M1,2 H15 V14 H1 Z M1,9 H15 M5,9 V14"
+                          Width="14" Height="14"
+                          Stroke="{DynamicResource WorkbenchMutedTextBrush}"
+                          StrokeThickness="1.6"
+                          Stretch="Uniform"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"/>
+                </Button>
+
+                <TextBlock Text="{Binding RunTimeDisplay}"
+                           FontFamily="{DynamicResource WorkbenchMonoFontFamily}"
+                           FontSize="12"
+                           Foreground="{DynamicResource WorkbenchMutedTextBrush}"
+                           VerticalAlignment="Center"/>
+
+                <Button Classes="run-compact"
+                        Classes.running="{Binding IsRunning}"
+                        Content="{Binding RunButtonText}"
+                        Command="{Binding RunScriptCommand}"
+                        ToolTip.Tip="F5"
+                        VerticalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

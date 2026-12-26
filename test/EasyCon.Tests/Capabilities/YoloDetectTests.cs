@@ -86,9 +86,8 @@ public class YoloDetectTests
         {
             Console = new ConsoleIoAdapter(io),
             Inference = inference,
+            Capture = capture is null ? null : new DelegateCaptureSource((_, _, _, _) => capture),
         };
-        if (capture != null)
-            caps.Capture = new DelegateCaptureSource((_, _, _, _) => capture);
 
         // 清场：命中缓存是宿主静态槽（跨用例共享）。用独立临时 stub 跑一次 1×6 全零输出、
         // 阈值 0.99 的合法解码（stride 校验通过、洞必被调用、零命中）复位缓存——被测 stub

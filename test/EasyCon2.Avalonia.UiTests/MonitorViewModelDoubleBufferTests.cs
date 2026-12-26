@@ -1,10 +1,9 @@
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
-using EasyCon.Capture;
+using EasyCon.Client;
 using EasyCon2.Avalonia.Monitoring;
 using EasyCon2.Avalonia.Services;
-using OpenCvSharp;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -34,10 +33,10 @@ public class MonitorViewModelDoubleBufferTests
         TestAppBuilder.BuildAvaloniaApp().SetupWithoutStarting();
     }
 
-    /// <summary>FrameStore 驱动的假采集服务：Publish 的 Mat 即最新帧（所有权归 FrameStore）。</summary>
+    /// <summary>纯像素帧存储驱动的假采集服务：Publish 的租约即最新帧。</summary>
     private sealed class FakeCaptureService : ICaptureService
     {
-        public readonly FrameStore Store = new();
+        public readonly FrameSlotStore Store = new();
         public bool IsConnected { get; set; } = true;
         public string CaptureType { get; set; } = "Fake";
         public event Action? ConnectionLost;
@@ -50,9 +49,16 @@ public class MonitorViewModelDoubleBufferTests
         public void SetCaptureProperties(int width, int height) { }
     }
 
-    private static Mat CreateSolidMat(int width, int height)
+    private static FrameLease CreateSolidLease(int width, int height)
     {
-        return new Mat(height, width, MatType.CV_8UC3, new Scalar(30, 60, 90));
+        byte[] pixels = new byte[width * height * 3];
+        for (int i = 0; i < pixels.Length; i += 3)
+        {
+            pixels[i] = 90;
+            pixels[i + 1] = 60;
+            pixels[i + 2] = 30;
+        }
+        return FrameLease.Create(width, height, 3, pixels);
     }
 
     private static void WaitUntil(Func<bool> condition, TimeSpan timeout)
@@ -73,7 +79,7 @@ public class MonitorViewModelDoubleBufferTests
     public void FrameOutputRotatesBetweenTwoPooledBitmaps()
     {
         FakeCaptureService capture = new();
-        capture.Store.Publish(CreateSolidMat(64, 48));
+        capture.Store.Publish(CreateSolidLease(64, 48));
         MonitorViewModel vm = new(capture);
 
         HashSet<Bitmap> appliedFrames = new();
@@ -98,7 +104,6 @@ public class MonitorViewModelDoubleBufferTests
         finally
         {
             vm.Close();
-            capture.Store.ReleaseCurrent();
         }
 
         lock (appliedFrames)
@@ -115,7 +120,7 @@ public class MonitorViewModelDoubleBufferTests
     public void ResolutionChangeRebuildsPoolWithNewSize()
     {
         FakeCaptureService capture = new();
-        capture.Store.Publish(CreateSolidMat(64, 48));
+        capture.Store.Publish(CreateSolidLease(64, 48));
         MonitorViewModel vm = new(capture);
 
         try
@@ -123,7 +128,7 @@ public class MonitorViewModelDoubleBufferTests
             vm.StartMonitoring();
             WaitUntil(() => vm.FrameIndex >= 2, TimeSpan.FromSeconds(5));
 
-            capture.Store.Publish(CreateSolidMat(32, 24)); // 触发缓冲池重建
+            capture.Store.Publish(CreateSolidLease(32, 24)); // 触发缓冲池重建
             WaitUntil(() =>
             {
                 try
@@ -142,7 +147,6 @@ public class MonitorViewModelDoubleBufferTests
         finally
         {
             vm.Close();
-            capture.Store.ReleaseCurrent();
         }
     }
 
@@ -150,7 +154,7 @@ public class MonitorViewModelDoubleBufferTests
     public void CloseStopsLoopAndLateFramesCannotTouchState()
     {
         FakeCaptureService capture = new();
-        capture.Store.Publish(CreateSolidMat(64, 48));
+        capture.Store.Publish(CreateSolidLease(64, 48));
         MonitorViewModel vm = new(capture);
 
         try
@@ -178,7 +182,6 @@ public class MonitorViewModelDoubleBufferTests
         finally
         {
             vm.Close(); // 必须幂等
-            capture.Store.ReleaseCurrent();
         }
     }
 }

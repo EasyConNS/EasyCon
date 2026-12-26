@@ -1,3 +1,4 @@
+using EasyCon.Core.Capabilities;
 using EasyCon.Core.Config;
 using EasyCon.Core.Input;
 using EasyCon.Core.Maa;
@@ -10,12 +11,12 @@ public sealed unsafe class SdlGamepadInputBinder : IInputBinder, IDisposable
 {
     private readonly SdlEventLoop _eventLoop;
     private readonly SdlGamepadDetector _detector;
-    private readonly IControllerSession _switch;
+    private readonly IManualInputSink _switch;
     private readonly int _gamepadInstanceId;
     private bool _enabled;
     private bool _started;
 
-    public SdlGamepadInputBinder(SdlEventLoop eventLoop, SdlGamepadDetector detector, IControllerSession @switch, int gamepadInstanceId)
+    public SdlGamepadInputBinder(SdlEventLoop eventLoop, SdlGamepadDetector detector, IManualInputSink @switch, int gamepadInstanceId)
     {
         _eventLoop = eventLoop;
         _detector = detector;

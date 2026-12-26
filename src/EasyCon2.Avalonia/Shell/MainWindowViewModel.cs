@@ -4,10 +4,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EasyCon.Capture;
 using EasyCon.Capture.Audio;
+using EasyCon.Client;
 using EasyCon.Core;
 using EasyCon.Core.Config;
 using EasyCon.Core.LLM.Agent;
 using EasyCon.Core.LLM.Agent.Tools;
+using EasyCon.Protocol;
 using EasyCon2.Avalonia.AiAgent;
 using EasyCon2.Avalonia.Connection;
 using EasyCon2.Avalonia.FileTree;
@@ -24,10 +26,11 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using ILogService = EasyCon.Core.Services.ILogService;
-using Resources = EasyCon2.UI.Common.Properties.Resources;
 
 namespace EasyCon2.Avalonia.Shell;
 
@@ -48,13 +51,16 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly IFileStorage _fileStorage;
     private readonly IFileSystem _fileSystem;
     private readonly ToolCallService _toolCallService;
+    private readonly EasyCon2.Avalonia.Services.IRemoteRecognitionService? _recognition;
     private readonly IImageProcessor? _imageProcessor;
     private readonly IAudioCaptureSource _audioCaptureSource;
+    private readonly IUiDispatcher _ui;
     private readonly IMcpManager _mcpManager;
     private readonly AnsiParser _ansiParser = new();
     private MonitorViewModel? _monitorViewModel;
     private readonly FileTreeViewModel _fileTreeViewModel;
     private string? _projectDirectoryPath;
+    private int _sourceSummaryStarted;
 
     /// <summary>日志环形缓冲，供 AI 工具读取近期运行日志。</summary>
     private const int LogBufferSize = 200;
@@ -66,6 +72,9 @@ public partial class MainWindowViewModel : ViewModelBase
     // 连接编排子 ViewModel（属性名保持与原绑定一致，见各子类）
     public SwitchConnectionViewModel Switch { get; }
     public CaptureConnectionViewModel Capture { get; }
+
+    /// <summary>后台 server 连接状态（ezcon serve），用户配置页的服务模块显示。</summary>
+    public ServerStatusViewModel ServerStatus { get; }
     public AudioConnectionViewModel Audio { get; }
     public ControllerConnectionViewModel Controller { get; }
     public FlashFirmwareViewModel Firmware { get; }
@@ -129,6 +138,10 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isMonitorPaused = false;
 
+    // 监视器全屏遮罩：双击小窗铺满整个主窗口（1080p），再双击恢复停靠小窗（720p）
+    [ObservableProperty]
+    private bool _isMonitorFullScreen;
+
     // 监视器暂停按钮文本
     public string MonitorPauseButtonText => IsMonitorPaused ? L10n.T("Text.Btn.Resume") : L10n.T("Text.Btn.Pause");
     public string MonitorVisibilityButtonText => IsMonitorVisible ? L10n.T("Text.Btn.MonitorHide") : L10n.T("Text.Btn.MonitorShow");
@@ -156,6 +169,12 @@ public partial class MainWindowViewModel : ViewModelBase
     public TagEditorViewModel? TagEditorViewModel => _tagCoordinator?.ViewModel;
 
     public AiAgentViewModel AiAgent { get; }
+
+    /// <summary>命令面板（Ctrl+K）：由 MainWindow 的浮层视图绑定。</summary>
+    public CommandPaletteViewModel Palette { get; } = new();
+
+    private readonly List<string> _recentCommandKeys = [];
+    private const int MaxRecentCommands = 8;
 
     // 脚本路径显示文本（超30字符中间省略）
     public string ScriptDisplayPath
@@ -186,6 +205,65 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [ObservableProperty]
     private bool _autoSwitchColorSchemeEnabled = false;
+
+    /// <summary>上次关闭时的窗口宽度（0 表示未记录）。由 MainWindow 在关闭时回写。</summary>
+    [ObservableProperty]
+    private double _windowWidth;
+
+    [ObservableProperty]
+    private double _windowHeight;
+
+    [ObservableProperty]
+    private bool _windowMaximized;
+
+    [ObservableProperty]
+    private double _fileTreePaneWidth;
+
+    [ObservableProperty]
+    private double _bottomPanelHeight;
+
+    [ObservableProperty]
+    private double _monitorPaneWidth;
+
+    [ObservableProperty]
+    private double _monitorPaneHeight;
+
+    [ObservableProperty]
+    private bool _isBottomPanelVisible = true;
+
+    /// <summary>监视器 + 输出面板停靠方向：bottom / right / left / top。</summary>
+    [ObservableProperty]
+    private string _panelDock = "bottom";
+
+    public bool IsPanelDockBottom => PanelDock == "bottom";
+    public bool IsPanelDockRight => PanelDock == "right";
+    public bool IsPanelDockLeft => PanelDock == "left";
+    public bool IsPanelDockTop => PanelDock == "top";
+
+    partial void OnPanelDockChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsPanelDockBottom));
+        OnPropertyChanged(nameof(IsPanelDockRight));
+        OnPropertyChanged(nameof(IsPanelDockLeft));
+        OnPropertyChanged(nameof(IsPanelDockTop));
+        _settings.ScheduleSave(CollectUserSettings);
+    }
+
+    public static string NormalizePanelDock(string? dock)
+    {
+        return dock?.Trim().ToLowerInvariant() switch
+        {
+            "top" or "up" => "top",
+            "left" => "left",
+            "right" => "right",
+            "down" or "bottom" => "bottom",
+            _ => "bottom",
+        };
+    }
+
+    /// <summary>底部设备连接抽屉是否展开（状态栏设备胶囊 / Ctrl+Shift+D 切换）。</summary>
+    [ObservableProperty]
+    private bool _isDevicePanelOpen;
 
     private bool? _systemPrefersDarkColorScheme;
 
@@ -231,6 +309,9 @@ public partial class MainWindowViewModel : ViewModelBase
         Capture.RefreshLocalizedTexts();
         Audio.RefreshLocalizedTexts();
         Controller.RefreshLocalizedTexts();
+        ServerStatus.RefreshLocalizedTexts();
+        foreach (ShortcutSettingViewModel shortcut in ShortcutSettings)
+            shortcut.RefreshLocalizedTexts();
     }
 
     /// <summary>按检查结果取按钮文案；null = 尚未检查过，显示初始文案。</summary>
@@ -291,9 +372,42 @@ public partial class MainWindowViewModel : ViewModelBase
     public ICommand ResetWelcomeTextCommand { get; }
     public IAsyncRelayCommand CheckUpdateCommand { get; }
     public IRelayCommand OpenGitHubCommand { get; }
+    public ICommand OpenCommandPaletteCommand { get; }
+    public ICommand ToggleDevicePanelCommand { get; }
+    public ICommand ToggleBottomPanelCommand { get; }
+    public ICommand OpenToolCommand { get; }
+    public ICommand CopyDiagnosticStatusCommand { get; }
+    public ICommand SelectPanelDockCommand { get; }
+    public ICommand ResetShortcutsCommand { get; }
+    public ICommand ConfirmCloseCommand { get; }
+    public ICommand CancelCloseConfirmCommand { get; }
 
-    public MainWindowViewModel(ILogService logService, IDeviceService deviceService, ICaptureService captureService, IScriptService scriptService, IControllerService controllerService, IDialogService dialogService, IWindowService windowService, EasyCon2.Avalonia.Services.IUiDispatcher uiDispatcher, IImageProcessor? imageProcessor = null, EasyCon2.Avalonia.Services.IUpdateService? updateService = null, EasyCon2.Avalonia.Services.IUserSettingsService? userSettings = null, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null, IAudioCaptureSource? audioSource = null)
+    /// <summary>用户可自定义的快捷键条目（按设置页顺序）。</summary>
+    public ObservableCollection<ShortcutSettingViewModel> ShortcutSettings { get; } = [];
+
+    /// <summary>当前生效的窗口级快捷键；由 MainWindow 在加载与变化时重建 KeyBindings。</summary>
+    public IReadOnlyList<ShortcutBinding> ShortcutBindings { get; private set; } = [];
+
+    public event Action? ShortcutBindingsChanged;
+
+    /// <summary>请求宿主把诊断文本写入系统剪贴板（ViewModel 不接触 Avalonia 剪贴板类型）。</summary>
+    public event Action<string>? DiagnosticStatusCopyRequested;
+
+    /// <summary>用户在关闭确认浮层中确认放弃未保存修改后触发，由宿主窗口执行真正关闭。</summary>
+    public event Action? CloseConfirmed;
+
+    /// <summary>未保存修改关闭确认浮层是否展开。</summary>
+    [ObservableProperty]
+    private bool _isCloseConfirmOpen;
+
+    private List<ShortcutDefinition> _shortcutDefinitions = [];
+    private bool _resettingShortcuts;
+
+    private sealed record ShortcutDefinition(string ActionKey, string LabelKey, string DefaultGesture, ICommand Command, object? Parameter = null);
+
+    public MainWindowViewModel(ILogService logService, IDeviceService deviceService, ICaptureService captureService, IScriptService scriptService, IControllerService controllerService, IDialogService dialogService, IWindowService windowService, EasyCon2.Avalonia.Services.IUiDispatcher uiDispatcher, IImageProcessor? imageProcessor = null, EasyCon2.Avalonia.Services.IUpdateService? updateService = null, EasyCon2.Avalonia.Services.IUserSettingsService? userSettings = null, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null, IAudioCaptureSource? audioSource = null, ServerStatusViewModel? serverStatus = null, EasyCon2.Avalonia.Services.IRemoteRecognitionService? recognition = null, IServerClient? server = null)
     {
+        _recognition = recognition;
         _settings = userSettings ?? new UserSettingsService();
         // 脚本文档状态机（必须在任何读代理属性之前就位）；状态变化的对外通知统一经订阅块同步转发，
         // 复刻原 ObservableProperty 生成 setter + On*Changed partial 的全部通知语义（无 Dispatcher 转发）。
@@ -311,12 +425,33 @@ public partial class MainWindowViewModel : ViewModelBase
                 Switch.IsNintendoSwitchConnected,
                 Capture.IsCaptureSourceConnected,
                 Controller.IsControllerConnected,
-                scriptService.IsRunning)
+                scriptService.IsRunning),
+            remoteOcr: recognition
         );
         _mcpManager = new McpManager(logService);
         // AI Agent 诊断路由到日志文件（替代丢失的 Console 输出；原为 AiAgentViewModel.DiagLog 静态汇点）
+        EcsFragmentExecutor evalExecutor = server is not null
+            ? async (code, _, _, ct) =>
+            {
+                try
+                {
+                    EvalResultDto result = await server.Scripts.EvalAsync(new EvalRequestDto(code), ct).ConfigureAwait(false);
+                    return result.Ok ? ToolResult.Ok(result.Text) : ToolResult.Error(result.Text);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    return ToolResult.Error($"[错误] eval 服务不可用: {ex.Message}");
+                }
+            }
+        : null!;
         AiAgent = new AiAgentViewModel(_toolCallService, _mcpManager, uiDispatcher,
-            diagLog: message => logService.AddLog(message));
+            diagLog: message => logService.AddLog(message),
+            evalExecutor: evalExecutor,
+            encodeForModel: EasyCon2.Avalonia.Services.ModelFrameEncoding.EncodeForModel);
         _imageProcessor = imageProcessor;
         AiAgent.PropertyChanged += (_, e) =>
         {
@@ -335,6 +470,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _fullVersion = fullVer;
         CurrentVersion = string.Format(L10n.T("Text.Config.CurrentVersion"), fullVer);
 
+        _ui = uiDispatcher;
         _logService = logService;
         _deviceService = deviceService;
         _captureService = captureService;
@@ -346,6 +482,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _fileStorage = fileStorage ?? new LocalFileStorage();
         _fileSystem = fileSystem ?? LocalFileSystem.Instance;
         _audioCaptureSource = audioSource ?? new WasapiAudioCapture();
+        ServerStatus = serverStatus ?? new ServerStatusViewModel(null, uiDispatcher);
 
         // 连接编排子 ViewModel（Switch 必须先于 Controller：后者依赖前者的连接状态）
         Switch = new SwitchConnectionViewModel(deviceService, logService, uiDispatcher);
@@ -478,9 +615,19 @@ public partial class MainWindowViewModel : ViewModelBase
         ResetWelcomeTextCommand = new RelayCommand(ResetWelcomeText);
         CheckUpdateCommand = new AsyncRelayCommand(CheckUpdateAsync);
         OpenGitHubCommand = new RelayCommand(OpenGitHub);
+        OpenCommandPaletteCommand = new RelayCommand(OpenCommandPalette);
+        ToggleDevicePanelCommand = new RelayCommand(() => IsDevicePanelOpen = !IsDevicePanelOpen);
+        ToggleBottomPanelCommand = new RelayCommand(() => IsBottomPanelVisible = !IsBottomPanelVisible);
+        OpenToolCommand = new RelayCommand<string>(OpenTool);
+        CopyDiagnosticStatusCommand = new RelayCommand(CopyDiagnosticStatus);
+        SelectPanelDockCommand = new RelayCommand<string>(SelectPanelDock);
+        ResetShortcutsCommand = new RelayCommand(ResetShortcuts);
+        ConfirmCloseCommand = new RelayCommand(ConfirmClose);
+        CancelCloseConfirmCommand = new RelayCommand(CancelCloseConfirm);
+        InitializeShortcutDefinitions();
 
         _settings.Load(ApplyUserSettings);
-        InitializeSampleData();
+        InitializeSampleData(server);
 
         _runTimer.Elapsed += (s, e) =>
         {
@@ -557,14 +704,14 @@ public partial class MainWindowViewModel : ViewModelBase
 
         Capture.SelectedCaptureType = UserSettingsService.NormalizeCaptureType(cfg.CaptureProfile?.Backend ?? cfg.CaptureType);
         _captureService.Normalization = cfg.CaptureProfile?.Normalization;
-        Switch.SelectedSerialPort = cfg.ControllerProfile?.Endpoint;
-        Capture.SelectedCaptureSource = cfg.CaptureProfile?.DisplayKey;
-        if (Switch.SelectedSerialPort != null && !Switch.SerialPortOptions.Contains(Switch.SelectedSerialPort)) Switch.SerialPortOptions.Add(Switch.SelectedSerialPort);
-        if (Capture.SelectedCaptureSource != null && !Capture.CaptureSourceOptions.Contains(Capture.SelectedCaptureSource)) Capture.CaptureSourceOptions.Add(Capture.SelectedCaptureSource);
+        // 下拉框不回填历史选择：无服务/无设备时保持为空，有枚举结果时由子 VM 默认选中第一路。
+        // 仅显式配置的 TCP 桥接地址需要恢复，它不来自物理串口枚举。
+        string? endpoint = cfg.ControllerProfile?.Endpoint;
+        Switch.SelectedSerialPort = SwitchConnectionViewModel.IsBridgeEndpoint(endpoint) ? endpoint : null;
+        Capture.SelectedCaptureSource = null;
         IsAutoCompletionEnabled = cfg.EnableAutoCompletion;
         ShowFolding = cfg.ShowFolding;
         IsHighResolutionTimingEnabled = cfg.HighResolutionTiming;
-        _scriptService.HighResolutionTiming = IsHighResolutionTimingEnabled;
         ShowDebugInfo = cfg.ShowDebugInfo;
         var language = !string.IsNullOrEmpty(cfg.LanguageCode) && LanguageOptions.Contains(cfg.LanguageCode)
             ? cfg.LanguageCode
@@ -589,6 +736,111 @@ public partial class MainWindowViewModel : ViewModelBase
         var themeStyleName = UserSettingsService.NormalizeThemeStyleName(ThemeKeys.Restore(cfg.ThemeStyleName), colorSchemeName);
         ThemeManager.Instance.ApplyColorScheme(colorSchemeName);
         ThemeManager.Instance.ApplyThemeStyle(themeStyleName);
+
+        SelectedEditorTab = Math.Clamp(cfg.SelectedEditorTab, 0, 3);
+        WindowWidth = cfg.WindowWidth;
+        WindowHeight = cfg.WindowHeight;
+        WindowMaximized = cfg.WindowMaximized;
+        FileTreePaneWidth = cfg.FileTreePaneWidth;
+        BottomPanelHeight = cfg.BottomPanelHeight;
+        IsBottomPanelVisible = cfg.BottomPanelVisible;
+        MonitorPaneWidth = cfg.MonitorPaneWidth > 0 ? cfg.MonitorPaneWidth : cfg.RightPaneWidth;
+        MonitorPaneHeight = cfg.MonitorPaneHeight > 0 ? cfg.MonitorPaneHeight : 320;
+        PanelDock = NormalizePanelDock(cfg.PanelDock);
+        _recentCommandKeys.Clear();
+        if (cfg.RecentCommandKeys != null)
+            _recentCommandKeys.AddRange(cfg.RecentCommandKeys.Where(key => !string.IsNullOrWhiteSpace(key)));
+        LoadShortcutSettings(cfg.ShortcutOverrides);
+    }
+
+    private void InitializeShortcutDefinitions()
+    {
+        _shortcutDefinitions =
+        [
+            new("save", "Text.Shortcut.Save", "Ctrl+S", SaveScriptCommand),
+            new("save-as", "Text.Shortcut.SaveAs", "Ctrl+Shift+S", SaveScriptAsCommand),
+            new("palette", "Text.Shortcut.Palette", "Ctrl+K", OpenCommandPaletteCommand),
+            new("run", "Text.Shortcut.Run", "F5", RunScriptCommand),
+            new("format", "Text.Shortcut.Format", "Ctrl+Shift+F", FormatScriptCommand),
+            new("ai-agent", "Text.Shortcut.AiAgent", "Ctrl+Shift+A", OpenAiAgentCommand),
+            new("bottom-panel", "Text.Shortcut.BottomPanel", "Ctrl+J", ToggleBottomPanelCommand),
+            new("monitor", "Text.Shortcut.Monitor", "Ctrl+Shift+M", ToggleMonitorVisibilityCommand),
+            new("device", "Text.Shortcut.Device", "Ctrl+Shift+D", ToggleDevicePanelCommand),
+            new("tab-editor", "Text.Shortcut.TabEditor", "Ctrl+1", SelectEditorTabCommand, "0"),
+            new("tab-tag", "Text.Shortcut.TabTag", "Ctrl+2", SelectEditorTabCommand, "1"),
+            new("tab-config", "Text.Shortcut.TabConfig", "Ctrl+3", SelectEditorTabCommand, "2"),
+            new("tab-feature", "Text.Shortcut.TabFeature", "Ctrl+4", SelectEditorTabCommand, "3"),
+            new("open-config", "Text.Shortcut.Config", "Ctrl+,", SelectEditorTabCommand, "2"),
+        ];
+    }
+
+    private void LoadShortcutSettings(IReadOnlyDictionary<string, string>? overrides)
+    {
+        ShortcutSettings.Clear();
+        foreach (ShortcutDefinition definition in _shortcutDefinitions)
+        {
+            string? configured = null;
+            if (overrides != null && overrides.TryGetValue(definition.ActionKey, out string? overrideGesture))
+                configured = overrideGesture;
+            ShortcutSettings.Add(new ShortcutSettingViewModel(
+                definition.ActionKey,
+                definition.LabelKey,
+                L10n.T(definition.LabelKey),
+                definition.DefaultGesture,
+                configured,
+                OnShortcutSettingChanged));
+        }
+        RebuildShortcutBindings(raiseEvent: false);
+    }
+
+    private void OnShortcutSettingChanged(ShortcutSettingViewModel setting)
+    {
+        if (_resettingShortcuts)
+            return;
+        RebuildShortcutBindings(raiseEvent: true);
+        _settings.ScheduleSave(CollectUserSettings);
+    }
+
+    private void RebuildShortcutBindings(bool raiseEvent)
+    {
+        List<ShortcutBinding> bindings = [];
+        HashSet<string> usedGestures = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ShortcutSettingViewModel setting in ShortcutSettings)
+        {
+            if (!setting.IsValid || string.IsNullOrWhiteSpace(setting.NormalizedGesture))
+                continue;
+            if (!usedGestures.Add(setting.NormalizedGesture))
+                continue;
+            ShortcutDefinition? definition = _shortcutDefinitions.FirstOrDefault(d => d.ActionKey == setting.ActionKey);
+            if (definition == null)
+                continue;
+            bindings.Add(new ShortcutBinding(setting.NormalizedGesture, definition.Command, definition.Parameter));
+        }
+        ShortcutBindings = bindings;
+        if (raiseEvent)
+            ShortcutBindingsChanged?.Invoke();
+    }
+
+    private string GetShortcutDisplay(string actionKey, string fallback)
+    {
+        ShortcutSettingViewModel? setting = ShortcutSettings.FirstOrDefault(s => s.ActionKey == actionKey);
+        return setting == null ? fallback : setting.NormalizedGesture;
+    }
+
+    private void ResetShortcuts()
+    {
+        _resettingShortcuts = true;
+        try
+        {
+            foreach (ShortcutSettingViewModel setting in ShortcutSettings)
+                setting.Gesture = setting.DefaultGesture;
+        }
+        finally
+        {
+            _resettingShortcuts = false;
+        }
+        RebuildShortcutBindings(raiseEvent: true);
+        _settings.ScheduleSave(CollectUserSettings);
     }
 
     /// <summary>把 VM 属性收集回 ConfigState（collect 方向），写盘由 _settings 负责。</summary>
@@ -616,6 +868,43 @@ public partial class MainWindowViewModel : ViewModelBase
         cfg.ColorSchemeName = ThemeKeys.Persist(ThemeManager.Instance.SelectedColorSchemeName);
         cfg.ThemeStyleName = ThemeKeys.Persist(ThemeManager.Instance.SelectedThemeStyleName);
         cfg.DarkMode = ThemeManager.Instance.IsDarkMode;
+        cfg.SelectedEditorTab = SelectedEditorTab;
+        cfg.WindowWidth = WindowWidth;
+        cfg.WindowHeight = WindowHeight;
+        cfg.WindowMaximized = WindowMaximized;
+        cfg.FileTreePaneWidth = FileTreePaneWidth;
+        cfg.BottomPanelHeight = BottomPanelHeight;
+        cfg.BottomPanelVisible = IsBottomPanelVisible;
+        cfg.PanelDock = PanelDock;
+        cfg.MonitorPaneWidth = MonitorPaneWidth;
+        cfg.MonitorPaneHeight = MonitorPaneHeight;
+        cfg.RightPaneWidth = MonitorPaneWidth;
+        cfg.RecentCommandKeys = [.. _recentCommandKeys];
+        Dictionary<string, string> shortcutOverrides = [];
+        foreach (ShortcutSettingViewModel shortcut in ShortcutSettings)
+        {
+            if (!string.Equals(shortcut.NormalizedGesture, shortcut.DefaultGesture, StringComparison.OrdinalIgnoreCase))
+                shortcutOverrides[shortcut.ActionKey] = shortcut.NormalizedGesture;
+        }
+        cfg.ShortcutOverrides = shortcutOverrides;
+    }
+
+    /// <summary>MainWindow 在关闭时回写实际窗口尺寸、底部面板与分栏宽度；随后由 OnMainWindowClosing 统一写盘。</summary>
+    public void SaveWindowBounds(double width, double height, bool maximized, double fileTreeWidth = 0, double bottomPanelHeight = 0, double monitorPaneWidth = 0, double monitorPaneHeight = 0)
+    {
+        if (double.IsFinite(width) && width > 0)
+            WindowWidth = width;
+        if (double.IsFinite(height) && height > 0)
+            WindowHeight = height;
+        if (double.IsFinite(fileTreeWidth) && fileTreeWidth > 0)
+            FileTreePaneWidth = fileTreeWidth;
+        if (double.IsFinite(bottomPanelHeight) && bottomPanelHeight > 0)
+            BottomPanelHeight = bottomPanelHeight;
+        if (double.IsFinite(monitorPaneWidth) && monitorPaneWidth > 0)
+            MonitorPaneWidth = monitorPaneWidth;
+        if (double.IsFinite(monitorPaneHeight) && monitorPaneHeight > 0)
+            MonitorPaneHeight = monitorPaneHeight;
+        WindowMaximized = maximized;
     }
 
     private void OnOpenProjectRequested()
@@ -760,13 +1049,54 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void InitializeTagEditor()
     {
-        _tagCoordinator = new TagEditorCoordinator(_captureService, _dialogService, _logService, _imageProcessor);
+        _tagCoordinator = new TagEditorCoordinator(_captureService, _dialogService, _logService, _imageProcessor, _recognition);
         _tagCoordinator.Bind(_tagCoordinator.ViewModel);
     }
 
-    private void InitializeSampleData()
+    private void InitializeSampleData(IServerClient? server)
     {
-        // 串口/视频源/控制源列表已由各连接子 ViewModel 在构造时刷新
+        // 无后台 server（如测试/本地降级）时直接汇总；有 server 时等待首次健康连接，
+        // 重新枚举串口/视频源后再输出，避免启动竞态把数量固定为 0。
+        if (server is null)
+        {
+            LogSourceSummary();
+            return;
+        }
+
+        void OnServerStateChanged(ServerConnectionState state)
+        {
+            if (state != ServerConnectionState.Connected) return;
+            server.StateChanged -= OnServerStateChanged;
+            _ = _ui.InvokeAsync(RefreshSourceSummaryAsync);
+        }
+
+        server.StateChanged += OnServerStateChanged;
+        if (server.State == ServerConnectionState.Connected)
+        {
+            server.StateChanged -= OnServerStateChanged;
+            _ = RefreshSourceSummaryAsync();
+        }
+    }
+
+    private async Task RefreshSourceSummaryAsync()
+    {
+        if (Interlocked.Exchange(ref _sourceSummaryStarted, 1) != 0) return;
+        try
+        {
+            Audio.RefreshAudioSources();
+            await Task.WhenAll(Switch.RefreshSerialPortsAsync(), Capture.RefreshCaptureSourcesAsync()).ConfigureAwait(false);
+            await _ui.InvokeAsync(LogSourceSummary).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref _sourceSummaryStarted, 0);
+            _logService.AddLog($"刷新设备来源失败: {ex.Message}");
+        }
+    }
+
+    private void LogSourceSummary()
+    {
+        // 串口/视频源/控制源列表由各连接子 ViewModel 刷新
         _logService.AddLog($"已加载 {Switch.SerialPortOptions.Count} 个可用串口, {Capture.CaptureSourceOptions.Count} 个视频源, {Audio.AudioSourceOptions.Count} 个音频源");
     }
     private async Task OpenScriptAsync()
@@ -1187,6 +1517,204 @@ public partial class MainWindowViewModel : ViewModelBase
         AiAgent.IsOpen = true;
     }
 
+    private void OpenCommandPalette()
+    {
+        Palette.Open(BuildPaletteItems(), _recentCommandKeys, RecordPaletteCommand);
+    }
+
+    /// <summary>设置监视器 + 输出面板的停靠方向；上/下为横向分栏，左/右为纵向上下排列。</summary>
+    private void SelectPanelDock(string? dock)
+    {
+        PanelDock = NormalizePanelDock(dock);
+        IsBottomPanelVisible = true;
+    }
+
+    private void CopyDiagnosticStatus()
+    {
+        DiagnosticStatusCopyRequested?.Invoke(BuildDiagnosticStatusText());
+        _logService.AddLog(L10n.T("Text.Diagnostic.CopiedLog"));
+    }
+
+    /// <summary>生成可跨设备粘贴的纯文本诊断摘要：版本/环境 + 四类设备状态与已选端点 + 工作区状态。</summary>
+    public string BuildDiagnosticStatusText()
+    {
+        StringBuilder sb = new();
+        sb.AppendLine($"EasyCon {CurrentVersion}");
+        sb.AppendLine($"OS: {RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture})");
+        sb.AppendLine($".NET: {RuntimeInformation.FrameworkDescription}");
+        sb.AppendLine($"Language: {SelectedLanguageCode}");
+        sb.AppendLine($"Theme: {ThemeManager.Instance.SelectedThemeStyleName} / {ThemeManager.Instance.SelectedColorSchemeName}");
+        sb.AppendLine($"MCU: {Switch.NintendoSwitchStatus} | {Switch.SelectedSerialPort ?? "-"}");
+        sb.AppendLine($"Capture: {Capture.CaptureSourceStatus} | {Capture.SelectedCaptureSource ?? "-"} | backend={Capture.SelectedCaptureType}");
+        sb.AppendLine($"Audio: {Audio.AudioSourceStatus} | {Audio.SelectedAudioSource?.Name ?? "-"}");
+        sb.AppendLine($"Controller: {Controller.ControlSourceStatus} | {Controller.SelectedControlSource?.DisplayName ?? "-"}");
+        sb.AppendLine($"Script: {(IsRunning ? "running" : "idle")} | {CurrentScriptPath}");
+        sb.AppendLine($"Workspace: tab={SelectedEditorTab}, bottomPanel={IsBottomPanelVisible}, dock={PanelDock}, monitor={IsMonitorVisible}, deviceDrawer={IsDevicePanelOpen}, debugLog={ShowDebugInfo}");
+        return sb.ToString();
+    }
+
+    private void OpenTool(string? toolKey)
+    {
+        switch (toolKey)
+        {
+            case "ai":
+                OpenAiAgentCommand.Execute(null);
+                break;
+            case "syntax":
+                ShowScriptSyntaxCommand.Execute(null);
+                break;
+            case "audio-labels":
+                OpenAudioLabelsCommand.Execute(null);
+                break;
+            case "audio-match":
+                OpenAudioMatchTestCommand.Execute(null);
+                break;
+            case "esp":
+                OpenESPConfigCommand.Execute(null);
+                break;
+            case "drawing":
+                OpenDrawingBoardCommand.Execute(null);
+                break;
+            case "key-mapping":
+                Controller.EditKeyMappingCommand.Execute(null);
+                break;
+            case "alert":
+                OpenAlertConfigCommand.Execute(null);
+                break;
+            case "models":
+                OpenModelsConfigCommand.Execute(null);
+                break;
+            case "mcp":
+                OpenMcpConfigCommand.Execute(null);
+                break;
+        }
+    }
+
+    private static bool ResolveColorSchemeArgument(string argument, out object? parameter)
+    {
+        parameter = argument.Trim().ToLowerInvariant() switch
+        {
+            "浅色" or "light" or "white" or "亮色" => "浅色",
+            "暖色" or "warm" => "暖色",
+            "深色" or "dark" or "暗色" => "深色",
+            _ => null
+        };
+        return parameter != null;
+    }
+
+    private static bool ResolveThemeStyleArgument(string argument, out object? parameter)
+    {
+        parameter = argument.Trim().ToLowerInvariant() switch
+        {
+            "默认" or "经典" or "classic" or "default" => "默认",
+            "卡片" or "card" or "rounded" => "卡片",
+            _ => null
+        };
+        return parameter != null;
+    }
+
+    private static bool ResolveToolArgument(string argument, out object? parameter)
+    {
+        parameter = argument.Trim().ToLowerInvariant() switch
+        {
+            "ai" or "agent" or "ai agent" or "助手" or "ai助手" => "ai",
+            "syntax" or "语法" or "脚本语法" => "syntax",
+            "audio-labels" or "audio labels" or "labels" or "音频标签" => "audio-labels",
+            "audio-match" or "audio match" or "match" or "音频匹配" or "匹配测试" => "audio-match",
+            "esp" or "esp32" or "手柄配置" => "esp",
+            "drawing" or "draw" or "drawing board" or "画图" or "画板" or "喷射战士" or "splatoon" => "drawing",
+            "key-mapping" or "key mapping" or "key" or "mapping" or "按键映射" or "按键" => "key-mapping",
+            "alert" or "push" or "推送" or "推送设置" => "alert",
+            "models" or "model" or "模型" or "模型设置" => "models",
+            "mcp" or "mcp服务器" or "mcp servers" => "mcp",
+            _ => null
+        };
+        return parameter != null;
+    }
+
+    private void RecordPaletteCommand(string key)
+    {
+        _recentCommandKeys.Remove(key);
+        _recentCommandKeys.Insert(0, key);
+        if (_recentCommandKeys.Count > MaxRecentCommands)
+            _recentCommandKeys.RemoveRange(MaxRecentCommands, _recentCommandKeys.Count - MaxRecentCommands);
+        _settings.ScheduleSave(CollectUserSettings);
+    }
+
+    /// <summary>
+    /// 构造命令面板清单（每次打开时重建：随语言、运行状态与命令可用性刷新）。
+    /// 不可执行的命令直接省略，避免面板里出现点了没反应的条目。
+    /// </summary>
+    private IReadOnlyList<CommandPaletteItem> BuildPaletteItems()
+    {
+        List<CommandPaletteItem> items = [];
+        string runCategory = L10n.T("Text.Command.Category.Run");
+        string fileCategory = L10n.T("Text.Command.Category.File");
+        string editCategory = L10n.T("Text.Command.Category.Edit");
+        string viewCategory = L10n.T("Text.Command.Category.View");
+        string toolsCategory = L10n.T("Text.Command.Category.Tools");
+        string configCategory = L10n.T("Text.Command.Category.Config");
+
+        void Add(string key, string title, string category, string shortcut, ICommand command, object? parameter = null)
+        {
+            if (command.CanExecute(parameter))
+                items.Add(new CommandPaletteItem(key, title, category, shortcut, command, parameter));
+        }
+
+        Add("run-script", IsRunning ? L10n.T("Text.Command.StopScript") : L10n.T("Text.Command.RunScript"), runCategory, GetShortcutDisplay("run", "F5"), RunScriptCommand);
+        Add("save-script", L10n.T("Text.WorkTree.SaveScript"), fileCategory, GetShortcutDisplay("save", "Ctrl+S"), SaveScriptCommand);
+        Add("save-script-as", L10n.T("Text.WorkTree.SaveScriptAs"), fileCategory, GetShortcutDisplay("save-as", "Ctrl+Shift+S"), SaveScriptAsCommand);
+        Add("open-script", L10n.T("Text.Command.OpenScript"), fileCategory, string.Empty, OpenScriptCommand);
+        Add("close-script", L10n.T("Text.Command.CloseScript"), fileCategory, string.Empty, CloseScriptCommand);
+        Add("format-script", L10n.T("Text.Command.Format"), editCategory, GetShortcutDisplay("format", "Ctrl+Shift+F"), FormatScriptCommand);
+        Add("tab-editor", L10n.T("Text.Tab.Editor"), viewCategory, GetShortcutDisplay("tab-editor", "Ctrl+1"), SelectEditorTabCommand, "0");
+        Add("tab-tag-editor", L10n.T("Text.Tab.TagEditor"), viewCategory, GetShortcutDisplay("tab-tag", "Ctrl+2"), SelectEditorTabCommand, "1");
+        Add("tab-user-config", L10n.T("Text.Tab.UserConfig"), viewCategory, GetShortcutDisplay("tab-config", "Ctrl+3"), SelectEditorTabCommand, "2");
+        Add("tab-feature-center", L10n.T("Text.Tab.FeatureCenter"), viewCategory, GetShortcutDisplay("tab-feature", "Ctrl+4"), SelectEditorTabCommand, "3");
+        Add("dock-bottom", L10n.T("Text.Command.DockBottom"), viewCategory, string.Empty, SelectPanelDockCommand, "bottom");
+        Add("dock-right", L10n.T("Text.Command.DockRight"), viewCategory, string.Empty, SelectPanelDockCommand, "right");
+        Add("dock-left", L10n.T("Text.Command.DockLeft"), viewCategory, string.Empty, SelectPanelDockCommand, "left");
+        Add("dock-top", L10n.T("Text.Command.DockTop"), viewCategory, string.Empty, SelectPanelDockCommand, "top");
+        Add("toggle-monitor", MonitorVisibilityButtonText, viewCategory, GetShortcutDisplay("monitor", "Ctrl+Shift+M"), ToggleMonitorVisibilityCommand);
+        Add("toggle-bottom-panel", L10n.T("Text.BottomPanel.Toggle"), viewCategory, GetShortcutDisplay("bottom-panel", "Ctrl+J"), ToggleBottomPanelCommand);
+        Add("toggle-device-panel", L10n.T("Text.Device.Title"), viewCategory, GetShortcutDisplay("device", "Ctrl+Shift+D"), ToggleDevicePanelCommand);
+        Add("clear-log", L10n.T("Text.Btn.ClearOutput"), viewCategory, string.Empty, ClearLogCommand);
+        Add("copy-diagnostic", L10n.T("Text.Diagnostic.Copy"), toolsCategory, string.Empty, CopyDiagnosticStatusCommand);
+        Add("open-ai-agent", "AI Agent", toolsCategory, GetShortcutDisplay("ai-agent", "Ctrl+Shift+A"), OpenAiAgentCommand);
+        Add("script-syntax", L10n.T("Text.Btn.ScriptSyntax"), toolsCategory, string.Empty, ShowScriptSyntaxCommand);
+        Add("audio-labels", L10n.T("Text.AudioLabel.Title"), toolsCategory, string.Empty, OpenAudioLabelsCommand);
+        Add("audio-match-test", L10n.T("Text.AudioMatch.Title"), toolsCategory, string.Empty, OpenAudioMatchTestCommand);
+        Add("esp-config", L10n.T("Text.Feature.ESPConfig"), toolsCategory, string.Empty, OpenESPConfigCommand);
+        Add("drawing-board", L10n.T("Text.Feature.Splatoon"), toolsCategory, string.Empty, OpenDrawingBoardCommand);
+        Add("key-mapping", L10n.T("Text.Btn.KeyMapping"), toolsCategory, string.Empty, Controller.EditKeyMappingCommand);
+        Add("alert-config", L10n.T("Text.Config.PushSettings"), configCategory, string.Empty, OpenAlertConfigCommand);
+        Add("models-config", L10n.T("Text.Config.Models"), configCategory, string.Empty, OpenModelsConfigCommand);
+        Add("mcp-config", L10n.T("Text.Config.McpServers"), configCategory, string.Empty, OpenMcpConfigCommand);
+        Add("check-update", L10n.T("Text.Config.CheckUpdate"), configCategory, string.Empty, CheckUpdateCommand);
+        Add("open-github", L10n.T("Text.Command.OpenGitHub"), configCategory, string.Empty, OpenGitHubCommand);
+
+        // 动态参数命令：支持「命令 参数」形式，例如「配色 深色」「风格 卡片」「工具 喷射战士」
+        items.Add(new CommandPaletteItem("color-scheme", L10n.T("Text.Command.ColorScheme"), viewCategory, string.Empty, SelectColorSchemeCommand)
+        {
+            Keywords = "配色 颜色 外观 主题 light warm dark scheme color",
+            ArgumentHint = L10n.T("Text.Command.ColorScheme.Hint"),
+            ArgumentResolver = ResolveColorSchemeArgument,
+        });
+        items.Add(new CommandPaletteItem("theme-style", L10n.T("Text.Command.ThemeStyle"), viewCategory, string.Empty, SelectThemeStyleCommand)
+        {
+            Keywords = "主题 风格 外观 经典 卡片 classic card default rounded theme style",
+            ArgumentHint = L10n.T("Text.Command.ThemeStyle.Hint"),
+            ArgumentResolver = ResolveThemeStyleArgument,
+        });
+        items.Add(new CommandPaletteItem("open-tool", L10n.T("Text.Command.OpenTool"), toolsCategory, string.Empty, OpenToolCommand)
+        {
+            Keywords = "工具 打开 ai agent 语法 音频标签 匹配测试 esp 手柄 画图 画板 喷射战士 按键映射 推送 模型 mcp tool",
+            ArgumentHint = L10n.T("Text.Command.OpenTool.Hint"),
+            ArgumentResolver = ResolveToolArgument,
+        });
+        return items;
+    }
+
     private string? GetCurrentScriptRootDirectory()
     {
         var currentPath = CurrentScriptPath;
@@ -1239,6 +1767,21 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(MonitorVisibilityButtonText));
     }
+
+    partial void OnIsMonitorFullScreenChanged(bool value)
+    {
+        // 切换预览分辨率档位：全屏 1080、小窗 720
+        _monitorViewModel?.SetPreviewFullScreen(value);
+        if (value)
+        {
+            // 进入全屏：确保监视器可见且在拉流（即使之前被隐藏/暂停）
+            if (!IsMonitorVisible)
+                IsMonitorVisible = true;
+            if (IsMonitorPaused)
+                IsMonitorPaused = false;
+            _monitorViewModel?.StartMonitoring();
+        }
+    }
     partial void OnIsAutoCompletionEnabledChanged(bool value)
     {
         _settings.ScheduleSave(CollectUserSettings);
@@ -1267,7 +1810,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnIsHighResolutionTimingEnabledChanged(bool value)
     {
-        _scriptService.HighResolutionTiming = value;
+        // 启动加载用户配置（IsLoading）不是用户修改，不得推送 PATCH /options。
+        if (!_settings.IsLoading)
+            _scriptService.HighResolutionTiming = value;
         _settings.ScheduleSave(CollectUserSettings);
     }
 
@@ -1285,8 +1830,8 @@ public partial class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsFeatureCenterTabSelected));
         OnPropertyChanged(nameof(IsCardEditorHeaderVisible));
         NotifySaveCommandCanExecuteChanged();
+        _settings.ScheduleSave(CollectUserSettings);
     }
-
 
     private void DropFile(string? path)
     {
@@ -1352,21 +1897,18 @@ public partial class MainWindowViewModel : ViewModelBase
         _logService.AddLog(message);
     }
 
-    /// <summary>
-    /// 关窗前确认放弃未保存的脚本修改。返回 true 表示放弃并继续关闭。
-    /// </summary>
-    public async Task<bool> ConfirmCloseWithoutSavingAsync()
+    /// <summary>打开应用内关闭确认浮层（替代独立模态子窗口，避免关闭后键盘焦点丢失）。</summary>
+    public void RequestCloseConfirm() => IsCloseConfirmOpen = true;
+
+    private void ConfirmClose()
     {
-        try
-        {
-            return await _dialogService.ConfirmAsync("未保存的修改",
-                "当前脚本有未保存的修改，确定不保存直接退出吗？");
-        }
-        catch (Exception ex)
-        {
-            _logService.AddLog($"确认对话框失败: {ex.Message}");
-            return false;
-        }
+        IsCloseConfirmOpen = false;
+        CloseConfirmed?.Invoke();
+    }
+
+    private void CancelCloseConfirm()
+    {
+        IsCloseConfirmOpen = false;
     }
 
     /// <summary>
@@ -1390,12 +1932,6 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         Audio.Dispose();
-
-        // 停止仍在运行的脚本（复位按键、丢弃排队 HID 报文）
-        if (_scriptService.IsRunning)
-        {
-            _scriptService.Stop();
-        }
 
         // 主窗口一关 vpad 必须退出（覆盖层 + SDL 键盘钩子），不能等 desktop.Exit：
         // 任何残留窗口拖住 lifetime 都会让 vpad 挂着（ac7e16c 回归）。Disconnect 幂等；

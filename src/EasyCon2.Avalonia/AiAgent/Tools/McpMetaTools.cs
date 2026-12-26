@@ -1,9 +1,9 @@
 using EasyCon.Core.LLM.Agent;
 using EasyCon.Core.LLM.Agent.Tools;
+using EasyCon.Core.LLM.Mcp;
 using EasyCon.Core.LLM.Messages;
 using EasyCon.Core.LLM.Tools;
 using EasyCon2.Avalonia.Mcp;
-using ModelContextProtocol.Protocol;
 using System.Text.Json;
 
 namespace EasyCon2.Avalonia.AiAgent.Tools;
@@ -44,11 +44,9 @@ public sealed class ListMcpResourcesTool : IAiTool
 
         foreach (var conn in connections)
         {
-            if (conn.Session is null) continue;
-
             try
             {
-                var resources = await conn.Session.ListResourcesAsync(ct);
+                IReadOnlyList<McpResourceInfo> resources = await conn.ListResourcesAsync(ct);
                 foreach (var r in resources)
                 {
                     allResources.Add(new
@@ -108,7 +106,7 @@ public sealed class ReadMcpResourceTool : IAiTool
 
         try
         {
-            var result = await conn.Session!.ReadResourceAsync(uri, ct);
+            McpReadResourceResult result = await conn.ReadResourceAsync(uri, ct);
             if (result.Contents is null || result.Contents.Count == 0)
                 return ToolResult.Ok("资源内容为空。");
 
@@ -125,33 +123,28 @@ public sealed class ReadMcpResourceTool : IAiTool
     private McpServerConnection? FindConnectedConnection(string? serverFilter) =>
         _manager.Connections
             .FirstOrDefault(c => c.Status == McpConnectionStatus.Connected
-                              && (serverFilter is null || c.ServerKey == serverFilter)
-                              && c.Session is not null);
+                              && (serverFilter is null || c.ServerKey == serverFilter));
 
     /// <summary>拼接文本内容并提取首个二进制资源为图片消息（与原内联实现逐字一致）。</summary>
-    private static (string Text, ChatMessage? ImageMessage) ExtractContents(ReadResourceResult result, string uri)
+    private static (string Text, ChatMessage? ImageMessage) ExtractContents(McpReadResourceResult result, string uri)
     {
         var textParts = new List<string>();
         ChatMessage? imageMessage = null;
 
-        foreach (var content in result.Contents)
+        foreach (McpResourceContent content in result.Contents)
         {
-            if (content is TextResourceContents textContent)
+            if (content.Text is not null)
             {
-                textParts.Add(textContent.Text ?? "");
+                textParts.Add(content.Text);
             }
-            else if (content is BlobResourceContents blobContent)
+            else if (content.Blob is { Length: > 0 } blob)
             {
-                var blob = blobContent.Blob;
-                if (blob.Length > 0)
-                {
-                    var mime = blobContent.MimeType ?? "image/png";
-                    var base64 = Convert.ToBase64String(blob.Span);
-                    imageMessage = ChatMessage.User([
-                        ContentPart.FromText($"[资源 {uri}]"),
-                        ContentPart.FromImageBase64(mime, base64)
-                    ]);
-                }
+                var mime = content.MimeType ?? "image/png";
+                var base64 = Convert.ToBase64String(blob);
+                imageMessage = ChatMessage.User([
+                    ContentPart.FromText($"[资源 {uri}]"),
+                    ContentPart.FromImageBase64(mime, base64)
+                ]);
             }
         }
 
@@ -214,11 +207,9 @@ public sealed class ListMcpPromptsTool : IAiTool
 
         foreach (var conn in connections)
         {
-            if (conn.Session is null) continue;
-
             try
             {
-                var prompts = await conn.Session.ListPromptsAsync(ct);
+                IReadOnlyList<McpPromptInfo> prompts = await conn.ListPromptsAsync(ct);
                 foreach (var p in prompts)
                 {
                     allPrompts.Add(new
@@ -226,7 +217,7 @@ public sealed class ListMcpPromptsTool : IAiTool
                         server = conn.ServerKey,
                         name = p.Name,
                         description = p.Description ?? "",
-                        arguments = p.ProtocolPrompt?.Arguments?.Select(a => new { name = a.Name, description = a.Description ?? "", required = a.Required }).ToList() ?? []
+                        arguments = p.Arguments.Select(a => new { name = a.Name, description = a.Description ?? "", required = a.Required }).ToList()
                     });
                 }
             }
@@ -279,7 +270,7 @@ public sealed class GetMcpPromptTool : IAiTool
 
         try
         {
-            var result = await conn.Session!.GetPromptAsync(promptName, promptArgs, ct);
+            McpGetPromptResult result = await conn.GetPromptAsync(promptName, promptArgs, ct);
             return ToolResult.Ok(RenderPromptResult(result));
         }
         catch (Exception ex)
@@ -292,8 +283,7 @@ public sealed class GetMcpPromptTool : IAiTool
     private McpServerConnection? FindConnectedConnection(string? serverFilter) =>
         _manager.Connections
             .FirstOrDefault(c => c.Status == McpConnectionStatus.Connected
-                              && (serverFilter is null || c.ServerKey == serverFilter)
-                              && c.Session is not null);
+                              && (serverFilter is null || c.ServerKey == serverFilter));
 
     /// <summary>解析 arguments 参数对象；缺省或非对象时返回 null（与原内联实现一致）。</summary>
     private static IReadOnlyDictionary<string, object?>? ParsePromptArguments(Dictionary<string, JsonElement> args)
@@ -306,7 +296,7 @@ public sealed class GetMcpPromptTool : IAiTool
     }
 
     /// <summary>把 GetPrompt 结果渲染为可读文本（格式与原内联实现逐字一致）。</summary>
-    private static string RenderPromptResult(GetPromptResult result)
+    private static string RenderPromptResult(McpGetPromptResult result)
     {
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(result.Description))
@@ -316,13 +306,8 @@ public sealed class GetMcpPromptTool : IAiTool
         {
             foreach (var msg in result.Messages)
             {
-                var role = msg.Role.ToString().ToLowerInvariant();
-                var text = msg.Content switch
-                {
-                    TextContentBlock tcb => tcb.Text,
-                    _ => $"[{msg.Content?.GetType().Name ?? "unknown"}]"
-                };
-                parts.Add($"{role}: {text}");
+                var text = msg.Text ?? $"[{msg.ContentType ?? "unknown"}]";
+                parts.Add($"{msg.Role}: {text}");
             }
         }
 

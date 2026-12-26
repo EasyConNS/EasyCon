@@ -12,8 +12,10 @@ public static class BuiltinFunctions
     public static readonly FunctionSymbol Print = new("PRINT", [new("message", ScriptType.String, hasDefault: true, defaultValue: "")], ScriptType.Void);
     public static readonly FunctionSymbol Alert = new("ALERT", [new("message", ScriptType.String)], ScriptType.Void);
     public static readonly FunctionSymbol Rand = new("RAND", [new("max", ScriptType.Int, hasDefault: true, defaultValue: 100)], ScriptType.Int);
+    public static readonly FunctionSymbol Time = new("TIME", [], ScriptType.Int);
     public static readonly FunctionSymbol Amiibo = new("AMIIBO", [new("index", ScriptType.Int)], ScriptType.Void);
     public static readonly FunctionSymbol Beep = new("BEEP", [new("freq", ScriptType.Int), new("duration", ScriptType.Int)], ScriptType.Void);
+    public static readonly FunctionSymbol Reboot = new("REBOOT", [], ScriptType.Void);
     public static readonly FunctionSymbol Env = new("ENV", [new("name", ScriptType.String)], ScriptType.String);
     // --- 实用工具（std 实现，热路径打洞加速：std 定 API/语义，宿主只做加速器） ---
     public static readonly FunctionSymbol StrEncode = new("ENCODE",
@@ -38,7 +40,7 @@ public static class BuiltinFunctions
     public static readonly FunctionSymbol FClose = new("FCLOSE", [new("handle", ScriptType.Ptr)], ScriptType.Void);
     public static readonly FunctionSymbol FEof = new("FEOF", [new("handle", ScriptType.Ptr)], ScriptType.Bool);
 
-    // --- 文件 IO（高级便捷：std 组合实现 READFILE/WRITEFILE/APPENDFILE，见 StdLib） ---
+    // --- 文件 IO（高级便捷：std 组合实现 READFILE/WRITEFILE/APPENDFILE，见 lib/std.ecs） ---
     public static readonly FunctionSymbol ReadFile = new("READFILE", [new("path", ScriptType.String)], ScriptType.String);
     public static readonly FunctionSymbol WriteFile = new("WRITEFILE", [new("path", ScriptType.String), new("data", ScriptType.String)], ScriptType.Void);
     public static readonly FunctionSymbol AppendFile = new("APPENDFILE", [new("path", ScriptType.String), new("data", ScriptType.String)], ScriptType.Void);
@@ -75,8 +77,8 @@ public static class BuiltinFunctions
     public static readonly FunctionSymbol NetOut = new("NET_OUT", [new("index", ScriptType.Int)], ScriptType.Double);
 
     // --- NET 句柄族：大数组驻留宿主侧，脚本只见句柄（原生边界纯标量协议不变）。
-    //     __NET_IMAGE__ 为洞（入参 base64 图像，由 StdLib 包装出采集/显式两种形态）；
-    //     __NET_IMAGE_FILE__ 为洞（入参本地文件路径，由 StdLib 包装 NET_IMAGE_FILE）。
+    //     __NET_IMAGE__ 为洞（入参 base64 图像，由标准库包装出采集/显式两种形态）；
+    //     __NET_IMAGE_FILE__ 为洞（入参本地文件路径，由标准库包装 NET_IMAGE_FILE）。
     public static readonly FunctionSymbol NetImageHole = new("__NET_IMAGE__",
         [new("image", ScriptType.String), new("width", ScriptType.Int), new("height", ScriptType.Int), new("mode", ScriptType.String)],
         ScriptType.Ptr);
@@ -161,14 +163,14 @@ public static class BuiltinFunctions
     /// <summary>内置函数的实现路由。</summary>
     public enum BuiltinRoute
     {
-        /// <summary>SSA 内联：编译为域指令/纯指令，无宿主调用（WAIT/RAND/LEN/APPEND/STRING/INT/@采集洞）。</summary>
+        /// <summary>SSA 内联：编译为域指令/纯指令，无宿主调用（WAIT/LEN/APPEND/STRING/INT/@采集洞）。</summary>
         Intrinsic,
         /// <summary>L2 平台 syscall：CallN 编号直传（EcsSyscall），语义在宿主参考实现
         /// （C# EcxHost.ReferenceSyscall / C ecs_main 桩）。</summary>
         Syscall,
         /// <summary>L3 名表原生：CallN 按名分发，语义在宿主 Native（BuiltinMap：ENCODE/JQ）。</summary>
         NativeName,
-        /// <summary>stdlib ECS 源码函数：符号仅供 binder，实现在 StdLib 源码（PRINT→FWRITE、TIME→__TIME__）。</summary>
+        /// <summary>stdlib ECS 源码函数：符号仅供 binder，实现在 lib/std.ecs。</summary>
         StdlibSource,
     }
 
@@ -187,7 +189,15 @@ public static class BuiltinFunctions
         BuiltinRoute Route,
         uint FeatureBit = 0,
         bool McuAvailable = false,
-        bool IsRuntimeValue = false);
+        bool IsRuntimeValue = false,
+        int SyscallId = 0,
+        bool RequiresCapture = false,
+        string Description = "内建函数",
+        bool AcceptsBareText = false)
+    {
+        public bool LibraryOnly => Symbol.Name.StartsWith("__", StringComparison.Ordinal);
+        public bool InRootScope => !IsRuntimeValue && !LibraryOnly && Route != BuiltinRoute.StdlibSource;
+    }
 
     /// <summary>
     /// 能力清单。新增内置函数在此登记一行（路由 + 特征位 + MCU 标记）。
@@ -195,45 +205,45 @@ public static class BuiltinFunctions
     public static readonly IReadOnlyList<BuiltinDescriptor> Manifest =
     [
         // L1 内联（单片机域指令直出）
-        new(Wait, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(Rand, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(Append, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(Length, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(StrConvert, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(IntConvert, BuiltinRoute.Intrinsic, McuAvailable: true),
-        new(CaptureHole, BuiltinRoute.NativeName),
-        new(TesseractHole, BuiltinRoute.NativeName),
-        new(RoiHole, BuiltinRoute.NativeName),
-        new(TesseractInitHole, BuiltinRoute.NativeName),
+        new(Wait, BuiltinRoute.Intrinsic, McuAvailable: true, Description: "等待指定毫秒数（默认50ms）"),
+        new(Append, BuiltinRoute.Intrinsic, McuAvailable: true, Description: "向数组末尾添加元素"),
+        new(Length, BuiltinRoute.Intrinsic, McuAvailable: true, Description: "获取数组长度"),
+        new(StrConvert, BuiltinRoute.Intrinsic, McuAvailable: true, Description: "将变量转换为字符串类型"),
+        new(IntConvert, BuiltinRoute.Intrinsic, McuAvailable: true, Description: "将变量转换为数字类型"),
+        new(CaptureHole, BuiltinRoute.NativeName, RequiresCapture: true),
+        new(TesseractHole, BuiltinRoute.NativeName, RequiresCapture: true),
+        new(RoiHole, BuiltinRoute.NativeName, RequiresCapture: true),
+        new(TesseractInitHole, BuiltinRoute.NativeName, RequiresCapture: true),
         new(CtcFoldHole, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
         // L2 平台 syscall（McuAvailable = ecs_main.c h_syscall 实测语义：
-        // FWRITE 行断协议 / FREAD 空串 / ALERT-BEEP-AMIIBO no-op / ARG-ENV 可用 / APP-TIME 恒默认；
+        // FWRITE 行断协议 / FREAD 空串 / ALERT-BEEP-AMIIBO-REBOOT no-op / ARG-ENV 可用 / APP-TIME 恒默认；
         // 未实现的 OCR_CONF/文件族其余 → S-21 缺省值表降级，strict_caps 恢复 ERR）
-        new(Alert, BuiltinRoute.Syscall, McuAvailable: true),
-        new(Arg, BuiltinRoute.Syscall, McuAvailable: true),
-        new(Env, BuiltinRoute.Syscall, McuAvailable: true),
-        new(Amiibo, BuiltinRoute.Syscall, McuAvailable: true),
-        new(Beep, BuiltinRoute.Syscall, McuAvailable: true),
-        // APP/TIME 由运行时值 __APP__/__TIME__ 发射；没有对应的根作用域函数。
-        new(new FunctionSymbol(EcsSyscall.Names[EcsSyscall.App], [], ScriptType.String),
-            BuiltinRoute.Syscall, McuAvailable: true, IsRuntimeValue: true),
-        new(new FunctionSymbol(EcsSyscall.Names[EcsSyscall.Time], [], ScriptType.Int),
-            BuiltinRoute.Syscall, McuAvailable: true, IsRuntimeValue: true),
-        new(OcrConf, BuiltinRoute.Syscall),
-        new(FOpen, BuiltinRoute.Syscall, EcsImageFeatures.File),
-        new(FRead, BuiltinRoute.Syscall, EcsImageFeatures.File, McuAvailable: true),
-        new(FWrite, BuiltinRoute.Syscall, EcsImageFeatures.File, McuAvailable: true),
-        new(FClose, BuiltinRoute.Syscall, EcsImageFeatures.File),
-        new(FEof, BuiltinRoute.Syscall, EcsImageFeatures.File),
-        new(FileExists, BuiltinRoute.Syscall, EcsImageFeatures.File),
+        new(Print, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Print, Description: "按 & 拼接文本、变量和常量并输出；函数调用按原文显示", AcceptsBareText: true),
+        new(Alert, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Alert, Description: "按 & 拼接文本、变量和常量并发送提醒；函数调用按原文显示", AcceptsBareText: true),
+        new(Rand, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Rand, Description: "生成随机整数（0 ≤ 结果 < max，默认上限 100）"),
+        new(Time, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Time, Description: "返回脚本运行时间（毫秒）"),
+        new(Beep, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Beep, Description: "发出蜂鸣声"),
+        new(Amiibo, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Amiibo, Description: "模拟Amiibo扫描"),
+        new(Arg, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Arg, Description: "读取脚本启动参数"),
+        new(Env, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Env, Description: "读取环境变量"),
+        new(Reboot, BuiltinRoute.Syscall, McuAvailable: true, SyscallId: EcsSyscall.Reboot, Description: "重启设备（当前不实现，静默跳过）"),
+        // APP 由运行时值 __APP__ 发射；没有对应的根作用域函数。
+        new(new FunctionSymbol("APP", [], ScriptType.String), BuiltinRoute.Syscall, McuAvailable: true, IsRuntimeValue: true, SyscallId: EcsSyscall.App),
+        new(OcrConf, BuiltinRoute.Syscall, SyscallId: EcsSyscall.OcrConf, Description: "读取 OCR 置信度"),
+        new(FOpen, BuiltinRoute.Syscall, EcsImageFeatures.File, SyscallId: EcsSyscall.FOpen, Description: "打开文件，返回句柄"),
+        new(FRead, BuiltinRoute.Syscall, EcsImageFeatures.File, McuAvailable: true, SyscallId: EcsSyscall.FRead, Description: "从文件句柄读取内容"),
+        new(FWrite, BuiltinRoute.Syscall, EcsImageFeatures.File, McuAvailable: true, SyscallId: EcsSyscall.FWrite, Description: "向文件句柄写入，返回写入长度"),
+        new(FClose, BuiltinRoute.Syscall, EcsImageFeatures.File, SyscallId: EcsSyscall.FClose, Description: "关闭文件句柄"),
+        new(FEof, BuiltinRoute.Syscall, EcsImageFeatures.File, SyscallId: EcsSyscall.FEof, Description: "文件是否已读到末尾"),
+        new(FileExists, BuiltinRoute.Syscall, EcsImageFeatures.File, SyscallId: EcsSyscall.FileExists, Description: "文件是否存在"),
         // L3 名表原生（准入：能力洞 + std 加速洞；MCU native=NULL → 不可用）
         new(EncodeHole, BuiltinRoute.NativeName),
         new(JqHole, BuiltinRoute.NativeName),
-        new(AudioLoad, BuiltinRoute.NativeName, EcsImageFeatures.Audio),
-        new(AudioScore, BuiltinRoute.NativeName, EcsImageFeatures.Audio),
-        new(AudioUnload, BuiltinRoute.NativeName, EcsImageFeatures.Audio),
-        new(NetLoad, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
-        new(NetOut, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
+        new(AudioLoad, BuiltinRoute.NativeName, EcsImageFeatures.Audio, Description: "从入口脚本旁 audiolabel 加载标签并开始后台识别；按键和 WAIT 期间持续运行；同名重复加载需先 AUDIO_UNLOAD"),
+        new(AudioScore, BuiltinRoute.NativeName, EcsImageFeatures.Audio, Description: "非阻塞读取本次加载以来的累计最高相似度 0～100（INT，百分制向下取整）；首个完整结果前为 0，读取不清零；未加载、断线或后台异常时报错"),
+        new(AudioUnload, BuiltinRoute.NativeName, EcsImageFeatures.Audio, Description: "停止指定标签的后台识别并释放本轮分数；重新 AUDIO_LOAD 开始新一轮；脚本结束、出错或停止也会自动清理"),
+        new(NetLoad, BuiltinRoute.NativeName, EcsImageFeatures.Vision, Description: "加载 ONNX 模型，返回网络句柄"),
+        new(NetOut, BuiltinRoute.NativeName, EcsImageFeatures.Vision, Description: "读取输出张量元素"),
         new(NetImageHole, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
         new(NetRunH, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
         new(NetScale, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
@@ -259,13 +269,12 @@ public static class BuiltinFunctions
         new(DetY, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
         new(DetW, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
         new(DetH, BuiltinRoute.NativeName, EcsImageFeatures.Vision),
-        // stdlib 源码（PRINT→FWRITE；实用工具 std 实现——JQ/ENCODE 打洞、文件便捷件组合）
-        new(Print, BuiltinRoute.StdlibSource, McuAvailable: true),
-        new(StrEncode, BuiltinRoute.StdlibSource),
-        new(Jq, BuiltinRoute.StdlibSource),
-        new(ReadFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File),
-        new(WriteFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File),
-        new(AppendFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File),
+        // stdlib 源码（实用工具 std 实现——JQ/ENCODE 打洞、文件便捷件组合）
+        new(StrEncode, BuiltinRoute.StdlibSource, Description: "将byte数组转换为字符串(可选type: unicode, utf8)"),
+        new(Jq, BuiltinRoute.StdlibSource, Description: "使用JQ查询语法解析JSON字符串并返回结果"),
+        new(ReadFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File, Description: "读取整个文本文件"),
+        new(WriteFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File, Description: "覆盖写入文本文件"),
+        new(AppendFile, BuiltinRoute.StdlibSource, EcsImageFeatures.File, Description: "追加写入文本文件"),
     ];
 
     /// <summary>符号 → 路由（由清单派生，binder/encoder 消费）。</summary>
@@ -293,27 +302,21 @@ public static class BuiltinFunctions
 
     // --- 采集卡能力追踪 ---
 
-    private static readonly HashSet<FunctionSymbol> CaptureRequiringFunctions = [CaptureHole, TesseractHole, RoiHole, TesseractInitHole];
+    private static readonly HashSet<FunctionSymbol> CaptureRequiringFunctions = Manifest
+        .Where(d => d.RequiresCapture).Select(d => d.Symbol).ToHashSet();
     public const string CapturePlaceholder = "__capture__";
     public static bool RequiresCapture(FunctionSymbol fn) => CaptureRequiringFunctions.Contains(fn);
 
-    // --- 注册到 root scope 的函数列表 ---
-
-    private static readonly FunctionSymbol[] All =
-        [Wait, Alert, Rand, Amiibo, Beep, Env, Append, Length, StrConvert, IntConvert, Arg, OcrConf,
-         FOpen, FRead, FWrite, FClose, FEof, FileExists, NetLoad, NetOut,
-         NetRunH, NetScale, NetFree, NetUnload, NetArgMax, NetRows,
-         NetNorm, NetLabels, NetLabel,
-         YoloCount, YoloCls, YoloScore, YoloX1, YoloY1, YoloX2, YoloY2,
-         DetCount, DetX, DetY, DetW, DetH, AudioLoad, AudioScore, AudioUnload];
+    private static readonly FunctionSymbol[] All = Manifest.Where(d => d.InRootScope).Select(d => d.Symbol).ToArray();
+    private static readonly FunctionSymbol[] LibOnlyHoles = Manifest.Where(d => d.LibraryOnly).Select(d => d.Symbol).ToArray();
+    private static readonly Dictionary<string, BuiltinDescriptor> ByName = Manifest.Where(d => d.InRootScope)
+        .ToDictionary(d => d.Symbol.Name, StringComparer.OrdinalIgnoreCase);
 
     internal static IReadOnlyList<FunctionSymbol> GetAll() => All;
-
-    public static bool IsBuiltin(FunctionSymbol fn) => All.Contains(fn);
-
-    // --- lib-only 洞函数列表（注册到 lib-only scope + callable；对用户脚本不可见）---
-
-    private static readonly FunctionSymbol[] LibOnlyHoles =
-        [CaptureHole, TesseractHole, RoiHole, TesseractInitHole, NetImageHole, NetImageFileHole, CtcFoldHole, YoloDecodeHole, DetBoxesHole, EncodeHole, JqHole];
     internal static IReadOnlyList<FunctionSymbol> GetLibOnlyHoles() => LibOnlyHoles;
+    internal static string CanonicalName(string name) => ByName.TryGetValue(name, out var item) ? item.Symbol.Name : name;
+    internal static bool IsReserved(string name) => ByName.ContainsKey(name);
+    internal static bool AcceptsBareText(string name) => ByName.TryGetValue(name, out var item) && item.AcceptsBareText;
+    internal static bool CanOmitArguments(string name) => ByName.TryGetValue(name, out var item) && item.Symbol.Parameters.All(p => p.HasDefaultValue);
+    public static bool IsBuiltin(FunctionSymbol fn) => ByName.TryGetValue(fn.Name, out var item) && item.Symbol.Equals(fn);
 }

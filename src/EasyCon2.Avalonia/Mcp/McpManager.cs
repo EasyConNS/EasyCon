@@ -1,8 +1,6 @@
 using EasyCon.Core.Config;
 using EasyCon.Core.LLM.Mcp;
 using EasyCon.Core.Services;
-using ModelContextProtocol.Client;
-using ModelContextProtocol.Protocol;
 
 namespace EasyCon2.Avalonia.Mcp;
 
@@ -207,64 +205,5 @@ public sealed class McpManager : IMcpManager
             || old.Command != @new.Command
             || !old.Args.SequenceEqual(@new.Args)
             || !old.Env.SequenceEqual(@new.Env);
-    }
-}
-
-/// <summary>
-/// 生产环境的 MCP 会话工厂，使用 SDK 的 McpClient.CreateAsync。
-/// </summary>
-internal sealed class McpSessionFactory : IMcpSessionFactory
-{
-    public async Task<IMcpSession> CreateAsync(
-        McpTransport transport,
-        string command,
-        IReadOnlyList<string> args,
-        IReadOnlyDictionary<string, string> env,
-        CancellationToken ct)
-    {
-        if (transport != McpTransport.Stdio)
-            throw new NotSupportedException($"暂不支持传输类型: {transport}");
-
-        var customTransport = new CustomStdioClientTransport(command, args.ToList(), env.ToDictionary(kv => kv.Key, kv => kv.Value));
-        try
-        {
-            var client = await McpClient.CreateAsync(customTransport, cancellationToken: ct);
-            return new McpSessionWrapper(client);
-        }
-        catch
-        {
-            // 握手失败时 ConnectAsync 已经启动了子进程；不释放它就成了孤儿进程
-            await customTransport.DisposeLastTransportAsync();
-            throw;
-        }
-    }
-}
-
-/// <summary>
-/// 将 SDK 的 McpClient 包装为 IMcpSession。
-/// </summary>
-internal sealed class McpSessionWrapper(McpClient client) : IMcpSession
-{
-    public ValueTask<IList<McpClientTool>> ListToolsAsync(CancellationToken ct)
-        => client.ListToolsAsync(cancellationToken: ct);
-
-    public ValueTask<CallToolResult> CallToolAsync(string toolName, IReadOnlyDictionary<string, object?> args, CancellationToken ct)
-        => client.CallToolAsync(toolName, args, cancellationToken: ct);
-
-    public ValueTask<IList<McpClientResource>> ListResourcesAsync(CancellationToken ct)
-        => client.ListResourcesAsync(cancellationToken: ct);
-
-    public ValueTask<ReadResourceResult> ReadResourceAsync(string uri, CancellationToken ct)
-        => client.ReadResourceAsync(uri, cancellationToken: ct);
-
-    public ValueTask<IList<McpClientPrompt>> ListPromptsAsync(CancellationToken ct)
-        => client.ListPromptsAsync(cancellationToken: ct);
-
-    public ValueTask<GetPromptResult> GetPromptAsync(string promptName, IReadOnlyDictionary<string, object?>? args, CancellationToken ct)
-        => client.GetPromptAsync(promptName, args, cancellationToken: ct);
-
-    public async ValueTask DisposeAsync()
-    {
-        await client.DisposeAsync();
     }
 }

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>音频采集、标签仓库与匹配模板（原 EasyCon.Capture/Audio）</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EasyCon.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="NAudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
+</Project>

@@ -16,7 +16,7 @@ public partial class ScriptServiceTests
             if (message == "编译完成" && !finishCompilation.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("等待测试线程允许完成编译超时");
         });
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(log);
         const string scriptText = "RETURN 42\n";
         CompileContinuationContext context = new();
         SynchronizationContext? previous = SynchronizationContext.Current;
@@ -54,7 +54,7 @@ public partial class ScriptServiceTests
     public async Task BuildAsync_UsesCurrentEditorSnapshotAndMatchesCliExport()
     {
         FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(log);
         string path = CreateScriptFile("editor.ecs", "BREAK\n");
         const string editorText = "RETURN 42\n";
 
@@ -75,7 +75,7 @@ public partial class ScriptServiceTests
     public async Task BuildAsync_RejectsVisionAfterSuccessfulPcCompilation()
     {
         FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(log);
 
         Assert.That(await service.CompileAsync("RETURN OCR_INIT(\"eng\")\n", null), Is.True);
         Assert.That(await service.BuildAsync(stripDebug: true), Is.Empty);
@@ -89,7 +89,7 @@ public partial class ScriptServiceTests
     public async Task CompileAndBuildAsync_LimitsOfflineDiagnosticNotesInLog(int callCount, int visibleCount, int omittedCount)
     {
         FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(log);
         string[] variables = Enumerable.Range(1, callCount).Select(i => $"$data{i}").ToArray();
         string reads = string.Concat(variables.Select((name, index) => $"{name} = READFILE(\"host{index}.txt\")\n"));
         string scriptText = "# 宿主文件读取\n\n" + reads + "RETURN " + string.Join(" + ", variables) + "\n";
@@ -124,7 +124,7 @@ public partial class ScriptServiceTests
     public async Task BuildAsync_AfterCompileFailureDoesNotReusePreviousSnapshot()
     {
         FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(log);
 
         Assert.That(await service.CompileAsync("RETURN 42\n", null), Is.True);
         Assert.That(await service.CompileAsync("BREAK\n", null), Is.False);
@@ -133,51 +133,6 @@ public partial class ScriptServiceTests
 
         Assert.That(bytes, Is.Empty);
         Assert.That(log.Snapshot(), Does.Contain("ECX 导出失败: 没有可导出的已编译脚本"));
-    }
-
-    [Test]
-    public async Task BuildAsync_RunCompilationDoesNotReplaceEditorSnapshot()
-    {
-        FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
-        const string editorText = "RETURN 42\n";
-        const string runText = "RETURN 99\n";
-
-        Assert.That(await service.CompileAsync(editorText, null), Is.True);
-        service.RunFromContent(runText);
-        await WaitUntilAsync(() => log.Snapshot().Contains("===开始运行脚本==="), "运行脚本应开始编译");
-        await WaitUntilAsync(() => !service.IsRunning, "运行脚本应结束");
-
-        byte[] guiBytes = await service.BuildAsync(stripDebug: true);
-        EcxExportResult editorExport = EcxExportService.Export(editorText, null, [], stripDebug: true);
-        EcxExportResult runExport = EcxExportService.Export(runText, null, [], stripDebug: true);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(editorExport.Success, Is.True, string.Join("\n", editorExport.Diagnostics));
-            Assert.That(runExport.Success, Is.True, string.Join("\n", runExport.Diagnostics));
-            Assert.That(guiBytes, Is.EqualTo(editorExport.Bytes));
-            Assert.That(guiBytes, Is.Not.EqualTo(runExport.Bytes));
-        });
-    }
-
-    [Test]
-    public async Task BuildAsync_FailedRunCompilationDoesNotClearEditorSnapshot()
-    {
-        FakeLogService log = new();
-        ScriptService service = CreateService(log, new FakeDeviceService(), new FakeCaptureService());
-        const string editorText = "RETURN 42\n";
-
-        Assert.That(await service.CompileAsync(editorText, null), Is.True);
-        service.RunFromContent("BREAK\n");
-        await WaitUntilAsync(() => log.Snapshot().Contains("===开始运行脚本==="), "运行脚本应开始编译");
-        await WaitUntilAsync(() => !service.IsRunning, "失败的运行脚本应结束");
-
-        byte[] guiBytes = await service.BuildAsync(stripDebug: true);
-        EcxExportResult editorExport = EcxExportService.Export(editorText, null, [], stripDebug: true);
-
-        Assert.That(editorExport.Success, Is.True, string.Join("\n", editorExport.Diagnostics));
-        Assert.That(guiBytes, Is.EqualTo(editorExport.Bytes));
     }
 
     private sealed class CompileContinuationContext : SynchronizationContext

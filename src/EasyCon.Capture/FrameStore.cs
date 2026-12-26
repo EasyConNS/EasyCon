@@ -43,7 +43,7 @@ public sealed class FrameStore
     /// <summary>累计发布帧数（单调递增，供「等待新帧」与慢感知 everyFrames 判定）。</summary>
     public long FrameCount => Interlocked.Read(ref _frameCount);
 
-    public void Publish(Mat mat) => Publish(mat, FrameMetadata.FromImage(mat));
+    public void Publish(Mat mat) => Publish(mat, FrameMetadataFactory.FromImage(mat));
 
     public void Publish(Mat mat, FrameMetadata metadata)
     {

@@ -78,6 +78,7 @@
 			<Word>WAIT</Word>
 			<Word>AMIIBO</Word>
 			<Word>BEEP</Word>
+			<Word>REBOOT</Word>
 		</Keywords>
 
 		<Keywords color="GamePadKey">

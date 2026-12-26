@@ -12,7 +12,7 @@
  * 参考桩行为（MCU 功能范围约束，与桌面参考宿主 C# EcxHost 的差异即能力差异）：
  *   FWRITE：S-14 行断协议；stdout 通道 = --print 开（单片机构建缺省关，静默仍返 len）；
  *           文件句柄（>2）→ -1。FREAD：stdin/文件均无 → 空串。
- *   ALERT/BEEP/AMIIBO：no-op（AMIIBO n>9 静默，S-13）。TIME：恒 0。
+ *   ALERT/BEEP/AMIIBO/REBOOT：no-op（AMIIBO n>9 静默，S-13）。TIME：恒 0。
  *   ARG：harness args。ENV：getenv。APP：无 app_dir → 空串。
  *   OCR_CONF / 文件族打开类：未实现 → ECS_ERR_NOSUCHNATIVE。
  * 特征位：feats = ECS_FEAT_FILE（桩覆盖文件族 syscall 的"静默/默认值"行为）。
@@ -93,6 +93,14 @@ static void ret_str_ascii(ecs_value *ret, const char *s)
     ecs_vm_ret_str(g_vm, ret, buf, n);
 }
 
+static void write_output(const uint16_t *u, int32_t len)
+{
+    int ends_break = len > 0 && u && u[len - 1] == (uint16_t)'\\';
+    if (g_print_channel)
+        print_utf16(u, ends_break ? len - 1 : len, !g_pending_break);
+    g_pending_break = ends_break;
+}
+
 static int h_syscall(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_value *ret)
 {
     (void)ud;
@@ -101,6 +109,17 @@ static int h_syscall(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_v
 
     switch (id)
     {
+        case ECS_SYSCALL_RAND:
+            ret->tag = ECS_INT;
+            ret->i32 = 0;   /* 参考桩无随机源 */
+            return 0;
+        case ECS_SYSCALL_PRINT:
+        {
+            const uint16_t *u = NULL;
+            int32_t len = ecs_vm_arg_str(g_vm, args[0], &u);
+            write_output(u, len);
+            return 0;
+        }
         case ECS_SYSCALL_FWRITE:
         {
             /* S-14：句柄 1=stdout 行断协议；0=no-op 返 len；2=print(newline)；>2=文件族 → -1
@@ -110,11 +129,7 @@ static int h_syscall(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_v
             int32_t len = ecs_vm_arg_str(g_vm, args[1], &u);
             if (handle == 1)
             {
-                int ends_break = len > 0 && u && u[len - 1] == (uint16_t)'\\';
-                int32_t out_len = ends_break ? len - 1 : len;
-                if (g_print_channel)
-                    print_utf16(u, out_len, !g_pending_break);
-                g_pending_break = ends_break;
+                write_output(u, len);
                 ret->tag = ECS_INT;
                 ret->i32 = len;
                 return 0;
@@ -167,6 +182,8 @@ static int h_syscall(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_v
             return 0;
         case ECS_SYSCALL_BEEP:
             return 0;   /* no-op（静默忽略） */
+        case ECS_SYSCALL_REBOOT:
+            return 0;   /* 当前不实现：静默跳过 */
         case ECS_SYSCALL_AMIIBO:
             if (args[0].i32 >= 0 && args[0].i32 <= 19)   /* S-13：槽位 0–19，越界静默 */
                 trace_event("AMIIBO %d", (int)args[0].i32);
@@ -175,9 +192,6 @@ static int h_syscall(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_v
         case ECS_SYSCALL_FOPEN:
         case ECS_SYSCALL_FCLOSE:
         case ECS_SYSCALL_FEOF:
-        case ECS_SYSCALL_READFILE:
-        case ECS_SYSCALL_WRITEFILE:
-        case ECS_SYSCALL_APPENDFILE:
         case ECS_SYSCALL_FILE_EXISTS:
             return 1;   /* 未实现 → ECS_ERR_NOSUCHNATIVE */
         default:
@@ -189,7 +203,7 @@ static int sigint_seen = 0;
 
 static int vm_cancel_requested(void) { return sigint_seen; }
 
-/* 错误码符号名（ZeroAllocVm.md §5：池耗尽等须以可归因的符号名呈现） */
+/* 错误码符号名（docs/VM2.md §6.3：池耗尽等须以可归因的符号名呈现） */
 static const char *err_name(int rc)
 {
     switch (rc)

@@ -6,6 +6,7 @@ using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Services;
 using System;
 using System.Collections.ObjectModel;
+using System.Threading;
 using System.Windows.Input;
 
 namespace EasyCon2.Avalonia.Connection;
@@ -18,6 +19,7 @@ public partial class CaptureConnectionViewModel : ObservableObject
     private readonly ICaptureService _captureService;
     private readonly ILogService _logService;
     private readonly IUiDispatcher _ui;
+    private int _sourceRefreshVersion;
 
     [ObservableProperty]
     private ObservableCollection<string> _captureSourceOptions = new();
@@ -50,15 +52,15 @@ public partial class CaptureConnectionViewModel : ObservableObject
     private string _captureSourceButtonText = L10nBridge.T("Text.Btn.ConnectCapture");
 
     [ObservableProperty]
-    private ObservableCollection<string> _captureTypeOptions = new(CaptureSourceCatalog.GetBackendOptions());
+    private ObservableCollection<string> _captureTypeOptions = new(CaptureBackends.GetBackendOptions());
 
     [ObservableProperty]
     private string _selectedCaptureType = "ANY";
 
     partial void OnSelectedCaptureTypeChanged(string value)
     {
-        _captureService.CaptureType = CaptureSourceCatalog.NormalizeBackendName(value);
-        RefreshCaptureSources();
+        _captureService.CaptureType = CaptureBackends.NormalizeBackendName(value);
+        _ = RefreshCaptureSourcesAsync();
         CaptureTypeChanged?.Invoke();
     }
 
@@ -85,7 +87,7 @@ public partial class CaptureConnectionViewModel : ObservableObject
     }
 
     public ICommand ConnectCaptureSourceCommand { get; }
-    public ICommand RefreshCaptureSourcesCommand { get; }
+    public IAsyncRelayCommand RefreshCaptureSourcesCommand { get; }
 
     public CaptureConnectionViewModel(ICaptureService captureService, ILogService logService, IUiDispatcher uiDispatcher)
     {
@@ -94,22 +96,27 @@ public partial class CaptureConnectionViewModel : ObservableObject
         _ui = uiDispatcher;
 
         ConnectCaptureSourceCommand = new AsyncRelayCommand(ConnectCaptureSource);
-        RefreshCaptureSourcesCommand = new RelayCommand(RefreshCaptureSources);
+        RefreshCaptureSourcesCommand = new AsyncRelayCommand(RefreshCaptureSourcesAsync);
 
-        RefreshCaptureSources();
+        _ = RefreshCaptureSourcesAsync();
 
-        // 订阅视频源外部断开事件
-        _captureService.ConnectionLost += () =>
+        // 订阅视频源外部断开事件（事件可能在 SSE/后台线程触发，必须回到 UI 线程改 ObservableProperty，
+        // 否则 Classes.connected/disconnected 绑定跨线程更新视觉属性会失效，状态栏/卡片颜色不切换）
+        _captureService.ConnectionLost += () => _ui.Post(() =>
         {
             if (!IsCaptureSourceConnected) return;
             IsCaptureSourceConnected = false;
             SetCaptureStatus("Text.Status.Disconnected");
             CaptureSourceButtonText = L10nBridge.T("Text.Btn.ConnectCapture");
-        };
+        });
 
-        // 连接状态可能被外部改变（Flow/agent 经设备桥连接）：以服务真实状态同步面板，
-        // 保证「画布/agent 连接成功 = GUI 面板显示已连接」
-        _captureService.ConnectionStateChanged += () => _ui.Post(SyncFromService);
+        // 连接状态可能被外部改变（Flow/agent 经设备桥连接，或后台服务刚就绪）：
+        // 以服务真实状态同步面板，并重新枚举视频源（启动时服务未就绪，列表需在就绪后填充）。
+        _captureService.ConnectionStateChanged += () => _ui.Post(() =>
+        {
+            SyncFromService();
+            _ = RefreshCaptureSourcesAsync();
+        });
     }
 
     /// <summary>以 <see cref="ICaptureService.IsConnected"/> 为唯一事实源刷新面板状态。</summary>
@@ -147,17 +154,16 @@ public partial class CaptureConnectionViewModel : ObservableObject
                 {
                     _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.DisconnectCaptureError"), ex.Message));
                 }
-                IsCaptureSourceConnected = false;
-                SetCaptureStatus("Text.Status.NotConnected");
-                CaptureSourceButtonText = L10nBridge.T("Text.Btn.ConnectCapture");
-                _logService.AddLog(L10nBridge.T("Text.Msg.CaptureDisconnected"));
+                // 以服务端真实状态为唯一事实源回显：成功断开→未连接；若仍在停止(409)服务端快照仍连接，
+                // 则保持连接态，避免乐观置 false 后又被快照翻回造成颜色与状态不一致。
+                SyncFromService();
                 return;
             }
 
             IsConnectingCaptureSource = true;
             SetCaptureStatus("Text.Status.Connecting");
             var sourceName = SelectedCaptureSource ?? "";
-            _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.OpenCapturePrepare"), sourceName));
+            // 连接/断开日志由服务端经 SSE 统一记录（成功/失败/已断开/正在停止），此处只更新 UI 状态，不重复写日志。
 
             try
             {
@@ -171,14 +177,12 @@ public partial class CaptureConnectionViewModel : ObservableObject
                         IsCaptureSourceConnected = true;
                         SetCaptureStatus("Text.Status.Connected");
                         CaptureSourceButtonText = L10nBridge.T("Text.Btn.DisconnectCapture");
-                        _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.CaptureOk"), sourceName));
 
                         CaptureConnected?.Invoke();
                     }
                     else
                     {
                         SetCaptureStatus("Text.Status.ConnectFailed");
-                        _logService.AddLog(L10nBridge.T("Text.Msg.CaptureOpenFail"));
                     }
                 });
             }
@@ -194,15 +198,24 @@ public partial class CaptureConnectionViewModel : ObservableObject
         }
     }
 
-    private void RefreshCaptureSources()
+    public async Task RefreshCaptureSourcesAsync()
     {
-        var captureSources = _captureService.GetAvailableSources();
+        // 后台枚举避免阻塞 UI；server 未就绪时服务返回空列表，就绪后会再次触发刷新。
+        int version = Interlocked.Increment(ref _sourceRefreshVersion);
+        string[] captureSources = await Task.Run(_captureService.GetAvailableSources).ConfigureAwait(false);
+        await _ui.InvokeAsync(() =>
+        {
+            if (version != Volatile.Read(ref _sourceRefreshVersion)) return;
+            ApplyCaptureSources(captureSources);
+        }).ConfigureAwait(false);
+    }
+
+    private void ApplyCaptureSources(string[] captureSources)
+    {
         _availableSources = [.. captureSources];
-        var oldSelected = SelectedCaptureSource;
         CaptureSourceOptions = new ObservableCollection<string>(captureSources);
-        // 保留待应用选择；来源消失也不自动改选第一路。
-        if (oldSelected != null && !CaptureSourceOptions.Contains(oldSelected)) CaptureSourceOptions.Add(oldSelected);
-        SelectedCaptureSource = oldSelected;
-        OnSelectedCaptureSourceChanged(oldSelected);
+        // 下拉框只反映服务端实际枚举结果：无来源时为空，有来源时默认第一路。
+        SelectedCaptureSource = captureSources.Length > 0 ? captureSources[0] : null;
+        OnSelectedCaptureSourceChanged(SelectedCaptureSource);
     }
 }

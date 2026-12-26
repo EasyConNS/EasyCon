@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\EasyCon.SDLInput\EasyCon.SDLInput.csproj" />
+    <ProjectReference Include="..\..\src\EasyCon.Core\EasyCon.Core.csproj" />
+    <ProjectReference Include="..\..\src\EasyCon.Device\EasyCon.Device.csproj" />
   </ItemGroup>
 
 </Project>

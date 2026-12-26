@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 
 from PySide6 import QtWidgets
@@ -47,9 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         window.log(f"[后端] 连接失败：{exc}")
         QtWidgets.QMessageBox.warning(
             window, "后端未就绪",
-            f"{exc}\n\n启动后端之一：\n"
-            "  1) dotnet run --project src/EasyCon2.CLI -- serve --port 19391\n"
-            f"  2) 启动 EasyCon GUI（内嵌服务，默认 19391；端口 {os.environ.get('EC_FLOW_PORT', '19391')}）\n\n"
+            f"{exc}\n\n当前版本未启动 Flow 后端（flow 开发暂停）："
+            "CLI 不注册 serve，GUI 也不启动内嵌服务。\n"
+            "可用 `uv run easycon-flow --self-test` 做离线自检；"
             "界面已打开，修复后点“重载节点目录”即可。")
 
     window.show()

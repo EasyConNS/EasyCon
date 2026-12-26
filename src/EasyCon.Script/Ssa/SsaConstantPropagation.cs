@@ -111,12 +111,6 @@ static class SsaConstantPropagation
         // meet 所有可执行边上的入参
         var result = LatticeValue.Top();
         bool hasIncoming = false;
-        var _tracePhi = Environment.GetEnvironmentVariable("ECX_PHI_TRACE") == "1" && true;
-        if (_tracePhi && block.Predecessors.Count > 1)
-        {
-            var ex = string.Join(",", block.Predecessors.Select(p => executableEdges.Contains((p, block)) ? $"{p.Id}✓" : $"{p.Id}✗"));
-            Console.Error.WriteLine($"[phi-eval] v{phi.Id} b{block.Id} preds=[{ex}] arms=[{string.Join(",", phi.ExtraArgs?.Select(a => $"v{a.Id}") ?? [])}]");
-        }
 
         if (phi.ExtraArgs != null)
         {
@@ -137,12 +131,6 @@ static class SsaConstantPropagation
         if (!hasIncoming)
             return;
 
-        if (_tracePhi)
-        {
-            var armLatts = string.Join(",", (phi.ExtraArgs ?? new List<SsaValue>()).Select(a =>
-                lattice.TryGetValue(a, out var al) ? $"v{a.Id}:{al.Tag}{(al.Tag == LatticeTag.Const ? $"({al.Value.GetInt()})" : "")}" : $"v{a.Id}:无"));
-            Console.Error.WriteLine($"[phi-eval] v{phi.Id} 结果={result.Tag}{(result.Tag == LatticeTag.Const ? $"({result.Value.GetInt()})" : "")} 臂lattice=[{armLatts}]");
-        }
         UpdateLattice(phi, result, lattice, ssaWorklist, useMap);
     }
 
@@ -171,7 +159,6 @@ static class SsaConstantPropagation
             or SsaOp.StoreLocal or SsaOp.StoreGlobal
             or SsaOp.StoreField or SsaOp.StoreIndex or SsaOp.StoreFieldIndex
             or SsaOp.Return or SsaOp.Nop
-            or SsaOp.Rand
             or SsaOp.RuntimeValue or SsaOp.ImageLabel
             or SsaOp.LoadIndex or SsaOp.LoadField or SsaOp.LoadFieldIndex
             or SsaOp.Slice or SsaOp.Contains

@@ -2,7 +2,7 @@ namespace EasyCon.Script.Bytecode;
 
 /// <summary>
 /// 指令流线性扫描器（回调式，链接器各分析/重写 pass 共享）。
-/// 扫描对象是解码形态 <see cref="EcsInstruction"/>——单流化（docs/SingleStreamFormat.md §2）后
+/// 扫描对象是解码形态 <see cref="EcsInstruction"/>——单流化（docs/VM2.md §3.1）后
 /// 不再有「按 ExtWords 步进猜字长」的字流扫描：EXT 数据字是指令内字段，天然不被误读为指令
 ///（历史 F4 缺陷形态随双流一起消失）。重写型 pass 经返回的新指令原地替换。
 /// </summary>

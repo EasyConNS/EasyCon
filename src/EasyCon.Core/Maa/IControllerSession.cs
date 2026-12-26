@@ -11,7 +11,7 @@ public enum InputCompletion { Accepted, Written, Acknowledged }
 public enum CleanupStatus { NotRequired, Written, ReleaseUnconfirmed }
 
 /// <summary>宿主设备端口；协议对象仅存在于 Maa 回调内部。</summary>
-public interface IControllerSession : IReporter, IDisposable
+public interface IControllerSession : IReporter, IManualInputSink, IDisposable
 {
     bool InputConnected { get; }
     bool SupportsLegacyCommands => true;
@@ -53,9 +53,4 @@ public interface IControllerSession : IReporter, IDisposable
     void StopRecord();
     void PauseRecord();
     string GetRecordScript();
-}
-
-public sealed class ControllerOperationException(string errorCode, string message) : InvalidOperationException(message)
-{
-    public string ErrorCode { get; } = errorCode;
 }

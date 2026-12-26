@@ -217,9 +217,6 @@ public static partial class BytecodeEncoder
                             EmitIabc(EcsOpcode.WaitV, Slot(dur), 0, 0);
                         break;
                     }
-                case SsaOp.Rand:
-                    EmitIabc(EcsOpcode.Rand, Slot(v), Slot(v.Arg0!), 0);
-                    break;
                 case SsaOp.ImageLabel:
                     {
                         var name = ((RuntimeValueNameSymbol)v.Aux!).Name;

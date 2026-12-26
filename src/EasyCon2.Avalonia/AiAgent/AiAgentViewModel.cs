@@ -5,15 +5,12 @@ using EasyCon.Core.LLM;
 using EasyCon.Core.LLM.Agent;
 using EasyCon.Core.LLM.Agent.Skills;
 using EasyCon.Core.LLM.Agent.Tools;
-using EasyCon.Core.LLM.Agent.Tools;
 using EasyCon.Core.LLM.Messages;
 using EasyCon.Core.LLM.Models;
 using EasyCon.Core.LLM.Skills;
 using EasyCon.Core.LLM.Tools;
-using EasyCon.Core.LLM.Tools;
 using EasyCon2.Avalonia.AiAgent.Tools;
 using EasyCon2.Avalonia.Mcp;
-using EasyCon2.Avalonia.Services;
 using EasyCon2.Avalonia.Services;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
@@ -115,7 +112,13 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
 
     public AiAgentViewModel(IToolCallService? toolCallService) : this(toolCallService, null) { }
 
-    public AiAgentViewModel(IToolCallService? toolCallService, IMcpManager? mcpManager, IUiDispatcher? uiDispatcher = null, Action<string>? diagLog = null)
+    public AiAgentViewModel(
+        IToolCallService? toolCallService,
+        IMcpManager? mcpManager,
+        IUiDispatcher? uiDispatcher = null,
+        Action<string>? diagLog = null,
+        EcsFragmentExecutor? evalExecutor = null,
+        FrameModelEncoder? encodeForModel = null)
     {
         _toolCallService = toolCallService;
         _mcpManager = mcpManager;
@@ -129,7 +132,9 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
                 run: toolCallService,
                 workspace: toolCallService,
                 observability: toolCallService,
-                device: toolCallService);
+                device: toolCallService,
+                evalExecutor: evalExecutor ?? DefaultEvalExecutor,
+                encodeForModel: encodeForModel ?? ModelFrameEncoding.EncodeForModel);
             WorkspaceFileTools.RegisterAll(_tools,
                 new WorkspaceRoot(() => _toolCallService?.GetProjectDirectory()));
             InitializeSkills();
@@ -146,6 +151,11 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
             _mcpManager.ToolsChanged += OnMcpToolsChanged;
     }
 
+    private static Task<ToolResult> DefaultEvalExecutor(
+        string code, EasyCon.Core.Capabilities.ICaptureSource? capture,
+        EasyCon.Core.Capabilities.IOcrService? ocr, CancellationToken ct)
+        => Task.FromResult(ToolResult.Error("[错误] 未连接 server，无法执行 eval_ecs"));
+
     private void OnModelsConfigChanged()
     {
         // RefreshModels 已内部清除 ChatClient 缓存并重载 AllModels。
@@ -153,13 +163,12 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 加载内置/用户/项目级技能并注册元工具（list_skills / read_skill）。
-    /// 加载失败时降级为无技能模式（回退到 Orchestrator 的硬编码 prompt）。
+    /// 注册技能元工具（list_skills / read_skill / execute_skill）。
+    /// 技能本身的加载延迟到首次打开 AI Agent 面板时进行（见 <see cref="OnIsOpenChanged"/>），
+    /// 避免启动时扫描文件系统；此处仅注册引用空注册中心的元工具。
     /// </summary>
     private void InitializeSkills()
     {
-        ReloadSkills();
-
         // 元工具始终注册（即使无技能，list_skills 也能给出"无技能"的明确反馈）
         _tools.Register(new ListSkillsTool(_skills));
         _tools.Register(new ReadSkillTool(_skills));
@@ -197,8 +206,7 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
             SkillLoader.LoadToRegistry(_skills, paths);
 
             _diagLog?.Invoke(
-                $"[AiAgent] 技能加载完成: 共 {_skills.All.Count} 个技能, " +
-                $"搜索路径: [{string.Join(", ", paths)}]");
+                $"[AiAgent] 技能加载完成: 共 {_skills.All.Count} 个技能");
         }
         catch (Exception ex)
         {
@@ -232,7 +240,7 @@ public partial class AiAgentViewModel : ObservableObject, IDisposable
         {
             _initialized = true;
             RefreshModels();
-            // 首次打开时重新加载技能（确保用户技能目录变更后能被感知）
+            // 首次打开时加载技能（启动时已跳过，此处为首次加载）
             ReloadSkills();
             // 首次打开时初始化 MCP 连接（fire-and-forget，不阻塞 UI）。
             if (_mcpManager is not null)

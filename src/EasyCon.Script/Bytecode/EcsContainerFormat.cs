@@ -9,7 +9,7 @@ namespace EasyCon.Script.Bytecode;
 /// （<see cref="WriteModule"/>）。同一纪律：定长 36B 头 + 自计数表依序排列 + 头内全量 CRC；
 /// 无逐段框架——格式演进 = 版本断代 + 全量重编（旧产物经魔数不符自然失效）。
 /// 指令流经 <see cref="InstructionCodec"/> 投影为 v3 定长字节流。
-/// 容量上限不是格式字段；产物只携带关于自身静态极值的事实（ZeroAllocVm.md §4.1）。
+/// 容量上限不是格式字段；产物只携带关于自身静态极值的事实（docs/VM2.md §5 头部静态极值）。
 /// </summary>
 public static class EcsContainer
 {
@@ -92,19 +92,7 @@ public static class EcsContainer
                 var lines = new MemoryStream();
                 using (var lw = new BinaryWriter(lines, Encoding.UTF8, leaveOpen: true))
                 {
-                    lw.Write(image.Functions.Count);
-                    for (int i = 0; i < image.Functions.Count; i++)
-                    {
-                        var offs = InstructionLayout(image.Functions[i].Instructions);
-                        var table = image.Functions[i].LineTable;
-                        lw.Write(table.Count / 2);
-                        for (int k = 0; k < table.Count; k += 2)
-                        {
-                            int idx = table[k];
-                            lw.Write(idx >= 0 && idx < offs.Length ? offs[idx] : 0);
-                            lw.Write(table[k + 1]);
-                        }
-                    }
+                    WriteLineTable(lw, image.Functions);
                 }
                 var lineBytes = lines.ToArray();
                 dw.Write(lineBytes.Length);
@@ -190,19 +178,7 @@ public static class EcsContainer
         var lines = new MemoryStream();
         using (var lw = new BinaryWriter(lines, Encoding.UTF8, leaveOpen: true))
         {
-            lw.Write(module.Functions.Count);
-            for (int i = 0; i < module.Functions.Count; i++)
-            {
-                var offs = InstructionLayout(module.Functions[i].Instructions);
-                var table = module.Functions[i].LineTable;
-                lw.Write(table.Count / 2);
-                for (int k = 0; k < table.Count; k += 2)
-                {
-                    int idx = table[k];
-                    lw.Write(idx >= 0 && idx < offs.Length ? offs[idx] : 0);
-                    lw.Write(table[k + 1]);
-                }
-            }
+            WriteLineTable(lw, module.Functions);
         }
         var lineBytes = lines.ToArray();
 
@@ -294,6 +270,24 @@ public static class EcsContainer
         return bytes;
     }
 
+    /// <summary>写入行号表：函数数 + 每个函数的 (count/2, (offset,line) 对)。</summary>
+    static void WriteLineTable(BinaryWriter lw, IReadOnlyList<EcsFunction> functions)
+    {
+        lw.Write(functions.Count);
+        for (int i = 0; i < functions.Count; i++)
+        {
+            var offs = InstructionLayout(functions[i].Instructions);
+            var table = functions[i].LineTable;
+            lw.Write(table.Count / 2);
+            for (int k = 0; k < table.Count; k += 2)
+            {
+                int idx = table[k];
+                lw.Write(idx >= 0 && idx < offs.Length ? offs[idx] : 0);
+                lw.Write(table[k + 1]);
+            }
+        }
+    }
+
     /// <summary>SEC_LINES 投影所需的指令字节布局（v3 定长：尺寸只依赖操作码，一遍即得）。</summary>
     static int[] InstructionLayout(IReadOnlyList<EcsInstruction> instructions)
     {
@@ -309,7 +303,7 @@ public static class EcsContainer
         return offsets;
     }
 
-    /// <summary>程序静态极值（ZeroAllocVm.md §4.1）：只记录关于自身的事实，不做容量判定。</summary>
+    /// <summary>程序静态极值（docs/VM2.md §5 头部静态极值）：只记录关于自身的事实，不做容量判定。</summary>
     public readonly record struct StaticExtremes(int MaxLiteralStringUnits, int MaxLiteralArrayElems, int MaxStructSlots);
 
     public static StaticExtremes ComputeStaticExtremes(List<EcsFunction> functions, List<EcsConst> consts,
@@ -335,6 +329,13 @@ public static class EcsContainer
 
     // ============ 读取 ============
 
+    private static void CheckAbi(byte[] bytes)
+    {
+        int abi = BitConverter.ToUInt16(bytes, 6);
+        if (abi != EcsSyscall.AbiRevision)
+            throw Err($"ABI {abi} 不受支持，请重新编译脚本", null);
+    }
+
     public static EcxImage ReadImage(byte[] bytes)
     {
         if (bytes.Length < 36 || BitConverter.ToUInt32(bytes, 0) != FlatMagic)
@@ -342,7 +343,7 @@ public static class EcsContainer
         int format = BitConverter.ToUInt16(bytes, 4);
         if (format != FlatFormat)
             throw Err($"ECX1 format {format} 不受支持", null);
-        int abi = BitConverter.ToUInt16(bytes, 6);
+        CheckAbi(bytes);
         ushort feats = BitConverter.ToUInt16(bytes, 8);
         int entry = BitConverter.ToUInt16(bytes, 10);
         byte flagsB = bytes[12];
@@ -503,6 +504,7 @@ public static class EcsContainer
         int format = BitConverter.ToUInt16(bytes, 4);
         if (format != ModuleFlatFormat)
             throw Err($"ECM1 format {format} 不受支持", null);
+        CheckAbi(bytes);
 
         // CRC 校验（字段清零后全量）
         var savedCrc = BitConverter.ToUInt32(bytes, 32);

@@ -88,7 +88,7 @@ public static class ILExtLeg
 
         try
         {
-            using var range = new Mat(ss, self._round);
+            using var range = new Mat(ss, self.RoundRect());
 
             List<Point> result = new();
             if (self.searchMethod == SearchMethod.TesserDetect)

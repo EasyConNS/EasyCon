@@ -15,9 +15,6 @@ public sealed class KeyMappingStore
         _saver = saver;
     }
 
-    /// <summary>进程内单例：真实磁盘 IO + 保存时广播变更。</summary>
-    public static KeyMappingStore Instance { get; } = new(SdlKeyMappingDefaults.LoadFromDiskOrDefaults, ConfigManager.SaveKeyMapping);
-
     /// <summary>当前生效的映射（内存缓存，首次访问加载一次）。</summary>
     public KeyMappingConfig Current => _current ??= _loader();
 

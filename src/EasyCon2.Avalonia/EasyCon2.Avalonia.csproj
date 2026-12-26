@@ -22,10 +22,13 @@
     <AvaloniaResource Include="VPad\Resources\*.png" />
     <AvaloniaResource Include="QQ\Resources\Guide\**" />
     <EmbeddedResource Include="Resources\Scripts\*.xshd" />
+    <EmbeddedResource Include="Resources\Docs\scriptdoc.txt" />
+    <EmbeddedResource Include="Resources\Amiibo\Amiibo.json" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\EasyCon2.UI.Common\EasyCon2.UI.Common.csproj" />
+      <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+      <ProjectReference Include="..\EasyCon.Configuration\EasyCon.Configuration.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -40,15 +43,16 @@
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <!-- 吸收 EasyCon2.Avalonia.Core 后承接的包 -->
     <PackageReference Include="OmniSharp.Extensions.LanguageClient" />
-    <PackageReference Include="ModelContextProtocol.Core" />
-    <PackageReference Include="Serilog" />
-    <PackageReference Include="Serilog.Sinks.File" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\EasyCon.Core\EasyCon.Core.csproj" />
     <ProjectReference Include="..\EasyCon.Lsp\EasyCon.Lsp.csproj" />
     <ProjectReference Include="..\EasyCon.SDLInput\EasyCon.SDLInput.csproj" />
+    <ProjectReference Include="..\EasyCon.Client\EasyCon.Client.csproj" />
+    <ProjectReference Include="..\EasyCon.Protocol\EasyCon.Protocol.csproj" />
+    <ProjectReference Include="..\EasyCon.Script\EasyCon.Script.csproj" />
+    <ProjectReference Include="..\EasyCon.Audio\EasyCon.Audio.csproj" />
+    <ProjectReference Include="..\EasyCon.Ai\EasyCon.Ai.csproj" />
   </ItemGroup>
 
 </Project>

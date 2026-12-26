@@ -1,7 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EasyCon.Client;
 using EasyCon.Core.Config;
-using EasyCon.Core.Notifications;
 using EasyCon2.Avalonia.QQ;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -13,13 +13,12 @@ public partial class AlertItemViewModel : ObservableObject, IDisposable
     public static readonly string[] HttpMethods = ["GET", "POST", "PUT", "HEAD", "OPTIONS"];
 
     private readonly AlertItem _item;
-    private readonly QQNotificationService? _qqService;
 
     public bool IsQq => _item.IsQq;
     public QQNotificationViewModel? Qq { get; }
     public bool CanEdit => Qq?.CanEdit ?? true;
 
-    public AlertItemViewModel(AlertItem item)
+    public AlertItemViewModel(AlertItem item, IAlertClient alerts)
     {
         _item = item;
         Name = item.name;
@@ -39,8 +38,7 @@ public partial class AlertItemViewModel : ObservableObject, IDisposable
         {
             QQNotificationSettings settings = item.qq?.Clone() ?? new();
             settings.enabled = item.enable;
-            _qqService = new QQNotificationService(settings: settings, persistSettings: false);
-            Qq = new QQNotificationViewModel(_qqService);
+            Qq = new QQNotificationViewModel(settings, alerts, item.id, BuildChannelDto);
             Qq.PropertyChanged += OnQqPropertyChanged;
         }
     }
@@ -106,6 +104,8 @@ public partial class AlertItemViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void RemoveVariable(KeyValueEntry entry) => Variables.Remove(entry);
 
+    private EasyCon.Protocol.AlertChannelDto BuildChannelDto() => AlertDtoMapper.ToChannelDto(ToAlertItem());
+
     public AlertItem ToAlertItem()
     {
         var headersDict = Headers
@@ -139,6 +139,5 @@ public partial class AlertItemViewModel : ObservableObject, IDisposable
             Qq.PropertyChanged -= OnQqPropertyChanged;
             Qq.Dispose();
         }
-        _qqService?.Dispose();
     }
 }

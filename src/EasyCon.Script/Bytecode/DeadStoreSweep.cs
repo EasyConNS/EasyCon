@@ -17,7 +17,7 @@ namespace EasyCon.Script.Bytecode;
 /// 配合 AssignSlots 步骤 0 存活局部重编号，非参数局部不占帧槽）；
 /// 死 φ 的槽由防线 1 在编码期免分配。
 ///
-/// 单流化（docs/SingleStreamFormat.md §2）：解码形态下不再有「槽位被截断的影子流」，
+/// 单流化（docs/VM2.md §3.1）：解码形态下不再有「槽位被截断的影子流」，
 /// PcCode 早退随之移除——所有函数一视同仁（原 R6 风险由专项用例覆盖）。
 /// </summary>
 public static class DeadStoreSweep
@@ -126,7 +126,6 @@ public static class DeadStoreSweep
                 case EcsOpcode.StickPv: u.Add(ins.C); d = -1; break;
                 case EcsOpcode.KeyV: u.Add(ins.B); d = -1; break;
                 case EcsOpcode.WaitV: u.Add(ins.A); d = -1; break;
-                case EcsOpcode.Rand: d = ins.A; u.Add(ins.B); break;
                 case EcsOpcode.Img or EcsOpcode.NewArrE or EcsOpcode.NewSt: d = ins.A; break;
                 case EcsOpcode.Len or EcsOpcode.GetF or EcsOpcode.Not or EcsOpcode.NegI or EcsOpcode.NegD:
                     d = ins.A; u.Add(ins.B); break;

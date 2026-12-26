@@ -1,17 +1,26 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using EasyCon.Client;
 using EasyCon.Core.Config;
-using EasyCon.Core.Notifications;
+using EasyCon.Protocol;
 
 namespace EasyCon2.Avalonia.QQ;
 
+/// <summary>
+/// QQ 通道草稿编辑：验证凭据/绑定接收方/发送测试经 server 执行，结果仅回填当前编辑项，
+/// 点击全局保存前不写入 server alert.json。
+/// </summary>
 public partial class QQNotificationViewModel : ObservableObject, IDisposable
 {
-    private readonly QQNotificationService _service;
+    private readonly IAlertClient _alerts;
+    private readonly string _channelId;
+    private readonly Func<AlertChannelDto> _buildChannel;
     private string _protectedSecret = "";
+    private bool _hasSavedSecret;
     private bool _suppressChanges;
     private bool _disposed;
+    private CancellationTokenSource? _operationCts;
+    private string? _bindOperationId;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanVerify))]
@@ -62,15 +71,15 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _feedback = "";
     [ObservableProperty] private bool _feedbackIsError;
 
-    public QQNotificationViewModel(QQNotificationService service)
+    public QQNotificationViewModel(QQNotificationSettings settings, IAlertClient alerts, string channelId,
+        Func<AlertChannelDto> buildChannel)
     {
-        _service = service;
-        Load(service.Settings);
-        if (!string.IsNullOrWhiteSpace(service.LastError))
-            ShowError(service.LastError);
-        _service.StatusChanged += OnStatusChanged;
-        _service.BindingCodeChanged += OnBindingCodeChanged;
-        _service.Error += OnError;
+        _alerts = alerts;
+        _channelId = channelId;
+        _buildChannel = buildChannel;
+        Load(settings);
+        if (!string.IsNullOrWhiteSpace(settings.load_error))
+            ShowError(settings.load_error);
     }
 
     public string BindingCountdownDisplay => BindingSeconds > 0 ? $"剩余 {BindingSeconds} 秒" : "正在更新绑定码…";
@@ -79,15 +88,29 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
     public string GroupOpenIdDisplay => GroupOpenId.Length > 0 ? "OpenID：" + GroupOpenId : "尚未绑定群聊";
     public bool HasBindingCode => BindingCode.Length > 0;
     public bool CanEdit => !IsBusy;
-    public bool CanVerify => CanEdit && !string.IsNullOrWhiteSpace(AppId) && !string.IsNullOrWhiteSpace(Secret);
+    public bool CanVerify => CanEdit && !string.IsNullOrWhiteSpace(AppId) && (!string.IsNullOrWhiteSpace(Secret) || _hasSavedSecret);
     public bool CanBind => Verified && CanEdit;
     public bool CanRememberSecret => CanEdit && (OperatingSystem.IsWindows() || RememberSecret);
+
+    public bool IsReadyForEnable
+    {
+        get
+        {
+            QQNotificationSettings settings = GetSettings();
+            if (string.IsNullOrWhiteSpace(settings.secret) && !_hasSavedSecret)
+                return false;
+            if (string.IsNullOrWhiteSpace(settings.secret))
+                settings.secret = "server-stored";
+            return settings.IsReady();
+        }
+    }
 
     partial void OnAppIdChanged(string value)
     {
         if (_suppressChanges)
             return;
         _protectedSecret = "";
+        _hasSavedSecret = false;
         Verified = false;
         Enabled = false;
         UserOpenId = "";
@@ -99,23 +122,36 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         if (_suppressChanges)
             return;
         _protectedSecret = "";
+        _hasSavedSecret = value.Length > 0;
         Verified = false;
         Enabled = false;
+    }
+
+    partial void OnRememberSecretChanged(bool value)
+    {
+        if (_suppressChanges)
+            return;
+        if (!value)
+            _protectedSecret = "";
     }
 
     [RelayCommand(CanExecute = nameof(CanVerify))]
     private async Task VerifyAsync()
     {
+        if (!BeginOperation(out CancellationTokenSource cts))
+            return;
         try
         {
-            SaveCore();
             IsBusy = true;
-            await _service.VerifyAsync();
-            Load(_service.Settings);
+            Verified = false;
+            AlertQqVerifyResult result = await _alerts.VerifyQqAsync(
+                new AlertQqVerifyRequest(AppId.Trim(), EffectiveSecret(), _channelId), cts.Token);
+            Verified = result.Verified;
+            ShowMessage("凭据验证成功，可以继续绑定接收方。");
         }
         catch (OperationCanceledException)
         {
-            Load(_service.Settings);
+            Verified = false;
             ShowMessage("操作已取消。");
         }
         catch (Exception ex)
@@ -126,6 +162,7 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         finally
         {
             IsBusy = false;
+            EndOperation();
         }
     }
 
@@ -140,10 +177,20 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
     {
         try
         {
-            SaveCore();
             IsBusy = true;
-            await _service.SendTestAsync();
-            ShowMessage("图文测试发送成功，请在 QQ 中确认文字和图片均已收到。");
+            AlertChannelDto draft = _buildChannel();
+            AlertTestResultDto result = await _alerts.TestAsync(new AlertTestRequest(Channel: draft.Id, ChannelConfig: draft));
+            if (result.Ok)
+            {
+                ShowMessage("图文测试发送成功，请在 QQ 中确认文字和图片均已收到。");
+            }
+            else
+            {
+                string detail = result.Detail
+                    ?? string.Join("；", result.Results.Where(r => !r.Ok).Select(r =>
+                        string.IsNullOrWhiteSpace(r.Detail) ? $"{r.Name}: {r.Message}" : $"{r.Name}: {r.Message} ({r.Detail})"));
+                ShowError("图文测试发送失败：" + (detail.Length > 0 ? detail : "请检查 QQ 配置。"));
+            }
         }
         catch (OperationCanceledException)
         {
@@ -164,7 +211,6 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
     {
         try
         {
-            SaveCore();
             ShowMessage("QQ 通知配置已保存。");
         }
         catch (Exception ex)
@@ -174,17 +220,57 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand(CanExecute = nameof(IsBusy))]
-    private void Cancel() => _service.CancelCurrent();
+    private void Cancel()
+    {
+        _operationCts?.Cancel();
+        if (_bindOperationId is { Length: > 0 } operationId)
+        {
+            _ = _alerts.CancelQqBindAsync(operationId).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+    }
 
     private async Task BindAsync(QQNotificationTargetKind kind)
     {
+        if (!BeginOperation(out CancellationTokenSource cts))
+            return;
         try
         {
-            SaveCore();
             IsBusy = true;
-            await _service.BindAsync(kind);
-            Load(_service.Settings);
-            ShowMessage(kind == QQNotificationTargetKind.User ? "QQ 私聊绑定成功。" : "QQ 群聊绑定成功。");
+            BindingCode = "";
+            BindingSeconds = 0;
+            string target = kind == QQNotificationTargetKind.User ? "user" : "group";
+            AlertQqBindStatusDto status = await _alerts.StartQqBindAsync(
+                new AlertQqBindRequest(AppId.Trim(), EffectiveSecret(), target, _channelId), cts.Token);
+            _bindOperationId = status.OperationId;
+            ApplyBindingStatus(status);
+            while (status.State == "running")
+            {
+                await Task.Delay(250, cts.Token);
+                status = await _alerts.GetQqBindAsync(status.OperationId, cts.Token);
+                ApplyBindingStatus(status);
+            }
+            if (status.State == "succeeded")
+            {
+                if (kind == QQNotificationTargetKind.User)
+                {
+                    UserOpenId = status.OpenId ?? UserOpenId;
+                    UserEnabled = true;
+                }
+                else
+                {
+                    GroupOpenId = status.OpenId ?? GroupOpenId;
+                    GroupEnabled = true;
+                }
+                ShowMessage(kind == QQNotificationTargetKind.User ? "QQ 私聊绑定成功。" : "QQ 群聊绑定成功。");
+            }
+            else if (status.State == "cancelled")
+            {
+                ShowMessage("绑定已取消。");
+            }
+            else
+            {
+                ShowError(status.Error ?? status.Message ?? "QQ 绑定失败。");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -199,7 +285,43 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
             IsBusy = false;
             BindingCode = "";
             BindingSeconds = 0;
+            _bindOperationId = null;
+            EndOperation();
         }
+    }
+
+    private bool BeginOperation(out CancellationTokenSource cts)
+    {
+        if (_disposed)
+        {
+            cts = new CancellationTokenSource();
+            cts.Dispose();
+            return false;
+        }
+        cts = new CancellationTokenSource();
+        _operationCts = cts;
+        return true;
+    }
+
+    private void EndOperation()
+    {
+        _operationCts?.Dispose();
+        _operationCts = null;
+    }
+
+    private string EffectiveSecret()
+    {
+        return Secret.Trim();
+    }
+
+    private void ApplyBindingStatus(AlertQqBindStatusDto status)
+    {
+        if (status.State != "running")
+            return;
+        BindingCode = status.Code ?? "";
+        BindingSeconds = status.Seconds;
+        if (!string.IsNullOrWhiteSpace(status.Message))
+            ShowMessage(status.Message);
     }
 
     public QQNotificationSettings GetSettings() => new()
@@ -215,25 +337,8 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         enabled = Enabled,
         attach_image = AttachImage,
         verified = Verified,
+        has_secret = _hasSavedSecret || Secret.Trim().Length > 0,
     };
-
-    private void SaveCore()
-    {
-        _service.Update(settings =>
-        {
-            settings.app_id = AppId;
-            settings.secret = Secret;
-            settings.protected_secret = _protectedSecret;
-            settings.remember_secret = RememberSecret;
-            settings.user_openid = UserOpenId;
-            settings.group_openid = GroupOpenId;
-            settings.user_enabled = UserEnabled;
-            settings.group_enabled = GroupEnabled;
-            settings.enabled = Enabled;
-            settings.attach_image = AttachImage;
-        });
-        Load(_service.Settings);
-    }
 
     private void Load(QQNotificationSettings settings)
     {
@@ -243,6 +348,7 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         try
         {
             _protectedSecret = settings.protected_secret;
+            _hasSavedSecret = settings.has_secret || settings.secret.Length > 0;
             AppId = settings.app_id;
             Secret = settings.secret;
             RememberSecret = settings.remember_secret;
@@ -260,18 +366,6 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OnStatusChanged(string message) => Post(() => ShowMessage(message));
-    private void OnError(string message) => Post(() => ShowError(message));
-
-    private void OnBindingCodeChanged(QQBindingCode code) => Post(() =>
-    {
-        if (IsBusy)
-        {
-            BindingCode = code.Code;
-            BindingSeconds = code.Seconds;
-        }
-    });
-
     private void ShowMessage(string message)
     {
         Feedback = message;
@@ -284,28 +378,13 @@ public partial class QQNotificationViewModel : ObservableObject, IDisposable
         FeedbackIsError = true;
     }
 
-    private void Post(Action action)
-    {
-        void Apply()
-        {
-            if (!_disposed)
-                action();
-        }
-        if (Dispatcher.UIThread.CheckAccess())
-            Apply();
-        else
-            Dispatcher.UIThread.Post(Apply);
-    }
-
     public void Dispose()
     {
         if (_disposed)
             return;
         _disposed = true;
-        if (IsBusy)
-            _service.CancelCurrent();
-        _service.StatusChanged -= OnStatusChanged;
-        _service.BindingCodeChanged -= OnBindingCodeChanged;
-        _service.Error -= OnError;
+        _operationCts?.Cancel();
+        _operationCts?.Dispose();
+        _operationCts = null;
     }
 }

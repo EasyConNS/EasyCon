@@ -1,6 +1,6 @@
 namespace EasyCon.Script.Bytecode;
 
-/// <summary>指令编码格式（docs/VM2.md §4.1；v3 定长编码——线格式与内存布局一一对应）。</summary>
+/// <summary>指令编码格式（docs/VM2.md §3.1；v3 定长编码——线格式与内存布局一一对应）。</summary>
 public enum EcsInsFormat : byte
 {
     /// <summary>op:8 | A:8 | B:8 | C:8（4 字节）</summary>
@@ -17,7 +17,7 @@ public enum EcsInsFormat : byte
     IabcJ,
 }
 
-/// <summary>EXT 后随 32 位数据字的语义（docs/VM2.md §4.1/§4.2）。</summary>
+/// <summary>EXT 后随 32 位数据字的语义（docs/VM2.md §3.1/§3.2）。</summary>
 public enum EcsExtKind : byte
 {
     /// <summary>非 EXT 指令：无后随数据字。</summary>
@@ -42,7 +42,7 @@ public enum EcsExtKind : byte
     KeyDuration,
 }
 
-/// <summary>结果槽写集（docs/VM2.md §4.2）：指令执行后写回的帧槽位字段。
+/// <summary>结果槽写集（docs/VM2.md §3.2）：指令执行后写回的帧槽位字段。
 /// 访存型写（SetI/PutF/PutFI 写容器元素、StoreG 写全局槽）与副作用/控制流不写结果槽，归 None。</summary>
 public enum EcsResultSlot : byte
 {
@@ -55,7 +55,7 @@ public enum EcsResultSlot : byte
 }
 
 /// <summary>
-/// 指令格式单一事实源（docs/VM2.md §4.1/§4.2）：每操作码恰一行的编码格式、EXT 数据字语义、
+/// 指令格式单一事实源（docs/VM2.md §3.1/§3.2）：每操作码恰一行的编码格式、EXT 数据字语义、
 /// 结果槽写集。发射侧（BytecodeEncoder.Emit* 自检）、扫描侧（EcxLinker 各 pass 经 ExtWords
 /// 步进、InstructionScanner）、反汇编（EcxDisassembler）、体积分析（BytecodeSizeAnalysisTests）
 /// 与 C VM 的 ecs_op_words 表（ecs_vm.h，紧邻 OP_ 枚举）均以本表为对齐基准。
@@ -212,7 +212,6 @@ public static class EcsFormat
         F(EcsOpcode.StickP, EcsInsFormat.Ext, EcsResultSlot.None, EcsExtKind.StickDuration);
         F(EcsOpcode.StickPv, EcsInsFormat.Ext, EcsResultSlot.None, EcsExtKind.StickXY);
         F(EcsOpcode.Img, EcsInsFormat.ABx);
-        F(EcsOpcode.Rand, EcsInsFormat.Iabc);
 
         // ---- FOR 快速路径 ----
         F(EcsOpcode.ForStep, EcsInsFormat.IabcJ, EcsResultSlot.A);   // 数据字 = 出口偏移（Patch 期回填）

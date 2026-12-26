@@ -6,6 +6,7 @@ using EasyCon2.Avalonia.Services;
 using EasyDevice.Connection;
 using System;
 using System.Collections.ObjectModel;
+using System.Threading;
 using System.Windows.Input;
 
 namespace EasyCon2.Avalonia.Connection;
@@ -18,6 +19,7 @@ public partial class SwitchConnectionViewModel : ObservableObject
     private readonly IDeviceService _deviceService;
     private readonly ILogService _logService;
     private readonly IUiDispatcher _ui;
+    private int _portRefreshVersion;
 
     [ObservableProperty]
     private ObservableCollection<string> _serialPortOptions = new();
@@ -31,14 +33,16 @@ public partial class SwitchConnectionViewModel : ObservableObject
     partial void OnSelectedSerialPortChanged(string? value)
     {
         // 桥接地址来自显式配置，不参与物理串口枚举；是否可连接由连接尝试确认。
-        bool bridge = false;
-        if (value != null)
-        {
-            try { bridge = ConnectionEndpoint.Parse(value).Transport == ConnectionTransport.TcpBridge; }
-            catch (ArgumentException) { }
-        }
-        SelectionUnavailable = value != null && !bridge && !_availablePorts.Contains(value);
+        SelectionUnavailable = value != null && !IsBridgeEndpoint(value) && !_availablePorts.Contains(value);
         OnPropertyChanged(nameof(SelectionNotice));
+    }
+
+    /// <summary>桥接地址来自显式配置，不参与物理串口枚举。</summary>
+    public static bool IsBridgeEndpoint(string? value)
+    {
+        if (value == null) return false;
+        try { return ConnectionEndpoint.Parse(value).Transport == ConnectionTransport.TcpBridge; }
+        catch (ArgumentException) { return false; }
     }
 
     [ObservableProperty]
@@ -77,7 +81,7 @@ public partial class SwitchConnectionViewModel : ObservableObject
 
     public ICommand ConnectNintendoSwitchCommand { get; }
     public ICommand AutoConnectNintendoSwitchCommand { get; }
-    public ICommand RefreshSerialPortsCommand { get; }
+    public IAsyncRelayCommand RefreshSerialPortsCommand { get; }
     public ICommand RemoteRunCommand { get; }
     public ICommand RemoteStopCommand { get; }
 
@@ -89,25 +93,30 @@ public partial class SwitchConnectionViewModel : ObservableObject
 
         ConnectNintendoSwitchCommand = new AsyncRelayCommand(ConnectNintendoSwitch);
         AutoConnectNintendoSwitchCommand = new RelayCommand(AutoConnectNintendoSwitch);
-        RefreshSerialPortsCommand = new RelayCommand(RefreshSerialPorts);
+        RefreshSerialPortsCommand = new AsyncRelayCommand(RefreshSerialPortsAsync);
         RemoteRunCommand = new AsyncRelayCommand(RemoteRunAsync);
         RemoteStopCommand = new AsyncRelayCommand(RemoteStopAsync);
 
-        RefreshSerialPorts();
+        _ = RefreshSerialPortsAsync();
 
-        // 订阅设备外部断开事件
-        _deviceService.ConnectionLost += () =>
+        // 订阅设备外部断开事件（事件可能在后台线程触发，回到 UI 线程改 ObservableProperty，
+        // 否则 Classes.connected/disconnected 绑定跨线程更新视觉属性会失效，状态栏/卡片颜色不切换）
+        _deviceService.ConnectionLost += () => _ui.Post(() =>
         {
             if (!IsNintendoSwitchConnected) return;
             IsNintendoSwitchConnected = false;
             SetSwitchStatus("Text.Status.Disconnected");
             NintendoSwitchButtonText = L10nBridge.T("Text.Btn.ConnectSwitch");
             DeviceLost?.Invoke();
-        };
+        });
 
-        // 连接状态可能被外部改变（Flow/agent 经设备桥连接）：以服务真实状态同步面板，
-        // 保证「画布/agent 连接成功 = GUI 面板显示已连接」
-        _deviceService.ConnectionStateChanged += () => _ui.Post(SyncFromService);
+        // 连接状态可能被外部改变（Flow/agent 经设备桥连接，或后台服务刚就绪）：
+        // 以服务真实状态同步面板，并重新枚举串口（启动时服务未就绪，列表需在就绪后填充）。
+        _deviceService.ConnectionStateChanged += () => _ui.Post(() =>
+        {
+            SyncFromService();
+            _ = RefreshSerialPortsAsync();
+        });
     }
 
     /// <summary>以 <see cref="IDeviceService.IsConnected"/> 为唯一事实源刷新面板状态。</summary>
@@ -137,13 +146,11 @@ public partial class SwitchConnectionViewModel : ObservableObject
                 IsNintendoSwitchConnected = false;
                 SetSwitchStatus("Text.Status.NotConnected");
                 NintendoSwitchButtonText = L10nBridge.T("Text.Btn.ConnectSwitch");
-                _logService.AddLog(L10nBridge.T("Text.Msg.SwitchLost"));
                 return;
             }
 
             IsConnectingNintendoSwitch = true;
             SetSwitchStatus("Text.Status.Connecting");
-            _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.ConnectSwitchPrepare"), SelectedSerialPort));
 
             var port = SelectedSerialPort;
             Task.Run(() =>
@@ -160,7 +167,6 @@ public partial class SwitchConnectionViewModel : ObservableObject
                             IsNintendoSwitchConnected = true;
                             SetSwitchStatus("Text.Status.Connected");
                             NintendoSwitchButtonText = L10nBridge.T("Text.Btn.DisconnectSwitch");
-                            _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.ConnectSwitchOk"), port));
                         }
                         else
                         {
@@ -187,7 +193,7 @@ public partial class SwitchConnectionViewModel : ObservableObject
 
         IsConnectingNintendoSwitch = true;
         SetSwitchStatus("Text.Status.AutoConnecting");
-        _logService.AddLog(L10nBridge.T("Text.Msg.ScanStart"));
+        // 连接日志由服务端经 SSE 统一记录（起始/成功/失败汇总），此处只更新 UI 状态，不重复写日志。
 
         Task.Run(() =>
         {
@@ -203,12 +209,10 @@ public partial class SwitchConnectionViewModel : ObservableObject
                         SelectedSerialPort = connectedPort;
                         SetSwitchStatus("Text.Status.Connected");
                         NintendoSwitchButtonText = L10nBridge.T("Text.Btn.DisconnectSwitch");
-                        _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.AutoConnectOk"), connectedPort));
                     }
                     else
                     {
                         SetSwitchStatus("Text.Status.AutoConnectFailed");
-                        _logService.AddLog(L10nBridge.T("Text.Msg.AutoConnectFail"));
                     }
                 });
             }
@@ -224,15 +228,35 @@ public partial class SwitchConnectionViewModel : ObservableObject
         });
     }
 
-    private void RefreshSerialPorts()
+    public async Task RefreshSerialPortsAsync()
     {
-        var ports = _deviceService.GetAvailablePorts();
+        // 后台枚举避免阻塞 UI；server 未就绪时服务返回空列表，就绪后会再次触发刷新。
+        int version = Interlocked.Increment(ref _portRefreshVersion);
+        string[] ports = await Task.Run(_deviceService.GetAvailablePorts).ConfigureAwait(false);
+        await _ui.InvokeAsync(() =>
+        {
+            if (version != Volatile.Read(ref _portRefreshVersion)) return;
+            ApplySerialPorts(ports);
+        }).ConfigureAwait(false);
+    }
+
+    private void ApplySerialPorts(string[] ports)
+    {
         _availablePorts = [.. ports];
         var oldSelected = SelectedSerialPort;
         SerialPortOptions = new ObservableCollection<string>(ports);
-        if (oldSelected != null && !SerialPortOptions.Contains(oldSelected)) SerialPortOptions.Add(oldSelected);
-        SelectedSerialPort = oldSelected;
-        OnSelectedSerialPortChanged(oldSelected);
+        if (oldSelected != null && IsBridgeEndpoint(oldSelected))
+        {
+            // 显式配置的桥接地址保留在列表中，不当作过期物理串口清掉。
+            SerialPortOptions.Add(oldSelected);
+            SelectedSerialPort = oldSelected;
+        }
+        else
+        {
+            // 下拉框只反映服务端实际枚举结果：无串口时为空，有串口时默认第一路。
+            SelectedSerialPort = ports.Length > 0 ? ports[0] : null;
+        }
+        OnSelectedSerialPortChanged(SelectedSerialPort);
     }
 
     private async Task RemoteRunAsync()

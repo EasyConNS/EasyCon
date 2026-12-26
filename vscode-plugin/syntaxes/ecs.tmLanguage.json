@@ -276,7 +276,7 @@
       "patterns": [
         {
           "comment": "Built-in functions",
-          "match": "\\b(?i:RAND|TIME|PRINT|ALERT|WAIT|AMIIBO|BEEP)\\b",
+          "match": "\\b(?i:RAND|TIME|PRINT|ALERT|WAIT|AMIIBO|BEEP|REBOOT)\\b",
           "name": "support.function.builtin.ecs"
         }
       ]

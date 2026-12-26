@@ -25,10 +25,10 @@ public sealed class HostRunCoordinator(IControllerSession controller, FrameHub? 
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EasyCon", "run-reports");
     public event Action<HostRunResult>? Completed;
 
-    public void Run(string entryKind, string? source, bool requiresInput, CancellationToken token,
-        Action<HostRunScope> execute, bool requiresCapture = false, string compatibilityProfile = "EasyCon.Legacy", string? resourceGeneration = null)
+    public HostRunResult Run(string entryKind, string? source, bool requiresInput, CancellationToken token,
+        Action<HostRunScope> execute, bool requiresCapture = false, string compatibilityProfile = "EasyCon.Legacy", string? resourceGeneration = null, string? runId = null)
     {
-        using HostRunScope scope = new(controller, frames, token, requiresInput, requiresCapture);
+        using HostRunScope scope = new(controller, frames, token, requiresInput, requiresCapture, runId);
         Stopwatch elapsed = Stopwatch.StartNew();
         string status = "Succeeded";
         string? error = null;
@@ -80,6 +80,7 @@ public sealed class HostRunCoordinator(IControllerSession controller, FrameHub? 
             if (cleanup == CleanupStatus.ReleaseUnconfirmed && error == "ReleaseUnconfirmed")
                 throw new ControllerOperationException("ReleaseUnconfirmed", "输入释放未确认；请检查连接并重新连接手柄");
         }
+        return LastResult!;
     }
 }
 
@@ -101,7 +102,7 @@ public sealed class HostRunScope : IDisposable
     private RunCancellationReason? _reason;
     private readonly long _initialSourceEpoch;
     private readonly long _initialInputConnection;
-    public string RunId { get; } = Guid.NewGuid().ToString("N");
+    public string RunId { get; }
     public CancellationToken Token { get; }
     public RunCancellationReason? Reason => _reason;
     public string? BusinessError { get; private set; }
@@ -110,11 +111,12 @@ public sealed class HostRunScope : IDisposable
     public string NativeStatus => _input?.Binding.LastNativeStatus ?? "NotRequired";
     public EffectiveRunConfig EffectiveConfig { get; private set; } = new(null, null, null, null, null, false, false);
 
-    internal HostRunScope(IControllerSession controller, FrameHub? frames, CancellationToken token, bool requiresInput = false, bool requiresCapture = false)
+    internal HostRunScope(IControllerSession controller, FrameHub? frames, CancellationToken token, bool requiresInput = false, bool requiresCapture = false, string? runId = null)
     {
         _controller = controller;
         EffectiveConfig = EffectiveConfig with { RequiresInput = requiresInput, RequiresCapture = requiresCapture };
         _frames = frames;
+        RunId = string.IsNullOrWhiteSpace(runId) ? Guid.NewGuid().ToString("N") : runId;
         _initialSourceEpoch = frames?.SourceEpoch ?? 0;
         _initialInputConnection = controller.ConnectionEpoch;
         _cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);

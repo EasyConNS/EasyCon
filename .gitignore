@@ -394,3 +394,6 @@ src/EasyCon.Vm/native/ecs-vm*
 
 # Fixed Maa OCR assets downloaded explicitly for native regression tests
 .ci-maa-ocr/
+
+# 审计临时产物（盘点报告、隔离运行 home）
+.audit-tmp/

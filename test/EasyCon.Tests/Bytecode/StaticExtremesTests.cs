@@ -4,7 +4,7 @@ using EasyCon.Script.Bytecode;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// 静态极值进产物（docs/ZeroAllocVm.md §4.1 / P3b）：ECSC manifest（模块产物）与 ECX1 平铺头
+/// 静态极值进产物（docs/VM2.md §5 头部静态极值 / P3b）：ECSC manifest（模块产物）与 ECX1 平铺头
 /// （镜像产物，u16×3@24）记录 max_literal_string_units / max_literal_array_elems / max_struct_slots
 /// 三个「关于程序自身的事实」——只记录不判定（R-3：容量属宿主档案，预检属 McuBytecodeDelivery）。
 /// 预检规则（§8）：max_struct_slots×16+24 ≤ obj_block_bytes 等，由烧录前判定消费。

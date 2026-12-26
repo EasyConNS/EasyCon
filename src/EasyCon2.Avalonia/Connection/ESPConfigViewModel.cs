@@ -8,7 +8,6 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Text.Json;
 using ILogService = EasyCon.Core.Services.ILogService;
-using Resources = EasyCon2.UI.Common.Properties.Resources;
 
 namespace EasyCon2.Avalonia.Connection;
 
@@ -292,7 +291,7 @@ public partial class ESPConfigViewModel : ViewModelBase
     {
         try
         {
-            var json = System.Text.Encoding.UTF8.GetString(Resources.Amiibo);
+            var json = System.Text.Encoding.UTF8.GetString(EmbeddedResources.GetBytes("EasyCon2.Avalonia.Resources.Amiibo.Amiibo.json"));
             _allAmiibos = JsonSerializer.Deserialize<List<AmiiboInfo>>(json) ?? new();
             _amiibosDict = new Dictionary<string, List<AmiiboInfo>>();
 

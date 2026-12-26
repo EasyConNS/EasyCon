@@ -10,6 +10,27 @@ internal sealed partial class Binder
 {
     #region 声明绑定
 
+    internal static ParamSymbol CreateParameter(ParameterSyntax syntax, ScriptType type, int ordinal, DiagnosticBag diagnostics)
+    {
+        object? value = syntax.Default switch
+        {
+            LiteralExpr literal when literal.Syntax.Type != TokenType.CONST => BindLiterExpression(literal).ConstantValue,
+            UnaryExpression { Operator.Type: TokenType.SUB, Operand: LiteralExpr { Value: int n } } => -n,
+            UnaryExpression { Operator.Type: TokenType.SUB, Operand: LiteralExpr { Value: double n } } => -n,
+            _ => null,
+        };
+        if (syntax.Default != null)
+        {
+            if (value == null)
+                diagnostics.ReportInvalidDefault(syntax.Default.Syntax.Location, "默认参数必须使用数字、字符串或布尔字面量");
+            else if (type == ScriptType.Double && value is int integer)
+                value = (double)integer;
+            else if (!type.Equals(Value.From(value).Type))
+                diagnostics.ReportInvalidDefault(syntax.Default.Syntax.Location, $"参数 {syntax.Identifier.Tag} 的默认值类型应为 {type}");
+        }
+        return new ParamSymbol(syntax.Identifier.Tag, type, ordinal, value != null, value) { SlotIndex = ordinal };
+    }
+
     private FunctionSymbol BindFuncDeclaration(FuncDeclBlock syntax)
     {
         var parameters = ImmutableArray.CreateBuilder<ParamSymbol>();
@@ -24,9 +45,7 @@ internal sealed partial class Binder
             if (!seenParameterNames.Add(parameterName))
                 _diagnostics.ReportParameterAlreadyDeclared(syntax.Declare.Location, parameterName);
 
-            var parameter = new ParamSymbol(parameterName, parameterType, parameters.Count);
-            parameter.SlotIndex = parameters.Count;
-            parameters.Add(parameter);
+            parameters.Add(Binder.CreateParameter(parameterSyntax, parameterType, parameters.Count, _diagnostics));
         }
 
         var returnType = BindTypeClause(syntax.Declare, syntax.Declare.Type) ?? ScriptType.Void;
@@ -49,7 +68,7 @@ internal sealed partial class Binder
         var function = new FunctionSymbol(syntax.Declare.Name, parameters.ToImmutable(), returnType) { Declaration = syntax };
         function.LocalSlotCount = parameters.Count;
 
-        if (BuiltinFunctions.GetAll().Any(b => b.Name == syntax.Declare.Name.ToUpper()))
+        if (BuiltinFunctions.IsReserved(syntax.Declare.Name))
         {
             _diagnostics.ReportFunctionAlreadyDeclared(syntax.Declare.Location, syntax.Declare.Name);
             return function;
@@ -74,9 +93,7 @@ internal sealed partial class Binder
             if (!seenParameterNames.Add(parameterName))
                 _diagnostics.ReportParameterAlreadyDeclared(syntax.Location, parameterName);
 
-            var parameter = new ParamSymbol(parameterName, parameterType, parameters.Count);
-            parameter.SlotIndex = parameters.Count;
-            parameters.Add(parameter);
+            parameters.Add(Binder.CreateParameter(parameterSyntax, parameterType, parameters.Count, _diagnostics));
         }
 
         var returnType = BindTypeClause(syntax, syntax.ReturnType) ?? ScriptType.Void;
@@ -100,7 +117,7 @@ internal sealed partial class Binder
             externalName: syntax.ExportName != syntax.Name ? syntax.ExportName : null);
         function.LocalSlotCount = parameters.Count;
 
-        if (BuiltinFunctions.GetAll().Any(b => b.Name == syntax.Name.ToUpper()))
+        if (BuiltinFunctions.IsReserved(syntax.Name))
         {
             _diagnostics.ReportFunctionAlreadyDeclared(syntax.Location, syntax.Name);
             return function;

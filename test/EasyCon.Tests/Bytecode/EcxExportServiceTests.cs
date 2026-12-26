@@ -9,6 +9,27 @@ namespace EasyCon.Tests.Bytecode;
 public sealed class EcxExportServiceTests
 {
     [Test]
+    public void Export_CoreBuiltinsEmitOrderedSyscalls()
+    {
+        const string source = """
+            print "start"
+            alert "ready"
+            $r = rand()
+            $t = time()
+            beep 440, 100
+            amiibo 2
+            RETURN $r + $t
+            """;
+        EcxExportResult export = EcxExportService.Export(source, null);
+        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
+        EcxImage image = EcsContainer.ReadImage(export.Bytes!);
+        IEnumerable<uint> calls = image.Functions.SelectMany(f => f.Instructions)
+            .Where(i => i.Op == EcsOpcode.CallN).Select(i => i.Ext);
+        Assert.That(calls, Is.EqualTo(Enumerable.Range(1, 6).Select(id => EcsSyscall.CallFlag | (uint)id)));
+        Assert.That(image.Features & EcsImageFeatures.File, Is.Zero);
+    }
+
+    [Test]
     public void Export_ProducesRoundTrippableContainer()
     {
         const string source = "RETURN 42\n";
@@ -30,7 +51,7 @@ public sealed class EcxExportServiceTests
     [TestCase("RETURN OCR_INIT(\"eng\")", "__TESSERACT_INIT__")]
     [TestCase("RETURN OCR_CONF()", "OCR_CONF")]
     [TestCase("EXTERN FUNC GetTickCount(): INT FROM \"kernel32.dll\"\nRETURN GetTickCount()", "kernel32.dll")]
-    [TestCase("AUDIO_LOAD(\"Probe\")\nRETURN AUDIO_SCORE(\"Probe\")", "AUDIO_LOAD")]
+    [TestCase("AUDIO_LOAD \"Probe\"\nRETURN AUDIO_SCORE(\"Probe\")", "AUDIO_LOAD")]
     [TestCase("RETURN FILE_EXISTS(\"host-file.txt\")", "FILE_EXISTS")]
     [TestCase("RETURN NET_LOAD(\"model.onnx\")", "NET_LOAD")]
     public void Export_RejectsReachableDesktopOperations(string source, string dependency)
@@ -56,7 +77,7 @@ public sealed class EcxExportServiceTests
         Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
         EcxImage decoded = EcsContainer.ReadImage(export.Bytes!);
         Assert.That(decoded.NeedIL, Is.False);
-        Assert.That(decoded.Features, Is.EqualTo(EcsImageFeatures.File), "PRINT 使用标准输出");
+        Assert.That(decoded.Features, Is.Zero, "PRINT 无需文件能力");
     }
 
     [TestCase("RETURN __APP__", EcsSyscall.App)]

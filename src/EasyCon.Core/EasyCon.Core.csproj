@@ -8,17 +8,18 @@
     <InternalsVisibleTo Include="EasyCon.SDLInput.Tests" />
   </ItemGroup>
   <ItemGroup>
-	  <PackageReference Include="YamlDotNet" />
 	  <PackageReference Include="Maa.Framework.Binding.Native" />
 	  <PackageReference Include="Maa.Framework.Runtime.win-x64" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
 	  <PackageReference Include="Maa.Framework.Runtime.linux-x64" Condition="$([MSBuild]::IsOSPlatform('Linux'))" />
 	  <PackageReference Include="Maa.Framework.Runtime.osx-arm64" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
-	  <PackageReference Include="ModelContextProtocol.Core" />
-	  <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
 
 	  <ProjectReference Include="..\EasyCon.Capture\EasyCon.Capture.csproj" />
 	  <ProjectReference Include="..\EasyCon.Script\EasyCon.Script.csproj" />
 	  <ProjectReference Include="..\EasyCon.Device\EasyCon.Device.csproj" />
+      <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+      <ProjectReference Include="..\EasyCon.Configuration\EasyCon.Configuration.csproj" />
+      <ProjectReference Include="..\EasyCon.Audio\EasyCon.Audio.csproj" />
+      <ProjectReference Include="..\EasyCon.Ai\EasyCon.Ai.csproj" />
   </ItemGroup>
 
   <ItemGroup>

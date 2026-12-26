@@ -58,10 +58,10 @@ internal sealed partial class Parser
         return now;
     }
 
-    private bool Check(TokenType type) => Current?.Type == type;
+    private bool Check(TokenType type) => !CursorEOF && Current.Type == type;
     private Token Match(TokenType type, string message = "")
     {
-        if (Current.Type == type)
+        if (Check(type))
         {
             return Advance();
         }

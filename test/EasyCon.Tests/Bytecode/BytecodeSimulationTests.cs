@@ -138,7 +138,7 @@ public class BytecodeSimulationTests
         Assert.That(image.KeyAction, Is.True, "应携带 KeyAction 标志");
         Assert.That(bytes.Length, Is.LessThan(2048), "光速过帧镜像应小于 2KB");
         var disasm = EcxDisassembler.Disassemble(image);
-        Assert.That(disasm, Does.Contain("CallN").And.Contain("FWRITE"));
+        Assert.That(disasm, Does.Contain("CallN").And.Contain("PRINT"));
     }
 
     // ---------- BDSP图鉴过帧：例程模拟测试 ----------

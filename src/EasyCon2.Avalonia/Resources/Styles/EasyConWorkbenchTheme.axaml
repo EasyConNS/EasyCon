@@ -681,6 +681,37 @@
         <Setter Property="TextAlignment" Value="Center" />
     </Style>
 
+    <Style Selector="Border.dock-preview">
+        <Setter Property="Height" Value="48" />
+        <Setter Property="Background" Value="{DynamicResource WorkbenchInputBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+        <Setter Property="Padding" Value="4" />
+    </Style>
+
+    <Style Selector="Border.dock-preview Border.dock-editor">
+        <Setter Property="Background" Value="{DynamicResource WorkbenchButtonBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+    </Style>
+
+    <Style Selector="Border.dock-preview Border.dock-video">
+        <Setter Property="Background" Value="{DynamicResource WorkbenchAccentBrush}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+    </Style>
+
+    <Style Selector="Border.dock-preview Border.dock-output">
+        <Setter Property="Background" Value="{DynamicResource WorkbenchAmberBrush}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+    </Style>
+
+    <Style Selector="RadioButton.layout-option:checked Border.dock-preview">
+        <Setter Property="Background" Value="{DynamicResource WorkbenchOutlineAccentBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchAccentBrush}" />
+    </Style>
+
     <Style Selector="RadioButton.layout-option">
         <Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" />

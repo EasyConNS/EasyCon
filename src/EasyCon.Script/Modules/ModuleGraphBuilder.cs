@@ -53,6 +53,16 @@ internal static class ModuleLocations
 /// </summary>
 internal static class ModuleGraphBuilder
 {
+    private static readonly string StdSource = ReadLibrary(ProjectCompiler.StdModule);
+    private static readonly string VisionSource = ReadLibrary(ProjectCompiler.VisionModule);
+
+    private static string ReadLibrary(string name)
+    {
+        using StreamReader reader = new(typeof(ModuleGraphBuilder).Assembly.GetManifestResourceStream($"lib/{name}.ecs")
+            ?? throw new InvalidOperationException($"缺少内置标准库 lib/{name}.ecs"));
+        return reader.ReadToEnd();
+    }
+
     internal sealed class Graph
     {
         public required Dictionary<string, ModuleNode> Nodes;
@@ -70,15 +80,13 @@ internal static class ModuleGraphBuilder
         var nodes = new Dictionary<string, ModuleNode>(StringComparer.OrdinalIgnoreCase);
         var byPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        ModuleNode AddEmbedded(string name, string source)
+        void AddEmbedded(string name, string source)
         {
-            var node = new ModuleNode { Name = name, Text = SourceText.From(source, name + ".ecs"), Path = "" };
-            nodes[name] = node;
-            return node;
+            nodes[name] = new ModuleNode { Name = name, Text = SourceText.From(source, name + ".ecs"), Path = "" };
         }
 
-        AddEmbedded(ProjectCompiler.StdModule, StdLib.StdSource);
-        AddEmbedded(ProjectCompiler.VisionModule, StdLib.VisionSource);
+        AddEmbedded(ProjectCompiler.StdModule, StdSource);
+        AddEmbedded(ProjectCompiler.VisionModule, VisionSource);
         timing.StdLibLoad += sw.Elapsed;
 
         var mainNode = new ModuleNode

@@ -5,7 +5,7 @@ using EasyCon.Script.Symbols;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// 常量串 pinned（契约 S-20 / docs/ZeroAllocVm.md §2）的锁定测试：
+/// 常量串 pinned（契约 S-20 / docs/VmBudget.md §2）的锁定测试：
 /// 常量池来的字符串直接引用镜像数据，**零堆分配、零对象表占用、不参与引用计数**；
 /// 内容语义（Eq/Cont/Len/GetI/Cat/TOSTR）必须与动态字符串完全一致。
 /// 跨端一致性由 <c>corpus/pinned_strings.ecs</c> 承担（同一镜像同时跑 C# 解释器与 C VM）。

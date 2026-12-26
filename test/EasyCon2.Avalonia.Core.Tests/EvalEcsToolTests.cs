@@ -1,19 +1,10 @@
 using EasyCon.Core.Capabilities;
-using EasyCon.Core.LLM.Agent;
 using EasyCon.Core.LLM.Agent.Tools;
-using EasyCon.Core.Script;
-using EasyCon.Script;
-using EasyCon.Script.Bytecode;
-using OpenCvSharp;
-using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace EasyCon2.Avalonia.Core.Tests;
 
-/// <summary>
-/// eval_ecs 工具：ECS 片段即时求值——标准库可用、结果经 PRINT 回传、
-/// 编译/运行错误可读回传、无 Pad 时设备指令被拒。
-/// </summary>
+/// <summary>eval_ecs 工具在 UI/Ai 侧的委托边界：只解析参数并调用宿主注入的 server 执行栈。</summary>
 [TestFixture]
 public class EvalEcsToolTests
 {
@@ -25,67 +16,83 @@ public class EvalEcsToolTests
         return dict;
     }
 
-    private static EvalEcsTool CreateTool(ICaptureSource? capture = null, IOcrService? ocr = null)
-        => new(() => capture, () => ocr);
-
     [Test]
-    public async Task SimpleCompute_ReturnsPrintOutput()
+    public async Task ExecuteAsync_DelegatesCodeAndProvidersToInjectedExecutor()
     {
-        var result = await CreateTool().ExecuteAsync(Args(("code", "$v = 1 + 1\nPRINT $v")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Success));
-        Assert.That(result.Content, Is.EqualTo("2"));
+        string? seenCode = null;
+        ICaptureSource? seenCapture = null;
+        IOcrService? seenOcr = null;
+        CancellationToken seenToken = default;
+        CaptureSource capture = new();
+        using OcrStub ocr = new();
+        using CancellationTokenSource cts = new();
+        EvalEcsTool tool = new(() => capture, () => ocr, (code, c, o, token) =>
+        {
+            seenCode = code;
+            seenCapture = c;
+            seenOcr = o;
+            seenToken = token;
+            return Task.FromResult(ToolResult.Ok("2"));
+        });
+
+        ToolResult result = await tool.ExecuteAsync(Args(("code", "$v = 1 + 1\nPRINT $v")), cts.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Success));
+            Assert.That(result.Content, Is.EqualTo("2"));
+            Assert.That(seenCode, Is.EqualTo("$v = 1 + 1\nPRINT $v"));
+            Assert.That(seenCapture, Is.SameAs(capture));
+            Assert.That(seenOcr, Is.SameAs(ocr));
+            Assert.That(seenToken, Is.EqualTo(cts.Token));
+        });
     }
 
     [Test]
-    public async Task StdLib_PpocrNorm_ReachableWithoutRealModel()
+    public async Task ExecuteAsync_PreservesExecutorErrorStatus()
     {
-        // 标准库可达性：PPOCR_NORM → NET_SCALE → TransformTensor（无模型也应返回新句柄）
-        var tool = CreateTool(capture: new DelegateCaptureSource((_, _, _, _) => MakePng(8, 8)));
-        var result = await tool.ExecuteAsync(Args(("code",
-            "$img = NET_IMAGE(-1, -1, -1, -1, 4, 4, \"rgb\")\n" +
-            "$t = PPOCR_NORM($img, \"rec\")\n" +
-            "PRINT $t")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Success), result.Content);
-        Assert.That(int.Parse(result.Content), Is.GreaterThan(0), "应返回有效张量句柄");
+        EvalEcsTool tool = new(() => null, () => null,
+            (_, _, _, _) => Task.FromResult(ToolResult.Error("[错误] 编译失败")));
+
+        ToolResult result = await tool.ExecuteAsync(Args(("code", "$x = ===")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Error));
+            Assert.That(result.Content, Does.Contain("编译失败"));
+        });
     }
 
     [Test]
-    public async Task CompileError_ReturnsReadableDiagnostics()
+    public async Task EmptyCode_ReturnsErrorWithoutCallingExecutor()
     {
-        var result = await CreateTool().ExecuteAsync(Args(("code", "$x = ===")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Error));
-        Assert.That(result.Content, Does.Contain("编译失败"));
+        int calls = 0;
+        EvalEcsTool tool = new(() => null, () => null, (_, _, _, _) =>
+        {
+            calls++;
+            return Task.FromResult(ToolResult.Ok("unexpected"));
+        });
+
+        ToolResult result = await tool.ExecuteAsync(Args(("code", "")));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Error));
+            Assert.That(calls, Is.Zero);
+        });
     }
 
-    [Test]
-    public async Task RuntimeError_ReturnsMessage()
+    private sealed class CaptureSource : ICaptureSource
     {
-        // S-21 语义：未知会话句柄 → 静默 0（无 PRINT 输出）
-        var result = await CreateTool().ExecuteAsync(Args(("code", "NET_UNLOAD(999)")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Success));
-        Assert.That(result.Content, Is.EqualTo("(无 PRINT 输出)"));
+        public string? CaptureFrame(int x, int y, int width, int height) => null;
     }
 
-    [Test]
-    public async Task DeviceCommands_UnavailableWithoutPad()
+    private sealed class OcrStub : IOcrService
     {
-        // 无 Pad 装配 → KEY 指令运行失败（fail-closed），错误可读回传
-        var result = await CreateTool().ExecuteAsync(Args(("code", "KEY A\nPRINT \"pressed\"")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Error), "无 Pad 时设备指令应失败");
-        Assert.That(result.Content, Does.Contain("pressed").Or.Contain("错误"));
-    }
-
-    [Test]
-    public async Task EmptyCode_ReturnsError()
-    {
-        var result = await CreateTool().ExecuteAsync(Args(("code", "")));
-        Assert.That(result.Status, Is.EqualTo(ToolResultStatus.Error));
-    }
-
-
-    static string MakePng(int w, int h)
-    {
-        using var mat = new Mat(h, w, MatType.CV_8UC3, Scalar.Blue);
-        return Convert.ToBase64String(mat.ToBytes(".png"));
+        public string Backend => "stub";
+        public int LastConfidence => 0;
+        public bool Init(OcrConfig cfg) => false;
+        public string Recognize(ImageRef image, OcrQuery query) => "";
+        public void Dispose() { }
     }
 }

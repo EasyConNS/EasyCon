@@ -271,9 +271,8 @@ internal static class EcxPipeline
         {
             if (d.FeatureBit == 0)
                 continue;
-            if (d.Route == Binding.BuiltinFunctions.BuiltinRoute.Syscall
-                && EcsSyscall.TryGetTarget(d.Symbol.Name, out var target))
-                syscallBits[(int)(target & 0x7FFFFFFFu)] = d.FeatureBit;
+            if (d.Route == Binding.BuiltinFunctions.BuiltinRoute.Syscall)
+                syscallBits[d.SyscallId] = d.FeatureBit;
             else if (d.Route == Binding.BuiltinFunctions.BuiltinRoute.NativeName)
                 nativeBits[d.Symbol.Name] = d.FeatureBit;
         }
@@ -310,7 +309,7 @@ internal static class EcxPipeline
     /// </summary>
     // ============ std/vision 包装函数强制内联（v2.3 对齐，2026-10-05） ============
     //
-    // std/vision 的内建包装（print/PRINT/time/TIME/FRAME/ROI…）都是单块透传壳：参数转发给
+    // std/vision 中的部分包装函数（JQ/FRAME/ROI…）是单块透传壳：参数转发给
     // syscall/native 后返回。链接期在调用点展开，消除 CALL/RET 往返、壳函数体；被展开的壳
     // 由随后的可达性清除删除。守卫（违一即放弃该调用点，保持调用形态）：
     //   壳体：std/vision 模块、单块无跳转/无体内 Call/无中间 Ret、≤24 条、末条 Ret/Ret0；
@@ -394,7 +393,7 @@ internal static class EcxPipeline
                 or EcsOpcode.EqL or EcsOpcode.LtL or EcsOpcode.LeL or EcsOpcode.GtL or EcsOpcode.GeL
                 or EcsOpcode.EqS or EcsOpcode.EqP or EcsOpcode.Not or EcsOpcode.NegI or EcsOpcode.NegD
                 or EcsOpcode.GetI or EcsOpcode.SetI or EcsOpcode.Cont or EcsOpcode.Append or EcsOpcode.Cat or EcsOpcode.Len
-                or EcsOpcode.Rand or EcsOpcode.WaitV
+                or EcsOpcode.WaitV
                 or EcsOpcode.Ret:
                 remapped = ins with { A = M(ins.A), B = M(ins.B), C = M(ins.C) };
                 return true;

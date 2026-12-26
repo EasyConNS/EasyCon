@@ -108,6 +108,12 @@ public sealed class EcxHost
     {
         switch (id)
         {
+            case EcsSyscall.Print:
+                WriteOutput(ctx.Str(args[0]));
+                return TaggedValue.Void;
+            case EcsSyscall.Rand:
+                int max = args[0].I32;
+                return TaggedValue.FromInt(max == 0 ? 0 : Rand(max));
             case EcsSyscall.FWrite:
                 return FWriteReference(args[0].I64, args, ctx);
             case EcsSyscall.FRead:
@@ -153,8 +159,20 @@ public sealed class EcxHost
                 if (args[0].I32 is >= 0 and <= 19)   // S-13：槽位 0–19，越界静默（宿主内判）
                     Amiibo(args[0].I32);
                 return TaggedValue.Void;
+            case EcsSyscall.Reboot:
+                return TaggedValue.Void;   // 当前不实现：静默跳过
             default:
                 return null;   // 未知编号 → ERR_NOSUCHNATIVE
+        }
+    }
+
+    private void WriteOutput(string s)
+    {
+        if (Caps.HasFlag(EcsCaps.Print))
+        {
+            var output = s.EndsWith('\\') ? s[..^1] : s;
+            Print(output, !PendingBreak);
+            PendingBreak = s.EndsWith('\\');
         }
     }
 
@@ -164,12 +182,7 @@ public sealed class EcxHost
         var s = ctx.Str(args[1]);
         if (handle == 1)
         {
-            if (Caps.HasFlag(EcsCaps.Print))
-            {
-                var output = s.EndsWith('\\') ? s[..^1] : s;
-                Print(output, !PendingBreak);
-                PendingBreak = s.EndsWith('\\');
-            }
+            WriteOutput(s);
             return TaggedValue.FromInt(s.Length);
         }
         if (handle == 0)
@@ -613,7 +626,7 @@ public sealed class EcxInterpreter
         return new Frame { Slots = new TaggedValue[nslots] };
     }
 
-    /// <summary>常量池串 → 静态（pinned）值（契约 S-20 / docs/ZeroAllocVm.md §2）：**不再新建堆对象**，
+    /// <summary>常量池串 → 静态（pinned）值（契约 S-20 / docs/VmBudget.md §2）：**不再新建堆对象**，
     /// 直接返回指向镜像常量池的句柄（bit31 置位）；不参与 RC，因此无需驻留表、无需补引用。
     /// 语义不变：串不可变、EqS/Cont/GetI/Len/Cat/TOSTR 一律按内容处理
     /// （<see cref="StrOrNull"/> / <see cref="StaticStr"/> 同时服务动态与静态句柄）。</summary>
@@ -670,7 +683,7 @@ public sealed class EcxInterpreter
             }
 
             int instructionPc = pc;
-            // 单一分派臂（SingleStreamFormat §2）：解码形态是唯一指令表示，
+            // 单一分派臂（docs/VM2.md §3.1）：解码形态是唯一指令表示，
             // 不再有 Code/PcCode 双流与宽窄两条取指路径。
             var ins = code[pc++];
             var op = ins.Op;
@@ -795,6 +808,8 @@ public sealed class EcxInterpreter
                             {
                                 // L2：编号 syscall，语义在宿主参考实现（VM 核纯调度）
                                 int id = (int)(target & 0x7FFFFFFFu);
+                                if (id == EcsSyscall.Rand && args[0].I32 < 0)
+                                    throw new SimError(ERR_INDEX, "RAND 参数为负");
                                 var resolved = _host.Syscall?.Invoke(id, args, _nativeCtx);
                                 if (resolved is null)
                                 {
@@ -1130,14 +1145,6 @@ public sealed class EcxInterpreter
                     StoreFresh(ref R[a], TaggedValue.FromInt(_host.ImgLabel(name)));
                     return _token.IsCancellationRequested;
                 }
-            case EcsOpcode.Rand:
-                {
-                    var max = R[b].I32;
-                    if (max < 0) throw new SimError(ERR_INDEX, "RAND 参数为负");
-                    StoreFresh(ref R[a], TaggedValue.FromInt(max == 0 ? 0 : _host.Rand(max)));
-                    return _token.IsCancellationRequested;
-                }
-
             case EcsOpcode.Halt:
                 throw new SimError(OK, "halt");
             default:
@@ -1279,8 +1286,6 @@ public sealed class EcxInterpreter
         }
     }
 
-    int LayoutSlotCount(SimStruct st) => st.Layout.SlotCount;
-
     TaggedValue Conv(EcsConvKind kind, TaggedValue v)
     {
         switch (kind)
@@ -1379,7 +1384,7 @@ public sealed class EcxInterpreter
                 var items = new List<Value>(arr.Items.Count);
                 foreach (var item in arr.Items)
                     items.Add(ToValue(item));
-                var elemType = ElemScriptType(arr.ElemTag);
+                var elemType = ElemScriptTypeOf(arr.ElemTag);
                 return Value.FromArray(ScriptArray.Create(elemType, items), elemType);
             }
             return v.ToValue();
@@ -1392,18 +1397,6 @@ public sealed class EcxInterpreter
                 return vm.NewString(v.AsString());
             return TaggedValue.FromValue(v);   // 标量；数组/结构体原生不返回
         }
-
-        static ScriptType ElemScriptType(byte tag) => tag switch
-        {
-            EcsTag.Bool => ScriptType.Bool,
-            EcsTag.Byte => ScriptType.Byte,
-            EcsTag.UInt => ScriptType.UInt,
-            EcsTag.Double => ScriptType.Double,
-            EcsTag.UInt64 => ScriptType.UInt64,
-            EcsTag.String => ScriptType.String,
-            EcsTag.Ptr => ScriptType.Ptr,
-            _ => ScriptType.Int,
-        };
     }
 
     /// <summary>入口返回值转公共 Value：字符串解引用、数组转 ScriptArray、结构体重建为
@@ -1434,6 +1427,7 @@ public sealed class EcxInterpreter
         EcsTag.Byte => ScriptType.Byte,
         EcsTag.UInt => ScriptType.UInt,
         EcsTag.Double => ScriptType.Double,
+        EcsTag.UInt64 => ScriptType.UInt64,
         EcsTag.String => ScriptType.String,
         EcsTag.Ptr => ScriptType.Ptr,
         _ => ScriptType.Int,

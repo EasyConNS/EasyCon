@@ -37,6 +37,12 @@ internal sealed class DiagnosticBag : IEnumerable<Diagnostic>
         _diagnostics.Add(Diagnostic.Error(location, message, code));
     }
 
+    public void ReportParenthesizedStatement(TextLocation location, string name)
+        => ReportError(location, $"独立调用 {name} 时请去掉参数列表的括号；带括号的调用只能用于表达式", DiagnosticCodes.ParenthesizedStatement);
+
+    public void ReportInvalidDefault(TextLocation location, string message)
+        => ReportError(location, message, DiagnosticCodes.InvalidDefault);
+
     public void ReportInvalidNumber(TextLocation location, string text)
     {
         ReportError(location, $"数字格式不正确: {text}", DiagnosticCodes.InvalidNumber);
@@ -113,9 +119,10 @@ internal sealed class DiagnosticBag : IEnumerable<Diagnostic>
         ReportError(location, $"重复定义的参数名: {paramName}", DiagnosticCodes.ParameterAlreadyDeclared);
     }
 
-    public void ReportCannotConvert(TextLocation location, ScriptType fromType, ScriptType toType)
+    public void ReportCannotConvert(TextLocation location, ScriptType fromType, ScriptType toType, string? function = null)
     {
-        ReportError(location, $"类型不匹配：无法将 {fromType} 转换成 {toType}", DiagnosticCodes.CannotConvert);
+        string prefix = function == null ? "" : $"函数 {function} 参数";
+        ReportError(location, $"{prefix}类型不匹配：无法将 {fromType} 转换成 {toType}", DiagnosticCodes.CannotConvert);
     }
 
     public void ReportVoidFunctionCannotReturn(TextLocation location, FunctionSymbol function, ScriptType type)

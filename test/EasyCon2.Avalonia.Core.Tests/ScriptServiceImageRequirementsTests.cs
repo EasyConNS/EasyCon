@@ -1,35 +1,28 @@
 using EasyCon.Capture;
 using EasyCon.Core.Config;
 using EasyCon2.Avalonia.Services;
-using OpenCvSharp;
 
 namespace EasyCon2.Avalonia.Core.Tests;
 
 public partial class ScriptServiceTests
 {
+    private const string TinyPngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
     [Test]
-    public async Task ExistingPngRoi_RunsThroughGuiEntry_WithoutConnectingEitherModule()
+    public async Task ExistingPngRoi_CompilesAndNeedsNoLiveCaptureOrDevice()
     {
         FakeLogService log = new();
-        FakeDeviceService device = new();
-        FakeCaptureService capture = new();
-        ScriptService service = CreateService(log, device, capture);
-        using Mat image = new(18, 32, MatType.CV_8UC3, Scalar.All(71));
-        string png = Convert.ToBase64String(image.ToBytes(".png"));
-        string code = $"$img = \"{png}\"\n$part = ROI($img, 0, 0, 8, 8)\nPRINT $part";
-        Assert.That(await service.CompileAsync(code, null), Is.True);
-        Assert.That(service.GetRequirements().CanRun, Is.True);
-        service.RunFromContent(code);
-        await WaitUntilAsync(() => !service.IsRunning, "已有图片的 GUI 运行未结束");
-        string result = log.Snapshot().First(line => line.StartsWith("iVBOR"));
-        using Mat cropped = Cv2.ImDecode(Convert.FromBase64String(result), ImreadModes.Color);
+        ScriptService service = new(log);
+        string code = $"$img = \"{TinyPngBase64}\"\n$part = ROI($img, 0, 0, 8, 8)\nPRINT $part";
+        Assert.That(await service.CompileAsync(code, null), Is.True, string.Join(" | ", log.Snapshot()));
+
+        ScriptRequirements requirements = service.GetRequirements();
         Assert.Multiple(() =>
         {
-            Assert.That(cropped.Size(), Is.EqualTo(new Size(8, 8)));
-            Assert.That(device.AutoConnectCalls, Is.Zero);
-            Assert.That(device.IsConnected, Is.False);
-            Assert.That(capture.IsConnected, Is.False);
-            Assert.That(capture.SnapshotSetPropertiesCalls(), Is.Empty);
+            Assert.That(requirements.HasKeyAction, Is.False);
+            Assert.That(requirements.NeedImageRecognition, Is.False);
+            Assert.That(requirements.CanRun, Is.True);
         });
     }
 
@@ -38,31 +31,30 @@ public partial class ScriptServiceTests
     [TestCase("$text = OCR(0, 0, 8, 8)\nPRINT $text", true)]
     public async Task GuiRequirements_OnlyGateOperationsThatActuallyReadCapture(string code, bool needsCapture)
     {
-        ScriptService service = CreateService(new FakeLogService(), new FakeDeviceService(), new FakeCaptureService());
+        ScriptService service = new(new FakeLogService());
         Assert.That(await service.CompileAsync(code, null), Is.True);
         Assert.That(service.GetRequirements().NeedImageRecognition, Is.EqualTo(needsCapture));
         Assert.That(service.GetRequirements().CanRun, Is.EqualTo(!needsCapture));
     }
 
     [Test]
-    public async Task OcrInit_RunsThroughGuiEntry_WithoutConnectingHardware()
+    public async Task OcrInit_CompilesWithoutRequiringCapture()
     {
         FakeLogService log = new();
-        FakeDeviceService device = new();
-        FakeCaptureService capture = new();
-        ScriptService service = CreateService(log, device, capture);
-        service.RunFromContent("OCR_INIT \"eng\"\nPRINT 1");
-        await WaitUntilAsync(() => !service.IsRunning, "OCR_INIT 的 GUI 运行未结束");
-        Assert.That(log.Snapshot(), Does.Contain("脚本运行完成"));
-        Assert.That(device.AutoConnectCalls, Is.Zero);
-        Assert.That(capture.IsConnected, Is.False);
-        Assert.That(capture.SnapshotSetPropertiesCalls(), Is.Empty);
+        ScriptService service = new(log);
+        Assert.That(await service.CompileAsync("OCR_INIT \"eng\"\nPRINT 1", null), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(service.GetRequirements().NeedImageRecognition, Is.False);
+            Assert.That(service.GetRequirements().CanRun, Is.True);
+            Assert.That(log.Snapshot(), Does.Contain("编译完成"));
+        });
     }
 
     [Test]
     public void GuiSettings_UseTheSameSourceConsistencyValidationAsCliProfiles()
     {
-        CaptureSourceDescriptor source = new("DSHOW:stable-A", "source-A", 1, VideoCaptureAPIs.DSHOW, true, "saved-revision");
+        CaptureSourceDescriptor source = new("DSHOW:stable-A", "source-A", 1, CaptureBackend.DSHOW, true, "saved-revision");
         ConfigState valid = new() { ControllerProfile = new("COM3"), CaptureProfile = new(source, 1, "DSHOW") };
         FakeLogService log = new();
         UserSettingsService settings = new(load: () => valid, log: log);

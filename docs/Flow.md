@@ -1,6 +1,6 @@
 # Flow — 编排图（节点式流程）规范
 
-> **暂停开发，入口已停用**：GUI 不启动 HTTP 接口、不注册 Flow 工具；CLI 不注册 `flow` 和 `serve`。下文仅记录保留的实现，不代表当前可用入口。
+> **暂停开发，入口已停用**：GUI 不启动 HTTP 接口、不注册 Flow 工具；CLI 不注册 Flow 命令，仅保留独立 server 入口 `serve`。下文仅记录保留的实现，不代表当前可用入口。
 > **定位**：EasyCon PC 侧节点编排系统——`*.flow.json` 图格式、节点目录与语义、
 > 执行模型（看门狗 / 计时 / 停止 / 慢感知）、HTTP 与 MCP 接口、Python 画布前端。
 > 权威源：`src/EasyCon.Core/Flow/`（`FlowGraph` / `FlowNodeCatalog` / `FlowNodeRuntime` /
@@ -111,12 +111,12 @@
 | `text.contains` | 决策 | 文本判定，双出口 | `in`、`true`、`false`、`text`(din:text)、`pattern`(din:text)、`hit`(dout:number) | `mode`="contains"(`contains`/`startsWith`/`endsWith`/`equals`/`regex`)、`pattern`=""、`ignoreCase`=true |
 | `state.step` | 决策 | 运行内命名计数器（循环/重试） | `in`、`out`(eout)、`done`(eout)、`value`(din:number)、`value`(dout:number)、`name`(dout:text) | `name`="step"、`op`="inc"(`inc`/`set`/`reset`)、`value`=1、`max`=0 |
 | `vision.changed` | 感知 | 与上次观察到的画面比较，双出口 | `in`、`true`、`false`、`image`(din:image)、`changed`(dout:number) | — |
-| `script.run` | 动作 | 执行 ECS 脚本（内联多行或 .ecs 文件；ARG 传参，PRINT 回传） | `in`、`out`、`arg1`/`arg2`/`arg3`(din:text)、`ok`(dout:number)、`logs`(dout:text) | `script`=""(text)、`file`(path) |
+| `script.run` | 动作 | 执行 ECS 脚本（内联多行或 .ecs 文件；ARG 传参，PRINT 回传） | `in`、`out`、`arg1`/`arg2`/`arg3`(din:text)、`ok`(dout:number)、`logs`(dout:text) | `script`(text)、`file`(path) |
 | `pad.key` | 动作 | 按键 | `in`、`out` | `key`="A"、`durationMs`=100、`times`=1、`intervalMs`=100 |
 | `pad.sequence` | 动作 | 按键序列宏（`"A,100; ↓,200"`） | `in`、`out` | `seq`(string) |
 
 `/api/nodes` 还返回：`slow`（慢感知字段说明）、`keys`（手柄键名，供 `pad.key` 下拉）、
-`ocrBackends`（`none`/`tesseract`/`ppocr`）。
+`ocrBackends`（`none`/`tesseract`/`ppocr`/`maa`）。
 
 ### 2.1 各节点语义要点
 
@@ -200,15 +200,15 @@ FlowExecutor.Run(token)
 
 ## 4. HTTP API（loopback，无鉴权）
 
-历史默认端口 **19391**。当前 GUI 不监听该端口，`EC_FLOW_PORT` 不再生效。
-绑定 `127.0.0.1`，不要暴露到外网。
+历史默认端口 **19391**（`ServeCommand --port` 的默认值）。当前 GUI 不监听该端口；前端用
+`EC_FLOW_URL` 指定后端地址（默认 `http://127.0.0.1:19391`）。绑定 `127.0.0.1`，不要暴露到外网。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | `{ok, service}` |
 | GET | `/api/nodes` | 节点目录（§2，画布渲染的单一事实源） |
 | GET | `/api/options` | `{appDir, ocr:{backend, modelDir, engineCreated, error, options}}` |
-| POST | `/api/options` | `{ocrBackend, ocrModelDir}` 切换 OCR 后端（`none`/`tesseract`/`ppocr`；ppocr 必须给目录） |
+| POST | `/api/options` | `{ocrBackend, ocrModelDir}` 切换 OCR 后端（`none`/`tesseract`/`ppocr`/`maa`；ppocr 必须给模型目录，maa 必须给 OCR profile JSON 路径） |
 | GET | `/api/device/video` | `{connected, sources:[{index,name}]}` |
 | POST | `/api/device/video/connect` | `{index, api}`（`api` 为 OpenCV VideoCaptureAPIs 数值，默认 0） |
 | POST | `/api/device/video/disconnect` | — |
@@ -276,8 +276,8 @@ FlowExecutor.Run(token)
 cd frontend
 uv sync                                  # 建 .venv 并按 uv.lock 装依赖
 uv run easycon-flow                      # 打开界面（等价 ./run.sh）
-uv run easycon-flow --self-test          # 离线自检（35 项）
-uv run easycon-flow --self-test --backend http://127.0.0.1:19391   # +真后端端到端（40 项）
+uv run easycon-flow --self-test          # 离线自检（断言数随实现变化，以输出为准）
+uv run easycon-flow --self-test --backend http://127.0.0.1:19391   # 追加真后端往返检查（flow 后端当前不随 GUI/CLI 启动）
 QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://127.0.0.1:19391
 ```
 

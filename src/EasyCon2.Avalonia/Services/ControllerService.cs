@@ -1,7 +1,7 @@
 using Avalonia.Controls;
+using EasyCon.Core.Capabilities;
 using EasyCon.Core.Config;
 using EasyCon.Core.Input;
-using EasyCon.Core.Maa;
 using EasyCon.SDLInput;
 using EasyCon2.Avalonia.Services;
 using EasyDevice;
@@ -13,7 +13,7 @@ public sealed class ControllerService : IControllerService
 {
     private readonly SdlEventLoop _eventLoop;
     private readonly SdlGamepadDetector _detector;
-    private readonly IControllerSession _gamepad;
+    private readonly IManualInputSink _gamepad;
     private readonly IVirtualPadService _vpadService;
     private bool _isConnected;
     private SdlKeyboardInputBinder? _keyboardBinder;
@@ -29,7 +29,7 @@ public sealed class ControllerService : IControllerService
     /// <paramref name="vpadService"/> 由组合根构造后注入（其 ControllerAdapter 依赖
     /// IScriptService，装配留在 App 侧），本类不再反向引用 VPad 实现。
     /// </summary>
-    public ControllerService(IControllerSession gamepad, IVirtualPadService vpadService)
+    public ControllerService(IManualInputSink gamepad, IVirtualPadService vpadService)
     {
         _gamepad = gamepad;
         _eventLoop = new SdlEventLoop();
@@ -43,8 +43,10 @@ public sealed class ControllerService : IControllerService
         _vpadService.Exited += OnVpadExited;
         ConfigManager.KeyMappingChanged += OnKeyMappingChanged;
 
-        _eventLoop.Start();
-        _detector.OpenExisting();
+        // SDL 初始化成功后才枚举已有手柄；初始化失败时事件循环状态已复位，
+        // 覆盖层键盘路径（OnOverlayKeyEvent）仍可用，只是手柄列表为空
+        if (_eventLoop.Start())
+            _detector.OpenExisting();
     }
 
     /// <summary>键盘控制源的稳定 id（下拉显示名仍是"键盘"）。</summary>
@@ -70,7 +72,7 @@ public sealed class ControllerService : IControllerService
         if (sourceId == KeyboardSourceId)
         {
             _keyboardBinder = new SdlKeyboardInputBinder(_eventLoop, _gamepad);
-            KeyMappingConfig mapping = KeyMappingStore.Instance.Current;
+            KeyMappingConfig mapping = KeyMappingConfigStore.Instance.Current;
             _keyboardBinder.UpdateKeyMapping(mapping);
             binder = _keyboardBinder;
         }
@@ -147,7 +149,7 @@ public sealed class ControllerService : IControllerService
     private void OnKeyMappingChanged()
     {
         if (_keyboardBinder != null)
-            _keyboardBinder.UpdateKeyMapping(KeyMappingStore.Instance.Current);
+            _keyboardBinder.UpdateKeyMapping(KeyMappingConfigStore.Instance.Current);
     }
 
     private void OnOverlayKeyEvent(int scancode, bool down)

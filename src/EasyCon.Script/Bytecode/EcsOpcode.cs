@@ -5,11 +5,11 @@ namespace EasyCon.Script.Bytecode;
 
 /// <summary>
 /// VM2 指令集操作码。与 src/EasyCon.Vm/native/ecs_vm.h 中的枚举一一对应。
-/// 编码格式（见 docs/VM2.md §2.1）：
+/// 编码格式（见 docs/VM2.md §3.1）：
 ///   iABC : op:8 | A:8 | B:8 | C:8
 ///   AsBx : op:8 | A:8 | sBx:16（有符号）
 ///   ABx  : op:8 | A:8 | Bx:16（无符号）
-///   IsJ  : op:8 | s24:24（JMP 专用，单位=指令字）
+///   IsJ  : op:8 | s24:24（JMP 专用，单位=字节偏移）
 ///   EXT  : iABC + 后随 32 位字（CALL/CALLN 的目标 ID、SLICE 的 end 槽）
 /// </summary>
 public enum EcsOpcode : byte
@@ -80,23 +80,22 @@ public enum EcsOpcode : byte
     PutFI,      // iABC + ext32: R[B].固定数组字段[C][R[ext]] = R[A]
 
     // ---- 域操作（本项目核心，落宿主 vtable）----
-    WaitI,      // ABx : 延时 Bx 毫秒
+    WaitI,      // iABC + ext32: 延时 ext 毫秒（时长进数据字）
     WaitV,      // iABC: 延时 R[A] 毫秒
-    KeyI,       // ABx : 点击按键 A 持续 Bx 毫秒（key = GamePadKey 值）
+    KeyI,       // iABC + ext32: 点击按键 A 持续 ext 毫秒（key = GamePadKey 值）
     KeyV,       // iABC: 点击按键 A 持续 R[B] 毫秒
     KeySt,      // iABC: A=按键，B=按下(1)/松开(0)
     StickSet,   // iABC: A=side(0=L,1=R)，B=x 坐标，C=y 坐标（编译期常量，回中 x=y=128）
     StickP,     // iABC + ext32: A=side，B=x，C=y，ext=持续毫秒（立即数）
     StickPv,    // iABC + ext32: A=side，B=0，C=持续毫秒槽位，ext=高16位x|低16位y（packed）
     Img,        // ABx : R[A] = 图像标签匹配置信度，标签名 = 常量池[Bx]
-    Rand,       // iABC: R[A] = rand() % R[B]（B=0→0；B<0→错误，对齐 Random.Next）
     ForStep,    // iABC: FOR 快速路径——R[A]==R[B] → 落入下一块（出循环）；否则 R[A]+=1 跳 C 目标（回 body）
     CmpJ,       // iABC+J: 比较跳转融合（P2′，Lua LE/EQI 模式）——R[A] kind R[B] 成立 → 跳 Jump；
                 //        C=kind：typeBlock*6+op（0-5 i32 / 6-11 u32 / 12-17 f64 / 18-23 i64；op = Eq,Neq,Lt,Le,Gt,Ge）
 }
 
 /// <summary>
-/// 平台 syscall 编号 ABI（uvm32 式，docs/VM2.md §9.1）：L2 封闭集合全部编号化。
+/// 平台 syscall 编号 ABI（uvm32 式，docs/VM2.md §7.3）：L2 封闭集合全部编号化。
 /// CallN 的 EXT 字带上 0x80000000 旗标时，低 31 位 = 编号，直接双端分发，不经原生名表。
 /// 语义在宿主参考实现（C# EcxHost.Syscall / C harness 桩），引擎只做取号分发；
 /// 文件实现转发宿主时使用 <see cref="Names"/> 中的规范名（宿主委托签名不变）。
@@ -110,53 +109,35 @@ public static class EcsSyscall
     /// <summary>镜像格式修订号（缓存键成分；格式语义变化时改值，无兼容梯——
     /// 全新实现不做历史版本分级）。当前 = 每函数寄存器栈窗口 + 帧内固定 RET/ARG/STAGING 布局
     /// （<see cref="EcsRegisters"/>）+ 定长指令编码 + 无接收哨兵。</summary>
-    public const int AbiRevision = 1;
+    public const int AbiRevision = 2;
 
-    // ---- 文件族（1..9 连续，IsFileFamily 依赖）----
-    public const int FWrite = 1;
-    public const int FRead = 2;
-    public const int FOpen = 3;
-    public const int FClose = 4;
-    public const int FEof = 5;
-    public const int ReadFile = 6;
-    public const int WriteFile = 7;
-    public const int AppendFile = 8;
-    public const int FileExists = 9;
+    public const int Print = 1;
+    public const int Alert = 2;
+    public const int Rand = 3;
+    public const int Time = 4;
+    public const int Beep = 5;
+    public const int Amiibo = 6;
+    public const int FWrite = 7;
+    public const int FRead = 8;
+    public const int FOpen = 9;
+    public const int FClose = 10;
+    public const int FEof = 11;
+    public const int FileExists = 12;
+    public const int Arg = 13;
+    public const int Env = 14;
+    public const int App = 15;
+    public const int OcrConf = 16;
+    public const int Reboot = 17;
 
-    // ---- 平台 syscall（10..，只追加不回收）----
-    public const int Alert = 10;
-    public const int Arg = 11;
-    public const int Env = 12;
-    public const int App = 13;
-    public const int Time = 14;
-    public const int Beep = 15;
-    public const int Amiibo = 16;        // v2.3：Amiibo 槽位选择（0–19，宿主判越界静默；S-13）
-    public const int OcrConf = 17;
+    public static readonly string[] Names = ["", .. BuiltinFunctions.Manifest
+        .Where(d => d.Route == BuiltinFunctions.BuiltinRoute.Syscall)
+        .OrderBy(d => d.SyscallId).Select(d => d.Symbol.Name)];
 
-    /// <summary>文件族上界（含）。</summary>
-    public const int FileFamilyMax = FileExists;
+    private static readonly Dictionary<string, int> Ids = BuiltinFunctions.Manifest
+        .Where(d => d.Route == BuiltinFunctions.BuiltinRoute.Syscall)
+        .ToDictionary(d => d.Symbol.Name, d => d.SyscallId, StringComparer.Ordinal);
 
-    /// <summary>规范名（转发宿主 / 反汇编渲染用；与 BuiltinFunctions 声明名一致）。</summary>
-    public static readonly string[] Names =
-    [
-        "",
-        "FWRITE", "FREAD", "FOPEN", "FCLOSE", "FEOF", "READFILE", "WRITEFILE", "APPENDFILE", "FILE_EXISTS",
-        "ALERT", "ARG", "ENV", "APP", "TIME", "BEEP", "AMIIBO", "OCR_CONF",
-    ];
-
-    /// <summary>声明名 → syscall 编号（内建符号专用；extern FFI 不走此表）。</summary>
-    public static bool TryGetId(string name, out int id)
-    {
-        for (int i = 1; i < Names.Length; i++)
-        {
-            if (Names[i] != name)
-                continue;
-            id = i;
-            return true;
-        }
-        id = 0;
-        return false;
-    }
+    public static bool TryGetId(string name, out int id) => Ids.TryGetValue(name, out id);
 
     /// <summary>声明名 → CallN EXT 目标字（旗标 | 编号）；非 syscall 族返回 false。</summary>
     public static bool TryGetTarget(string name, out uint target)
@@ -172,7 +153,7 @@ public static class EcsSyscall
 }
 
 /// <summary>
-/// 镜像特征需求掩码（镜像头 feats u16 @0x08，docs/VM2.md §9.1）：表达「本镜像使用到
+/// 镜像特征需求掩码（镜像头 feats u16 @0x08，docs/VM2.md §6.3）：表达「本镜像使用到
 /// 的高级能力」。S-21 起 feats 为<b>元信息</b>——加载器缺省不据此拒跑，能力缺失按
 /// EcsCapabilityDefaults 缺省值表降级；宿主 strict_caps 置位时恢复响亮校验
 /// （IL → ECS_ERR_IL，其余缺位 → ECS_ERR_FEAT）。烧录前预检（McuBytecodeDelivery）仍消费本掩码。
@@ -232,7 +213,7 @@ public enum EcsConvKind : byte
     ToInt,      // 运行时通用转 int
 }
 
-/// <summary>结构体字段的存储种类（复核结论见 VM2.md §14：native 存储不支持动态数组字段的读取）。</summary>
+/// <summary>结构体字段的存储种类（native 存储不支持动态数组字段的读取）。</summary>
 public enum EcsFieldKind : byte
 {
     Scalar = 0,         // 基本类型（含 STRING/PTR）：占 1 个值槽

@@ -3,7 +3,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using EasyCon2.Avalonia.Services;
 using ILogService = EasyCon.Core.Services.ILogService;
-using Resources = EasyCon2.UI.Common.Properties.Resources;
 
 namespace EasyCon2.Avalonia.Services;
 
@@ -78,7 +77,7 @@ public class WindowService : IWindowService
     {
         var textBox = new TextBox
         {
-            Text = Resources.scriptdoc,
+            Text = EmbeddedResources.GetText("EasyCon2.Avalonia.Resources.Docs.scriptdoc.txt"),
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,

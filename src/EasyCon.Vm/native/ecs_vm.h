@@ -2,9 +2,9 @@
  * ecs_vm.h — VM2 纯 C 精简虚拟机（ECS 字节码，docs/VM2.md）
  *
  * C99，仅依赖 libc（malloc/free/realloc/memcpy/memset/snprintf/strtod/getenv——
- * 仅用于加载期表分配与镜像读入；运行期零分配，见 docs/ZeroAllocVm.md P2/P3）。
+ * 仅用于加载期表分配与镜像读入；运行期零分配，见 docs/VmBudget.md §3）。
  * 嵌入式移植：把本文件与 ecs_vm.c 加入工程，或经宏重定向内存函数。
- * 容器格式：ECSC v2（docs/SingleStreamFormat.md §3）；指令流 = v3 定长编码——
+ * 容器格式：ECX1 平铺（docs/VM2.md §5）；指令流 = v3 定长编码——
  * 4B（Iabc/ABx/AsBx/IsJ）或 8B（Ext/IabcJ = iABC + u32 数据字），尺寸由 ecs_op_words 给出，
  * 跳转偏移单位 = 字节（目标 = 指令起始 + 本指令字节数 + delta）。
  */
@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 /* ---- 容器 ABI（与 C# EcsSyscall.AbiRevision / ECSC manifest.abi_rev 对齐） ---- */
-#define ECS_ABI_REV 1        /* 镜像格式修订号（与 C# EcsSyscall.AbiRevision 对齐；
+#define ECS_ABI_REV 2        /* 镜像格式修订号（与 C# EcsSyscall.AbiRevision 对齐；
                               * 全新实现无历史分级，格式语义变化时直接改值） */
 
 /* ---- 帧内寄存器布局（与 C# EcsRegisters 一一对应，双端手工镜像） ----
@@ -54,23 +54,34 @@ enum {
     OP_NewArrV, OP_NewArrE, OP_GetI, OP_SetI, OP_Slice, OP_Cont, OP_Append, OP_Cat, OP_Len,
     OP_NewSt, OP_GetF, OP_PutF, OP_GetFI, OP_PutFI,
     OP_WaitI, OP_WaitV, OP_KeyI, OP_KeyV, OP_KeySt, OP_StickSet, OP_StickP, OP_StickPv,
-    OP_Img, OP_Rand,
+    OP_Img,
     OP_ForStep,  /* FOR 快速路径：R[A]==R[B] → 落入下一块（出循环）；否则 R[A]+=1 跳 C 目标 */
     OP_CmpJ,     /* 比较跳转融合（P2′）：R[A] kind R[B] 成立 → 跳 Jump；C=kind=typeBlock*6+op
                   *（typeBlock：0=i32,1=u32,2=f64,3=i64；op：0=Eq,1=Neq,2=Lt,3=Le,4=Gt,5=Ge）*/
 };
 
-/* ---- 文件族 syscall 编号（uvm32 式编号 ABI，与 C# EcsSyscall 一致，docs/VM2.md §9.1） ----
+/* ---- 平台 syscall 编号（BuiltinFunctions.Manifest 生成，docs/VM2.md §7.3） ----
  * CallN 的 EXT 字旗标置位时，低 31 位 = 编号，直接引擎内建分发，不经原生名表。
  * 文件实现仍转发 host->native（传规范名）；caps 缺失行为与名表时代逐字一致。 */
 #define ECS_SYSCALL_FLAG     0x80000000u
-/* ECS_SYSCALL_AMIIBO = 16：v2.3 Amiibo 槽位选择（0–19，宿主判越界静默；S-13） */
 enum {
-    ECS_SYSCALL_FWRITE = 1, ECS_SYSCALL_FREAD,
-    ECS_SYSCALL_FOPEN, ECS_SYSCALL_FCLOSE, ECS_SYSCALL_FEOF,
-    ECS_SYSCALL_READFILE, ECS_SYSCALL_WRITEFILE, ECS_SYSCALL_APPENDFILE, ECS_SYSCALL_FILE_EXISTS,
-    ECS_SYSCALL_ALERT, ECS_SYSCALL_ARG, ECS_SYSCALL_ENV, ECS_SYSCALL_APP,
-    ECS_SYSCALL_TIME, ECS_SYSCALL_BEEP, ECS_SYSCALL_AMIIBO, ECS_SYSCALL_OCR_CONF,
+    ECS_SYSCALL_PRINT = 1,
+    ECS_SYSCALL_ALERT = 2,
+    ECS_SYSCALL_RAND = 3,
+    ECS_SYSCALL_TIME = 4,
+    ECS_SYSCALL_BEEP = 5,
+    ECS_SYSCALL_AMIIBO = 6,
+    ECS_SYSCALL_FWRITE = 7,
+    ECS_SYSCALL_FREAD = 8,
+    ECS_SYSCALL_FOPEN = 9,
+    ECS_SYSCALL_FCLOSE = 10,
+    ECS_SYSCALL_FEOF = 11,
+    ECS_SYSCALL_FILE_EXISTS = 12,
+    ECS_SYSCALL_ARG = 13,
+    ECS_SYSCALL_ENV = 14,
+    ECS_SYSCALL_APP = 15,
+    ECS_SYSCALL_OCR_CONF = 16,
+    ECS_SYSCALL_REBOOT = 17,
 };
 
 /* ---- 镜像特征需求掩码（ECX1 头 feats，与 C# EcsImageFeatures 一致，VM2.md §9.1） ----
@@ -135,7 +146,7 @@ enum {
 };
 
 /* ---- 宿主接口（依赖注入；回调缺失 → L2/L3 按 S-21 缺省值表降级，L1 域操作不降级） ----
- * 分层（docs/VM2.md §1）：L1 域操作回调（wait/key/stick/rand）+ L2 syscall 处理器（编号，
+ * 分层（docs/VM2.md §1）：L1 域操作回调（wait/key/stick）+ L2 syscall 处理器（编号，
  * 语义在宿主）+ L3 动态原生（按名）。特征掩码 feats = 本宿主提供的高级能力（ECS_FEAT_*）：
  * S-21 起为元信息，缺省不拒载；strict_caps 置位恢复响亮（加载期校验 + miss 即
  * ECS_ERR_NOSUCHNATIVE，图像标签执行期 ECS_ERR_IL）。 */
@@ -152,7 +163,7 @@ typedef struct ecs_host {
     void    (*key_state)(void *ud, uint8_t key, int down);           /* 按住/松开 */
     void    (*stick_set)(void *ud, uint8_t side, int32_t x, int32_t y);
     void    (*stick_click)(void *ud, uint8_t side, int32_t x, int32_t y, int32_t dur_ms);
-    int32_t (*rand)(void *ud, int32_t max);                          /* [0, max)；max<=0 → 0 */
+
     /* L2 平台 syscall（ECS_SYSCALL_*，语义在宿主参考实现；返回 0=成功，非 0=ECS_ERR_NOSUCHNATIVE） */
     int     (*syscall)(void *ud, int32_t id, ecs_value *args, int32_t nargs, ecs_value *ret);
     /* L3 动态原生（采集洞/EXTERN FFI/ENCODE/JQ 按名分发）；返回 0=成功，非 0=ECS_ERR_NOSUCHNATIVE */

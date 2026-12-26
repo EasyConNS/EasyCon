@@ -34,7 +34,7 @@ $a=1  # 也可以在代码后面添加注释
 
 #### PRINT - 控制台输出
 
-由于历史原因，PRINT 不支持表达式，只能打印变量或字符串，使用 `&` 拼接。
+`PRINT` 和 `ALERT` 是输出语句。用 `&` 分隔各段，裸文本无需引号。只有整段为变量（含 `@` 外部变量）或常量时才取值。函数调用、算式和数组索引按原文输出。要保留段首尾的空格，或输出字面量 `&`、`$变量名`，请给该段加引号。
 
 ```ecs
 # 输出文本（引号可选）
@@ -508,7 +508,8 @@ _NAME = "勇者"
 _RATIO = 1.5
 _ENABLED = true
 
-PRINT _MAX_HP          # 100
+# 输出 100
+PRINT _MAX_HP
 _MAX_HP = 200          # 错误：常量重复定义
 ```
 
@@ -737,6 +738,8 @@ ENDFUNC
 
 ### 7.2 函数调用
 
+独立调用不带括号，例如 `BEEP 440, 100`。只有表达式中的调用带括号，例如 `$r = RAND(10)` 或 `WAIT RAND(100) + 50`。省略全部实参的自定义函数用 `CALL 函数名`。`PRINT`、`ALERT` 使用第 1.2 节的文本分段规则。
+
 ```ecs
 # 调用无返回值函数 - CALL 语法
 CALL say_hello
@@ -758,6 +761,25 @@ $flag = isPositive(5)   # true (1 > 0)
 ```
 
 ### 7.3 函数特性
+
+#### 默认参数
+
+```ecs
+FUNC repeatDelay($times: INT, $ms: INT = 50)
+    FOR $times
+        WAIT $ms
+    NEXT
+ENDFUNC
+
+repeatDelay 3          # 每次 50 ms
+repeatDelay 3, 100    # 每次 100 ms
+```
+
+- 默认参数放在必填参数之后，只能从末尾省略。没有类型标注时，参数类型为 `INT`。
+- 默认值可用 `INT`、`DOUBLE`、`BOOL` 和 `STRING` 字面量，包括负数、`true`、`false` 和空字符串。`DOUBLE` 也接受整数字面量。变量、命名常量、运算和调用不能用作默认值。
+- 编译器在调用处补齐实参。重载匹配程度相同时，优先选择需要补齐参数较少的重载；仍有多个候选时报告歧义。
+
+#### 递归与重载
 
 ```ecs
 # 递归函数
@@ -995,6 +1017,9 @@ $value = JQ($json, ".value")     # 42
 AMIIBO 0             # 切换到槽位0
 AMIIBO 5             # 切换到槽位5
 AMIIBO $slot         # 使用变量
+
+# REBOOT - 请求重启设备（当前静默跳过）
+REBOOT
 ```
 
 ---
@@ -1053,10 +1078,11 @@ ENDFUNC
 
 ### 11.3 标准库
 
-std 与 vision 标准库自动可用，无需导入：
+标准库源码位于仓库根目录的 [lib/std.ecs](../lib/std.ecs) 和 [lib/vision.ecs](../lib/vision.ecs)。构建时两份文本嵌入程序集，运行时自动可用，无需在脚本项目中复制或导入：
 
 ```ecs
-$t = TIME()           # 获取脚本运行时间（毫秒）
+$text = READFILE("config.json")  # std
+$frame = FRAME()                 # vision
 ```
 
 ### 11.4 项目初始化（ezcon init）
@@ -1339,8 +1365,8 @@ $n = NET_RUNH($net, $t)
 $o = NET_OUT(0)
 
 # 释放资源（长脚本建议显式释放张量；会话结束宿主统一回收）
-NET_FREE($img)
-NET_UNLOAD($net)
+NET_FREE $img
+NET_UNLOAD $net
 ```
 
 约定：
@@ -1367,12 +1393,13 @@ $t = NET_SCALE(NET_IMAGE_FILE("test.png", 224, 224, "rgbc"), 1.0 / 255, 0)
 $t = NET_NORM($t, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
 # 推理 + 解码：[1,1000] 向量输出按 1 行 1000 列解码
-NET_RUNH($net, $t)
+NET_RUNH $net, $t
 $cls = NET_ARGMAX(0)
 
 # 类名（可选辅助层：不加载标签表就零依赖）
-NET_LABELS("imagenet_classes.txt")
-PRINT NET_LABEL($cls)
+NET_LABELS "imagenet_classes.txt"
+$label = NET_LABEL($cls)
+PRINT $label
 ```
 
 约定：
@@ -1404,7 +1431,7 @@ WHILE $i < YOLO_COUNT()
     PRINT $cls
     $i = $i + 1
 END
-NET_UNLOAD($net)
+NET_UNLOAD $net
 ```
 
 约定：
@@ -1450,35 +1477,98 @@ PRINT $o0
 
 ### A. 关键字完整列表
 
+<!-- BEGIN GENERATED: keywords -->
 | 类别 | 关键字 |
 |------|--------|
-| 控制流 | IF / ELIF / ELSE / ENDIF |
-| 循环 | FOR / TO / NEXT / WHILE / UNTIL / END / BREAK / CONTINUE |
-| 函数 | FUNC / ENDFUNC / RETURN |
-| 导入 | IMPORT / EXTERN / FROM / AS |
-| 结构 | STRUCT |
-| 逻辑 | and / or / not |
-| 按键 | A / B / X / Y / L / R / ZL / ZR / MINUS / PLUS / HOME / CAPTURE / LCLICK / RCLICK |
-| 摇杆 | LS / RS / UP / DOWN / LEFT / RIGHT / UPLEFT / UPRIGHT / DOWNLEFT / DOWNRIGHT / RESET |
+| 关键字 | `import` / `if` / `elif` / `else` / `endif` / `while` / `until` / `end` / `for` / `to` / `in` / `step` / `break` / `continue` / `next` / `func` / `endfunc` / `return` / `true` / `false` / `reset` / `extern` / `as` / `from` / `struct` |
+| 逻辑词 | `and` / `or` / `not` |
+| 按键 | `A` / `B` / `X` / `Y` / `L` / `R` / `ZL` / `ZR` / `MINUS` / `PLUS` / `HOME` / `CAPTURE` / `LCLICK` / `RCLICK` |
+| 摇杆 | `LS` / `RS` |
+| 方向 | `UP` / `DOWN` / `LEFT` / `RIGHT` / `DOWNLEFT` / `DOWNRIGHT` / `UPLEFT` / `UPRIGHT` |
+<!-- END GENERATED: keywords -->
+
+> 表体由 `test/EasyCon.Tests/Docs/ScriptDocSyncTests.cs` 从 `src/EasyCon.Script/Syntax/Lexer.cs` 的词表生成并校验，
+> 词名保持源码拼写：通用关键字接受全大写或全小写（`true` / `false` 仅全小写），`and` / `or` / `not` 小写，
+> 按键 / 摇杆 / 方向大写。重新生成表体：
+>
+> ```bash
+> EASYCON_REGEN_SCRIPT_DOC=1 dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj -c Release --filter "FullyQualifiedName~ScriptDocSyncTests.Regenerate_DocAppendices"
+> ```
 
 ### B. 内置函数速查
 
-| 函数 | 说明 |
-|------|------|
-| WAIT(ms) | 延时指定毫秒 |
-| TIME() | 获取运行时间 |
-| RAND(max) | 随机数 0~max-1 |
-| LEN(var) | 获取数组/字符串长度 |
-| APPEND(arr, val) | 数组添加元素 |
-| STRING(var) | 转换为字符串 |
-| INT(var) | 转换为整数 |
-| PRINT(msg) | 控制台输出 |
-| ALERT(msg) | 外部推送 |
-| BEEP(freq, dur) | 蜂鸣器 |
-| ENV(name) | 获取环境变量 |
-| ENCODE(arr, type) | 字节数组编码 |
-| JQ(json, query) | JSON查询 |
-| AMIIBO(index) | Amiibo槽位 |
+<!-- BEGIN GENERATED: builtins -->
+| 符号 | 参数 | 返回 | 路由 | 特征位 | MCU | 备注 |
+|------|------|------|------|--------|-----|------|
+| `WAIT` | duration: int = 50 | void | Intrinsic |  | ✓ |  |
+| `APPEND` | array: any, value: any | any | Intrinsic |  | ✓ |  |
+| `LEN` | var: any | int | Intrinsic |  | ✓ |  |
+| `STRING` | var: any | string | Intrinsic |  | ✓ |  |
+| `INT` | var: any | int | Intrinsic |  | ✓ |  |
+| `__CAPTURE__` | x: int, y: int, width: int, height: int | string | NativeName |  |  |  |
+| `__TESSERACT__` | x: int, y: int, width: int, height: int, lang: string | string | NativeName |  |  |  |
+| `__ROI__` | image: string, x: int, y: int, width: int, height: int | string | NativeName |  |  |  |
+| `__TESSERACT_INIT__` | lang: string, dataPath: string, engineMode: string, psmode: string | bool | NativeName |  |  |  |
+| `__CTC_FOLD__` | blank: int, charset: string, base: int | string | NativeName | Vision |  |  |
+| `PRINT` | message: string = "" | void | Syscall |  | ✓ |  |
+| `ALERT` | message: string | void | Syscall |  | ✓ |  |
+| `RAND` | max: int = 100 | int | Syscall |  | ✓ |  |
+| `TIME` |  | int | Syscall |  | ✓ |  |
+| `BEEP` | freq: int, duration: int | void | Syscall |  | ✓ |  |
+| `AMIIBO` | index: int | void | Syscall |  | ✓ |  |
+| `ARG` | index: int | string | Syscall |  | ✓ |  |
+| `ENV` | name: string | string | Syscall |  | ✓ |  |
+| `REBOOT` |  | void | Syscall |  | ✓ |  |
+| `APP` |  | string | Syscall |  | ✓ | 运行时值 |
+| `OCR_CONF` |  | int | Syscall |  |  |  |
+| `FOPEN` | path: string, mode: string | ptr | Syscall | File |  |  |
+| `FREAD` | handle: ptr, count: int | string | Syscall | File | ✓ |  |
+| `FWRITE` | handle: ptr, data: string | int | Syscall | File | ✓ |  |
+| `FCLOSE` | handle: ptr | void | Syscall | File |  |  |
+| `FEOF` | handle: ptr | bool | Syscall | File |  |  |
+| `FILE_EXISTS` | path: string | bool | Syscall | File |  |  |
+| `__ENCODE__` | array: byte[], type: string | string | NativeName |  |  |  |
+| `__JQ__` | json: string, query: string | string | NativeName |  |  |  |
+| `AUDIO_LOAD` | labelName: string | void | NativeName | Audio |  |  |
+| `AUDIO_SCORE` | labelName: string | int | NativeName | Audio |  |  |
+| `AUDIO_UNLOAD` | labelName: string | void | NativeName | Audio |  |  |
+| `NET_LOAD` | path: string | ptr | NativeName | Vision |  |  |
+| `NET_OUT` | index: int | double | NativeName | Vision |  |  |
+| `__NET_IMAGE__` | image: string, width: int, height: int, mode: string | ptr | NativeName | Vision |  |  |
+| `NET_RUNH` | net: ptr, tensor: ptr | int | NativeName | Vision |  |  |
+| `NET_SCALE` | tensor: ptr, scale: double, offset: double | ptr | NativeName | Vision |  |  |
+| `NET_FREE` | handle: ptr | int | NativeName | Vision |  |  |
+| `NET_UNLOAD` | net: ptr | int | NativeName | Vision |  |  |
+| `NET_ARGMAX` | row: int | int | NativeName | Vision |  |  |
+| `NET_ROWS` |  | int | NativeName | Vision |  |  |
+| `NET_NORM` | tensor: ptr, mean: double[], std: double[] | ptr | NativeName | Vision |  |  |
+| `__NET_IMAGE_FILE__` | path: string, width: int, height: int, mode: string | ptr | NativeName | Vision |  |  |
+| `NET_LABELS` | path: string | int | NativeName |  |  |  |
+| `NET_LABEL` | index: int | string | NativeName |  |  |  |
+| `__YOLO_DECODE__` | thresh: double, scale: double, padX: double, padY: double, roiX: int, roiY: int | int | NativeName | Vision |  |  |
+| `YOLO_COUNT` |  | int | NativeName | Vision |  |  |
+| `YOLO_CLS` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_SCORE` | index: int | double | NativeName | Vision |  |  |
+| `YOLO_X1` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_Y1` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_X2` | index: int | int | NativeName | Vision |  |  |
+| `YOLO_Y2` | index: int | int | NativeName | Vision |  |  |
+| `__DET_BOXES__` | thresh: double, scale: double, roiX: int, roiY: int, mapW: int, mapH: int | int | NativeName | Vision |  |  |
+| `DET_COUNT` |  | int | NativeName | Vision |  |  |
+| `DET_X` | index: int | int | NativeName | Vision |  |  |
+| `DET_Y` | index: int | int | NativeName | Vision |  |  |
+| `DET_W` | index: int | int | NativeName | Vision |  |  |
+| `DET_H` | index: int | int | NativeName | Vision |  |  |
+| `ENCODE` | array: byte[], type: string = "utf8" | string | StdlibSource |  |  |  |
+| `JQ` | json: string, query: string | string | StdlibSource |  |  |  |
+| `READFILE` | path: string | string | StdlibSource | File |  |  |
+| `WRITEFILE` | path: string, data: string | void | StdlibSource | File |  |  |
+| `APPENDFILE` | path: string, data: string | void | StdlibSource | File |  |  |
+<!-- END GENERATED: builtins -->
+
+> 表体由同一测试从 `src/EasyCon.Script/Binding/BuiltinFunctions.cs` 的能力清单（`Manifest`）生成并校验：
+> `__` 前缀符号为宿主洞函数（lib-only 或内联打洞），备注「运行时值」为 ABI 运行时值而非脚本可调用函数。
+> 各函数语义见正文「第十部分：内置函数」等章节，路由语义见 docs/VM2.md §7。
 
 ### C. 类型对照表
 

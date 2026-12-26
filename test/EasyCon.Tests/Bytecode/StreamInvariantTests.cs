@@ -4,7 +4,7 @@ using EasyCon.Script.Bytecode;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// 编解码互逆验证网（docs/SingleStreamFormat.md §4 N2 + N6，v3 定长编码）：
+/// 编解码互逆验证网（docs/VM2.md §3.1 N2 + N6，v3 定长编码）：
 ///   Lift(Project(x)) ≡ x（逐指令等价）；Project(Lift(b)) == b（字节恒等）——定长布局下无条件下成立。
 /// 覆盖：corpus + 合成边界值用例（AsBx s16、ABx u16、IsJ s24、槽位 u8 + 255 无接收哨兵、
 /// 8B 数据字）；截断拒读；跳转落点必须为指令起始字节；格式位宽越界响亮失败。

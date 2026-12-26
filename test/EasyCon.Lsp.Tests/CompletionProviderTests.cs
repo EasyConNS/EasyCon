@@ -42,7 +42,7 @@ public class CompletionProviderTests
             Assert.That(labels, Does.Contain("PRINT"));
             Assert.That(labels, Does.Contain("ALERT"));
             Assert.That(labels, Does.Contain("RAND"));
-            // 与 BuiltinFunctions.Manifest 同步的真实内建面（旧断言里的 TIME 并非内建函数）
+            Assert.That(labels, Does.Contain("TIME"));
             Assert.That(labels, Does.Contain("FOPEN"));
             Assert.That(labels, Does.Contain("OCR_CONF"));
             Assert.That(labels, Does.Contain("AUDIO_LOAD"));
@@ -70,7 +70,7 @@ public class CompletionProviderTests
     public void GetCompletions_OmitsRuntimeValueSyscalls()
     {
         IEnumerable<string> labels = CompletionProvider.GetCompletions(null).Items.Select(item => item.Label);
-        Assert.That(labels, Does.Not.Contain("APP").And.Not.Contain("TIME"));
+        Assert.That(labels, Does.Not.Contain("APP"));
     }
 
     [Test]

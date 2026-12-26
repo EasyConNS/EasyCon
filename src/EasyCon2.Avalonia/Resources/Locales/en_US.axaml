@@ -7,6 +7,7 @@
     <x:String x:Key="Text.Menu.Preferences" xml:space="preserve">Preferences</x:String>
     <x:String x:Key="Text.Menu.CheckUpdate" xml:space="preserve">Check for Updates</x:String>
     <x:String x:Key="Text.Menu.OpenConfigDir" xml:space="preserve">Open Config Directory</x:String>
+    <x:String x:Key="Text.Menu.Navigation" xml:space="preserve">Navigation menu</x:String>
 
     <!-- Panels and tabs -->
     <x:String x:Key="Text.Panel.Switch">MCU Connection</x:String>
@@ -38,9 +39,13 @@
     <!-- Common status and buttons -->
     <x:String x:Key="Text.Status.NotConnected">Not Connected</x:String>
     <x:String x:Key="Text.Status.Connected">Connected</x:String>
+    <x:String x:Key="Text.Status.Reconnecting">Reconnecting...</x:String>
+    <x:String x:Key="Text.Status.Unavailable">Service Unavailable</x:String>
+    <x:String x:Key="Text.Status.Incompatible">Incompatible Version</x:String>
     <x:String x:Key="Text.Status.ConnectedWithPort">Connected: {0}</x:String>
     <x:String x:Key="Text.Status.Disconnected">Disconnected</x:String>
     <x:String x:Key="Text.Status.Connecting">Connecting...</x:String>
+    <x:String x:Key="Text.Status.Stopped">Stopped</x:String>
     <x:String x:Key="Text.Status.ConnectFailed">Connection Failed</x:String>
     <x:String x:Key="Text.Status.AudioSilent">Audio received, currently silent</x:String>
     <x:String x:Key="Text.Status.AudioUnsupported">Audio input is not supported on this platform</x:String>
@@ -77,6 +82,7 @@
     <!-- Run control -->
     <x:String x:Key="Text.Btn.Run">Run</x:String>
     <x:String x:Key="Text.Btn.Stop">Stop</x:String>
+    <x:String x:Key="Text.Btn.Restart">Restart</x:String>
     <x:String x:Key="Text.Msg.RunScriptFail">Failed to run script: {0}</x:String>
 
     <!-- Capture -->
@@ -185,6 +191,42 @@
     <x:String x:Key="Text.Config.CustomLayout">Custom Layout Areas</x:String>
     <x:String x:Key="Text.Config.Capture">Capture</x:String>
     <x:String x:Key="Text.Config.About">About</x:String>
+    <x:String x:Key="Text.Config.Group.Theme">Theme</x:String>
+    <x:String x:Key="Text.Config.Group.Appearance">Appearance</x:String>
+    <x:String x:Key="Text.Config.Group.Connection">Connections</x:String>
+    <x:String x:Key="Text.Config.Group.Server">Manage Server Connection</x:String>
+    <x:String x:Key="Text.Config.Server.Connection">Connection</x:String>
+    <x:String x:Key="Text.Config.Group.Script">Script</x:String>
+    <x:String x:Key="Text.Config.Group.Workspace">Workspace</x:String>
+    <x:String x:Key="Text.Config.Group.Shortcut">Shortcuts</x:String>
+    <x:String x:Key="Text.Workspace.Hint">Choose where the video and output panel docks: bottom is the current layout, right is the original stacked right-side layout.</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Title">Unsaved Changes</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Message">The current script has unsaved changes. Exit without saving?</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Discard">Discard and Exit</x:String>
+    <x:String x:Key="Text.Dock.Bottom">Bottom</x:String>
+    <x:String x:Key="Text.Dock.Right">Right</x:String>
+    <x:String x:Key="Text.Dock.Left">Left</x:String>
+    <x:String x:Key="Text.Dock.Top">Top</x:String>
+    <x:String x:Key="Text.Shortcut.Hint">Changes apply immediately and save automatically; leave empty to disable, e.g. Ctrl+Shift+K.</x:String>
+    <x:String x:Key="Text.Shortcut.Invalid">Invalid shortcut: use Ctrl/Shift/Alt/Meta with a letter, digit or function key.</x:String>
+    <x:String x:Key="Text.Shortcut.ResetAll">Reset Default Shortcuts</x:String>
+    <x:String x:Key="Text.Shortcut.Save">Save Script</x:String>
+    <x:String x:Key="Text.Shortcut.SaveAs">Save Script As</x:String>
+    <x:String x:Key="Text.Shortcut.Palette">Command Palette</x:String>
+    <x:String x:Key="Text.Shortcut.Run">Run Script</x:String>
+    <x:String x:Key="Text.Shortcut.Format">Format Script</x:String>
+    <x:String x:Key="Text.Shortcut.AiAgent">AI Agent</x:String>
+    <x:String x:Key="Text.Shortcut.BottomPanel">Toggle Bottom Panel</x:String>
+    <x:String x:Key="Text.Shortcut.Monitor">Show/Hide Monitor</x:String>
+    <x:String x:Key="Text.Shortcut.Device">Toggle Device Drawer</x:String>
+    <x:String x:Key="Text.Shortcut.TabEditor">Script Editor Tab</x:String>
+    <x:String x:Key="Text.Shortcut.TabTag">Tag Editor Tab</x:String>
+    <x:String x:Key="Text.Shortcut.TabConfig">User Config Tab</x:String>
+    <x:String x:Key="Text.Shortcut.TabFeature">Feature Center Tab</x:String>
+    <x:String x:Key="Text.Shortcut.Config">Open Config</x:String>
+    <x:String x:Key="Text.Diagnostic.Copy">Copy Diagnostics</x:String>
+    <x:String x:Key="Text.Diagnostic.ToolTip">Copy version/environment, device status and workspace state to clipboard</x:String>
+    <x:String x:Key="Text.Diagnostic.CopiedLog">Copied diagnostic status to clipboard.</x:String>
     <x:String x:Key="Text.Config.PushSettings">Push Settings</x:String>
     <x:String x:Key="Text.Config.McpServers">MCP Servers</x:String>
     <x:String x:Key="Text.Config.Models">Models</x:String>
@@ -372,4 +414,48 @@
     <x:String x:Key="Text.AudioMatch.InvalidAudio">Invalid audio received. Old data was cleared. Check the input device and format.</x:String>
     <x:String x:Key="Text.AudioMatch.Stopped">Listening stopped; hit records are kept. Starting again clears the session results.</x:String>
     <x:String x:Key="Text.AudioMatch.Hint">Similarity scores are integers from 0 to 100, rounded down, matching ECS AUDIO_SCORE. Start at 85, test both target and ordinary game sounds, then use your calibrated threshold in the script's IF.</x:String>
+
+    <!-- Unified workbench: command bar, status bar and command palette -->
+    <x:String x:Key="Text.Device.Switch">MCU</x:String>
+    <x:String x:Key="Text.Device.Capture">Capture</x:String>
+    <x:String x:Key="Text.Device.Audio">Audio</x:String>
+    <x:String x:Key="Text.Device.Controller">Gamepad</x:String>
+    <x:String x:Key="Text.Device.Server">Server</x:String>
+    <x:String x:Key="Text.Device.ServerHint">The background service is provided by ezcon serve; start it manually if unavailable</x:String>
+    <x:String x:Key="Text.Device.Title">Device Connections</x:String>
+    <x:String x:Key="Text.Device.OpenHint">Open device connection panel</x:String>
+    <x:String x:Key="Text.Status.Saved">Saved</x:String>
+    <x:String x:Key="Text.Status.Unsaved">Unsaved</x:String>
+    <x:String x:Key="Text.Btn.Close">Close</x:String>
+    <x:String x:Key="Text.Btn.Cancel">Cancel</x:String>
+    <x:String x:Key="Text.Btn.Format">Format</x:String>
+    <x:String x:Key="Text.BottomPanel.Toggle">Toggle bottom panel (Ctrl+J)</x:String>
+    <x:String x:Key="Text.Command.Open">Commands</x:String>
+    <x:String x:Key="Text.Command.Placeholder">Type to search commands…</x:String>
+    <x:String x:Key="Text.Command.Empty">No matching commands</x:String>
+    <x:String x:Key="Text.Command.Hint">Open command palette (Ctrl+K)</x:String>
+    <x:String x:Key="Text.Command.SubmitHint">↑↓ Select · Enter Run · Esc Close</x:String>
+    <x:String x:Key="Text.Command.ArgumentSyntax">Arguments: command + value, e.g. "color dark" or "tool splatoon"</x:String>
+    <x:String x:Key="Text.Command.ColorScheme">Switch color scheme</x:String>
+    <x:String x:Key="Text.Command.ColorScheme.Hint">Argument: light / warm / dark</x:String>
+    <x:String x:Key="Text.Command.ThemeStyle">Switch theme style</x:String>
+    <x:String x:Key="Text.Command.ThemeStyle.Hint">Argument: classic / card</x:String>
+    <x:String x:Key="Text.Command.OpenTool">Open tool</x:String>
+    <x:String x:Key="Text.Command.OpenTool.Hint">Argument: AI Agent / syntax / audio labels / splatoon / key mapping…</x:String>
+    <x:String x:Key="Text.Command.RunScript">Run Script</x:String>
+    <x:String x:Key="Text.Command.StopScript">Stop Script</x:String>
+    <x:String x:Key="Text.Command.OpenScript">Open Script…</x:String>
+    <x:String x:Key="Text.Command.CloseScript">Close Script</x:String>
+    <x:String x:Key="Text.Command.Format">Format Script</x:String>
+    <x:String x:Key="Text.Command.DockBottom">Dock Panel: Bottom</x:String>
+    <x:String x:Key="Text.Command.DockRight">Dock Panel: Right</x:String>
+    <x:String x:Key="Text.Command.DockLeft">Dock Panel: Left</x:String>
+    <x:String x:Key="Text.Command.DockTop">Dock Panel: Top</x:String>
+    <x:String x:Key="Text.Command.OpenGitHub">Open GitHub</x:String>
+    <x:String x:Key="Text.Command.Category.Run">Run</x:String>
+    <x:String x:Key="Text.Command.Category.File">File</x:String>
+    <x:String x:Key="Text.Command.Category.Edit">Edit</x:String>
+    <x:String x:Key="Text.Command.Category.View">View</x:String>
+    <x:String x:Key="Text.Command.Category.Tools">Tools</x:String>
+    <x:String x:Key="Text.Command.Category.Config">Config</x:String>
 </ResourceDictionary>

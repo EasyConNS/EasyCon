@@ -108,21 +108,6 @@ internal static class SsaGlobalPromotion
         foreach (var (fn, globals) in functionLocals)
         {
             PromoteFunctionLocals(fn, globals);
-            if (Environment.GetEnvironmentVariable("ECX_GP_TRACE") == "1")
-                DumpFn(fn, "post-promotion");
-        }
-    }
-
-    static void DumpFn(SsaFunction fn, string tag)
-    {
-        if (!fn.Symbol.Name.Contains("eval")) return;
-        foreach (var b in fn.Blocks)
-        {
-            var bc = b.BranchCondition != null ? $" bc=v{b.BranchCondition.Id}:{b.BranchCondition.Op}(u{b.BranchCondition.Uses})" : "";
-            var phis = b.Phis.Count > 0
-                ? " phis=[" + string.Join(",", b.Phis.Select(p => $"v{p.Id}<-[{string.Join(",", p.ExtraArgs?.Select(a => $"v{a.Id}:{a.Op}") ?? [])}]")) + "]" : "";
-            static string AuxOf(SsaValue i) => i.Aux is Symbols.GlobalVariableSymbol gs ? $":{gs.Name}" : "";
-            Console.Error.WriteLine($"[gp {tag}] fn={fn.Symbol.Name} b{b.Id} preds=[{string.Join(",", b.Predecessors.Select(p => p.Id))}]{bc}{phis} insts=[{string.Join(", ", b.Instructions.Select(i => $"v{i.Id}:{i.Op}{AuxOf(i)}(u{i.Uses})"))}]");
         }
     }
 

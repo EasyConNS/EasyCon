@@ -5,8 +5,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../../lib/std.ecs;../../lib/vision.ecs" LogicalName="lib/%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="EasyCon.Lsp" />
     <InternalsVisibleTo Include="EasyCon.Lsp.Tests" />
     <InternalsVisibleTo Include="EasyCon.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
   </ItemGroup>
 </Project>

@@ -12,7 +12,7 @@ namespace EasyCon.Script.Bytecode;
 ///
 /// 规则：降级不是旁路——按指令的接收槽语义走正常槽写原语，「换一个结果值」；
 /// 表外条目（未知编号 / 未知原生名）不降级，保持 ECS_ERR_NOSUCHNATIVE 响亮失败；
-/// L1 域操作（wait/key/stick/rand）不降级；strict_caps 宿主整体绕过本表恢复响亮行为。
+/// L1 域操作（wait/key/stick）不降级；strict_caps 宿主整体绕过本表恢复响亮行为。
 /// </summary>
 public static class EcsCapabilityDefaults
 {
@@ -29,7 +29,6 @@ public static class EcsCapabilityDefaults
             case EcsSyscall.FWrite:    /* PRINT 降级：静默仍返 len（S-14） */
                 return TaggedValue.FromInt(ctx.Str(args[1]).Length);
             case EcsSyscall.FRead:
-            case EcsSyscall.ReadFile:
                 return ctx.Str("");
             case EcsSyscall.FOpen:
                 return TaggedValue.FromPtr(-1);   /* 无效句柄（PTR 类型——AsPtr 消费方契约） */
@@ -37,16 +36,17 @@ public static class EcsCapabilityDefaults
             case EcsSyscall.FileExists:
                 return TaggedValue.FromInt(0);
             case EcsSyscall.FClose:
-            case EcsSyscall.WriteFile:
-            case EcsSyscall.AppendFile:
+            case EcsSyscall.Print:
             case EcsSyscall.Alert:
             case EcsSyscall.Beep:
             case EcsSyscall.Amiibo:
+            case EcsSyscall.Reboot:
                 return TaggedValue.Void;
             case EcsSyscall.Arg:
             case EcsSyscall.Env:
             case EcsSyscall.App:
                 return ctx.Str("");
+            case EcsSyscall.Rand:
             case EcsSyscall.Time:
                 return TaggedValue.FromInt(0);
             case EcsSyscall.OcrConf:

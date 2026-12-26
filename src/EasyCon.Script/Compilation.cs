@@ -119,7 +119,8 @@ public sealed class CompileOptions
         // M7：合入 SSA 全局提升修复，使旧音频分支的编译缓存失效。
         // M9：统一为完整操作数的执行计划，旧寄存器上限错误缓存失效。
         // M10：ECM1 类型表字段大小不再截断，失效此前可写入但有损的缓存。
-        return $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=10";
+        // M11：统一函数调用；输出按文本分段；调用点填充 ECS 默认参数。
+        return $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=11";
     }
 }
 

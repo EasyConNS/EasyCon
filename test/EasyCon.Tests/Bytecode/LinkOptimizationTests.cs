@@ -103,7 +103,7 @@ public class LinkOptimizationTests
     [Test]
     public void DeadStdlibFunctions_StrippedFromImage()
     {
-        // 仅用 PRINT（std）：vision 的 FRAME/OCR/ROI/OCR_INIT 及 std 未用函数不进镜像
+        // 仅用内置 PRINT：vision 的 FRAME/OCR/ROI/OCR_INIT 及 std 未用函数不进镜像
         File.WriteAllText(Path.Combine(_dir, "main.ecs"),
             "$s = \"hi\" & 1\nPRINT $s\n");
 
@@ -113,7 +113,7 @@ public class LinkOptimizationTests
         var image = result.Image!;
         var names = image.Functions.Select(f => f.Name).ToList();
 
-        foreach (var dead in new[] { "FRAME", "OCR", "ROI", "OCR_INIT", "TIME" })
+        foreach (var dead in new[] { "FRAME", "OCR", "ROI", "OCR_INIT", "READFILE" })
             Assert.That(names, Does.Not.Contain(dead), $"未调用的 stdlib 函数 {dead} 应被消除");
 
         var totalCompiled = result.Artifacts.Sum(a => a.Functions.Count);
@@ -190,11 +190,11 @@ public class LinkOptimizationTests
 
         // 名表只承载 L3（采集洞 "__xxx__" / FFI "库!导出名" / ENCODE / JQ）——本脚本全不引用
         Assert.That(image.Natives, Is.Empty, "L2 全集编号化后，纯内建脚本名表应为空");
-        Assert.That(image.Features & EcsImageFeatures.File, Is.Not.Zero, "文件族 syscall → FILE");
+        Assert.That(image.Features & EcsImageFeatures.File, Is.Zero, "PRINT 无需文件能力");
         Assert.That(image.Features & (EcsImageFeatures.Ffi | EcsImageFeatures.Capture | EcsImageFeatures.Il),
             Is.Zero, "无 FFI/采集洞/IL 需求");
 
-        // syscall 编号调用在镜像中直传旗标：FWRITE=1 / ALERT=10 / ARG=11
+        // syscall 编号调用在镜像中直传旗标
         var seen = new HashSet<int>();
         foreach (var f in image.Functions)
             foreach (var ins in f.Instructions)
@@ -205,7 +205,7 @@ public class LinkOptimizationTests
                 if ((ext & EcsSyscall.CallFlag) != 0)
                     seen.Add((int)(ext & 0x7FFFFFFFu));
             }
-        Assert.That(seen, Is.SupersetOf(new[] { EcsSyscall.FWrite, EcsSyscall.Alert, EcsSyscall.Arg }),
+        Assert.That(seen, Is.SupersetOf(new[] { EcsSyscall.Print, EcsSyscall.Alert, EcsSyscall.Arg }),
             "PRINT/ALERT/ARG 应发对应编号的 syscall CallN");
 
         // 常量池不大于被引用数（每条至少被一处 LoadK/Img 引用）

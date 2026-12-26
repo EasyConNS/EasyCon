@@ -240,16 +240,6 @@ public class ModuleInterfaceTests
         PRINT $r
         """;
 
-    // 最小 std 接口源（main 只用 PRINT；接口提取只收集声明，函数体不求值）
-    const string StdMinimalSource = """
-        FUNC print($output: STRING)
-            FWRITE $STDOUT, $output
-        ENDFUNC
-        FUNC PRINT($output: STRING)
-            FWRITE $STDOUT, $output
-        ENDFUNC
-        """;
-
     [Test]
     public void M3_InterfaceBackend_BindingEquivalence()
     {
@@ -272,13 +262,11 @@ public class ModuleInterfaceTests
             // ---- 路径 B（接口后端）：依赖以接口区提供，Synthesize 后绑定 ----
             var ifaceU = ModuleInterfaceBuilder.FromSyntaxTree(
                 SyntaxTree.Parse(SourceText.From(LibSource, "utils.ecs")), "utils");
-            var ifaceStd = ModuleInterfaceBuilder.FromSyntaxTree(
-                SyntaxTree.Parse(SourceText.From(StdMinimalSource, "std.ecs")), "std");
             // 接口后端替代 IMPORT 解析：main 树不含 IMPORT 语句
             var mainBody = MainSource.Replace("IMPORT \"utils.ecs\"", "");
             var mainTree = SyntaxTree.Parse(SourceText.From(mainBody, "main.ecs"));
             var (resolution, _) = InterfaceScopeSynthesizer.Synthesize(mainTree,
-                [new ImportedInterface(ifaceStd, null), new ImportedInterface(ifaceU, null)]);
+                [new ImportedInterface(ifaceU, null)]);
             var bound = Binder.BindProgram(resolution, ImmutableHashSet<string>.Empty);
             Assert.That(bound.Diagnostics.Where(d => d.IsError), Is.Empty,
                 "接口路径绑定应无错误：" + string.Join("; ", bound.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));

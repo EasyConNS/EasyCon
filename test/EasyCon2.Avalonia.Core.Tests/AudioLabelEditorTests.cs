@@ -137,14 +137,8 @@ public class AudioLabelEditorTests
 
             await vm.SaveCommand.ExecuteAsync(null);
 
-            // Create the ECS afterward, in the folder selected when the label was saved.
-            string scriptPath = Path.Combine(scriptDirectory, "test.ecs");
-            File.WriteAllText(scriptPath, "AUDIO_LOAD \"test\"\nRETURN AUDIO_SCORE(\"test\")");
-            using IAudioSession session = new AudioLabelService(source, Path.GetDirectoryName(scriptPath)).BeginRun(default);
-            session.Load("test", default);
-            Assert.That(session.Score("test", default), Is.Zero,
-                "The ECS service must load the saved label successfully; the new recognition starts at zero.");
-
+            // The ECS service loads from the script-relative audiolabel folder; covered in
+            // EasyCon.Tests/Capabilities/AudioCapabilityTests. Here verify the persisted layout.
             AudioLabel saved = AudioLabelStore.Load(Path.Combine(scriptDirectory, "audiolabel", "test.audiolabel", "label.json"));
             Assert.Multiple(() =>
             {

@@ -7,7 +7,7 @@ using System.Text;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// 产物体积剖析（docs/SingleStreamFormat.md §4 N5 → ECX1 平铺）：以例程「光速过帧」为基准，
+/// 产物体积剖析（docs/VM2.md §5，ECX1 平铺）：以例程「光速过帧」为基准，
 /// 输出平铺镜像逐表字节构成，并核算布局与产物字节一致。
 /// 尺寸基线见 baselines/sizes.md；容器化门槛 = 总字节数不劣于基线量级（N1②）。
 /// </summary>

@@ -1,7 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EasyCon.Capture;
-using EasyCon.Core;
 using EasyCon2.Avalonia.Services;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -51,7 +50,7 @@ public partial class TagEditorViewModel : ObservableObject
 
     public bool HasSourceImage => SourcePng != null;
 
-    public static readonly IReadOnlyList<SearchMethod> SearchMethods = ECCore.GetSearchMethods().ToList();
+    public static readonly IReadOnlyList<SearchMethod> SearchMethods = SearchMethodExtension.Enabled;
 
     public static readonly IReadOnlyList<string> ParameterOptions =
     [

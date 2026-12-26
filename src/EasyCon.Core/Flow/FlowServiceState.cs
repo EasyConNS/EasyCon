@@ -164,7 +164,7 @@ public sealed class FlowServiceState : IDisposable
     // ---- 能力装配 ----
 
     /// <summary>
-    /// 配置服务侧 OCR 后端（none | tesseract | ppocr）。
+    /// 配置服务侧 OCR 后端（none | tesseract | ppocr | maa；ppocr 与 maa 都必须给 modelDir）。
     /// 切换会释放旧引擎并延迟到下次运行/试跑时重建；返回错误消息（null = 成功）。
     /// </summary>
     public string? SetOcrBackend(string backend, string? modelDir = null)

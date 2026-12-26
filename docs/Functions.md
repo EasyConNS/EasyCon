@@ -8,15 +8,15 @@
 - 类型标注：`INT` 整数、`DOUBLE` 小数、`BOOL` 布尔、`STRING` 字符串、`BYTE[]` 字节数组
 - `[参数]` 表示可选参数，省略时使用默认值
 - 两种调用写法都合法：
-  - 语句式（不接返回值）：`WAIT 100`、`ALERT "你好"`
-  - 表达式（接返回值）：`$x = LEN($arr)`
+  - 独立语句不带括号：`WAIT 100`、`BEEP 440, 100`
+  - 只有表达式中的调用带括号：`$x = LEN($arr)`、`WAIT RAND(100) + 50`
 - 平台标注：【桌面】= GUI / CLI 运行；【单片机】= 编译 `.ecx` 烧录后运行
 
 ---
 
 ## 1. 输出与提醒
 
-### PRINT([message])
+### PRINT [message]
 向运行日志输出一行。
 
 | 参数 | 类型 | 说明 |
@@ -30,11 +30,11 @@ PRINT $x                 # 输出 5
 PRINT "计数: " & $x      # 用 & 拼接，输出 计数: 5
 ```
 
-- 参数按"文本片段"解析：`$变量`、`"字符串"`、`&` 拼接直接求值；
-  函数调用与数组索引的结果，先存入变量再打印。
+- `PRINT` 和 `ALERT` 用 `&` 分隔文本段。裸文本不需要引号，完整的变量和常量段替换为其值。带引号的文本可以包含 `&`。
+- `PRINT RAND()` 输出原文 `RAND()`。函数调用、运算和数组索引的结果需先存入变量再输出。
 - 文本以 `\` 结尾表示续行：下一段输出接在同一行。
 
-### ALERT(message)
+### ALERT message
 向运行日志写入提醒，并通过桌面宿主配置的通知渠道推送。单片机上静默忽略。
 
 | 参数 | 类型 | 说明 |
@@ -160,6 +160,13 @@ $home = ENV("HOME")
 ```ecs
 AMIIBO 3
 WAIT 500
+```
+
+### REBOOT()
+请求重启控制台/设备（syscall #18）。当前宿主未实现，编译与运行均静默跳过，不产生任何副作用。
+
+```ecs
+REBOOT
 ```
 
 ---
@@ -343,9 +350,9 @@ $j = JQ("{\"a\":{\"b\":[10,20]}}", ".a.b[1]")    # "20"
 
 ### FWRITE(handle, data): INT
 向目标通道写数据，返回写入长度。
-- `handle = 1`：输出到运行日志（PRINT 的底层就是它），行尾 `\` 续行规则相同；
+- `handle = 1`：输出到运行日志，行尾 `\` 续行规则与 PRINT 相同；
 - `handle = 2`：输出到错误通道；
-- 其余句柄值属于文件句柄族，为后续版本预留。
+- `handle >= 3`：写入 `FOPEN` 以 `"w"` / `"a"` 打开的文件句柄（见下文）；写只读句柄或无效句柄返回 -1。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
@@ -360,7 +367,7 @@ FWRITE 2, "写进错误通道"
 ### FREAD(handle, count): STRING
 从目标通道读文本。
 - `handle = 0`：从控制台读一行（交互式脚本用；GUI 下无输入源时立即返回空串）；
-- 其余句柄值属于文件句柄族，为后续版本预留。
+- `handle >= 3`：读取 `FOPEN` 以 `"r"` 打开的文件句柄（见下文）；读只写句柄或无效句柄返回空串。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
@@ -371,21 +378,148 @@ FWRITE 2, "写进错误通道"
 $line = FREAD(0, 0)
 ```
 
-### 文件句柄族（后续版本开放）
+### 文件句柄族（概览）
 `FOPEN(path, mode)` / `FCLOSE(handle)` / `FEOF(handle)` /
 `READFILE(path)` / `WRITEFILE(path, data)` / `APPENDFILE(path, data)` /
-`FILE_EXISTS(path)` 为文件读写预留接口，当前版本开放的是上面的标准流读写。
-涉及外部数据时，现阶段推荐通过脚本参数（`ARG`）等宿主通道传入。
+`FILE_EXISTS(path)` 在桌面端已实现可用，逐个说明见下文各节；
+含这些调用的脚本无法导出单片机离线字节码（依赖 PC 宿主能力）。
+涉及外部数据时，也可以通过脚本参数（`ARG`）等宿主通道传入。
 
 | 函数 | 参数 | 返回 |
 |------|------|------|
-| FOPEN | path：STRING 文件路径；mode：STRING 打开方式（`"r"` 读 / `"w"` 写 / `"a"` 追加） | INT 句柄 |
-| FCLOSE | handle：INT 文件句柄 | - |
-| FEOF | handle：INT 文件句柄 | BOOL 是否到末尾 |
+| FOPEN | path：STRING 文件路径；mode：STRING 打开方式（`"r"` 读 / `"w"` 写 / `"a"` 追加） | PTR 句柄（失败 -1） |
+| FCLOSE | handle：PTR 文件句柄 | - |
+| FEOF | handle：PTR 文件句柄 | BOOL 是否到末尾 |
 | READFILE | path：STRING 文件路径 | STRING 全部内容 |
 | WRITEFILE | path：STRING 文件路径；data：STRING 内容 | - |
 | APPENDFILE | path：STRING 文件路径；data：STRING 追加内容 | - |
 | FILE_EXISTS | path：STRING 文件路径 | BOOL 是否存在 |
+
+### FOPEN(path, mode): PTR
+打开文件，返回文件句柄（PTR）；失败返回 -1，不抛异常。
+- `mode` 只接受 `"r"`（读）、`"w"`（覆盖写，文件不存在则创建）、`"a"`（追加写，文件不存在则创建），其它取值一律返回 -1；
+- 句柄从 3 起分配（`0` / `1` / `2` 是标准流），文本按 UTF-8 读写；
+- 相对路径按宿主进程当前工作目录解析（实现不对路径做任何变换）；
+- 每次脚本运行结束时，宿主会关闭所有仍打开的句柄。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| path | STRING | 文件路径 |
+| mode | STRING | 打开方式：`"r"` 读 / `"w"` 覆盖写 / `"a"` 追加写 |
+
+```ecs
+$h = FOPEN("data.txt", "r")
+IF $h >= 0
+    $all = FREAD($h, 0)
+    FCLOSE $h
+    PRINT $all
+ENDIF
+```
+
+【桌面】可用；宿主未装配文件能力时按缺省值表降级（`FOPEN` 恒返回 -1）。【单片机】离线导出即报错。
+
+### FCLOSE(handle)
+关闭 `FOPEN` 打开的句柄（写句柄在关闭时落盘）。无返回值。
+- 句柄 `< 3`（标准流）、未打开或已关闭的句柄：静默忽略，不报错。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| handle | PTR | `FOPEN` 返回的文件句柄 |
+
+```ecs
+$h = FOPEN("run.log", "a")
+FWRITE $h, "一行日志"
+FCLOSE $h
+```
+
+【桌面】可用。【单片机】离线导出即报错。
+
+### FEOF(handle): BOOL
+读句柄是否已到文件末尾。
+- `"r"` 打开的句柄：按"后面是否还有字符"判定（判定本身不消耗内容），读完返回 `true`；
+- `handle = 0`（标准输入）恒为 `false`；
+- 写句柄、未打开或已关闭的句柄返回 `true`；判定过程出现异常时同样返回 `true`。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| handle | PTR | `FOPEN` 返回的文件句柄 |
+
+```ecs
+$h = FOPEN("data.txt", "r")
+WHILE FEOF($h) == false
+    $chunk = FREAD($h, 64)
+    PRINT $chunk
+END
+FCLOSE $h
+```
+
+【桌面】可用；无文件能力时降级为 `false`。【单片机】离线导出即报错。
+
+### READFILE(path): STRING
+读整个文件的文本（UTF-8）。std 组合实现：`FOPEN(path, "r")` → `FREAD(h, 0)` → `FCLOSE(h)`。
+- 文件不存在或打开失败时返回空串，不报错——因此"空文件"与"读不到"无法区分，需要区分时先判断 `FILE_EXISTS`。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| path | STRING | 文件路径 |
+
+```ecs
+$text = READFILE("config.txt")
+PRINT $text
+```
+
+【桌面】可用；无文件能力时降级为空串。【单片机】离线导出即报错。
+
+### WRITEFILE(path, data)
+覆盖写整个文件（UTF-8）：文件不存在则创建，存在则整体覆盖。std 组合实现：`FOPEN(path, "w")` → `FWRITE(h, data)` → `FCLOSE(h)`。无返回值。
+- 打开或写入失败时静默无效果（不报错），需要确认时用 `FILE_EXISTS` 复核。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| path | STRING | 文件路径 |
+| data | STRING | 写入的文本 |
+
+```ecs
+WRITEFILE "out.txt", "第一行"
+```
+
+【桌面】可用。【单片机】离线导出即报错。
+
+### APPENDFILE(path, data)
+在文件末尾追加文本（UTF-8）：文件不存在则创建。std 组合实现：`FOPEN(path, "a")` → `FWRITE(h, data)` → `FCLOSE(h)`。无返回值。
+- 不自动换行：`WRITEFILE("a.txt", "line1")` 之后再 `APPENDFILE("a.txt", "line2")`，读回的是 `line1line2`；需要换行时自行在 `data` 里带上换行（字符串里换行的具体写法以实现为准）；
+- 打开或写入失败时静默无效果（不报错）。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| path | STRING | 文件路径 |
+| data | STRING | 追加的文本 |
+
+```ecs
+WRITEFILE "a.txt", "line1"
+APPENDFILE "a.txt", "line2"
+$text = READFILE("a.txt")     # "line1line2"
+```
+
+【桌面】可用。【单片机】离线导出即报错。
+
+### FILE_EXISTS(path): BOOL
+判断文件是否存在。
+- 按 .NET `File.Exists` 语义：目录返回 `false`，路径为空或非法同样返回 `false`，不报错。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| path | STRING | 文件路径 |
+
+```ecs
+$ok = FILE_EXISTS("config.txt")
+IF $ok == true
+    $text = READFILE("config.txt")
+    PRINT $text
+ENDIF
+```
+
+【桌面】可用；无文件能力时降级为 `false`。【单片机】离线导出即报错。
 
 ---
 
@@ -574,9 +708,10 @@ END
 $net = NET_LOAD("resnet18.onnx")
 $t = NET_SCALE(NET_IMAGE_FILE("test.png", 224, 224, "rgbc"), 1.0 / 255, 0)
 $t = NET_NORM($t, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
-NET_RUNH($net, $t)
-NET_LABELS("imagenet_classes.txt")
-PRINT NET_LABEL(NET_ARGMAX(0))       # → 类名
+NET_RUNH $net, $t
+NET_LABELS "imagenet_classes.txt"
+$label = NET_LABEL(NET_ARGMAX(0))
+PRINT $label
 ```
 
 ### YOLO26 检测（std 配方 YOLO_DETECT + YOLO_* 访问器）
@@ -606,6 +741,216 @@ END
 - 想自实现解码策略：`NET_ROWS` + `NET_OUT(i*6+j)` 扁平寻址原始输出。
 
 完整示例见 `examples/pokemon-stats.ecs`（PP-OCRv6 rec 识别宝可梦状态页并计算能力值）。
+
+### DET_COUNT(): INT
+最近一次 det 找框（std 配方 `PP_DET_FIND` / 洞 `__DET_BOXES__`）缓存的框数。
+- 每次找框都会先清空缓存再重填，所以读到的永远是**最近一次**找框的结果；从未找过、或最近一次找框失败（返回 -1）时为 0；
+- 缓存按阅读序排列（先比 y 再比 x），访问器下标从 0 开始。
+
+| 参数 | 说明 |
+|------|------|
+| （无参数） | |
+
+```ecs
+$net = NET_LOAD("models/det.onnx")
+$count = PP_DET_FIND($net, 0, 0, 1920, 1080)
+$i = 0
+WHILE $i < DET_COUNT()
+    $x = DET_X($i)
+    PRINT $x
+    $i = $i + 1
+END
+```
+
+【桌面】可用；推理原生缺失时降级为 0。【单片机】桌面专属能力，离线导出即报错。
+
+### DET_X(index): INT
+第 `index` 个框（阅读序，下标从 0 开始）左上角的屏幕 X 坐标。
+- 坐标 = det 输出框 ÷ 缩放 + ROI 偏移，并已做 unclip 外扩（外扩量由框自身的宽高算出，不是固定像素），所以框可能略微超出 ROI 画布；
+- det 输出里宽或高不足 3 像素的框在找框阶段就被丢弃，不会进入缓存；
+- 下标越界（负数或 `>= DET_COUNT()`）返回 -1。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 框下标（阅读序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/det.onnx")
+$count = PP_DET_FIND($net, 0, 0, 1920, 1080)
+$x = DET_X(0)      # 第 0 个框的左上角 X
+PRINT $x
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### DET_Y(index): INT
+第 `index` 个框（阅读序，下标从 0 开始）左上角的屏幕 Y 坐标。坐标换算、外扩、越界规则与 `DET_X` 相同（越界返回 -1）。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 框下标（阅读序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/det.onnx")
+$count = PP_DET_FIND($net, 0, 0, 1920, 1080)
+$y = DET_Y(0)      # 第 0 个框的左上角 Y
+PRINT $y
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### DET_W(index): INT
+第 `index` 个框（阅读序，下标从 0 开始）的宽度（像素，已含外扩量）。越界返回 -1。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 框下标（阅读序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/det.onnx")
+$count = PP_DET_FIND($net, 0, 0, 1920, 1080)
+$w = DET_W(0)      # 第 0 个框的宽
+PRINT $w
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### DET_H(index): INT
+第 `index` 个框（阅读序，下标从 0 开始）的高度（像素，已含外扩量）。越界返回 -1。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 框下标（阅读序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/det.onnx")
+$count = PP_DET_FIND($net, 0, 0, 1920, 1080)
+$h = DET_H(0)      # 第 0 个框的高
+PRINT $h
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_COUNT(): INT
+最近一次 YOLO 解码（std 配方 `YOLO_DETECT` / 洞 `__YOLO_DECODE__`）缓存的命中数。
+- 每次解码都会先清空缓存再重填，所以读到的永远是**最近一次**解码的结果；从未解码、或最近一次解码失败（返回 -1）时为 0；
+- 命中保持模型输出的行序（实现不做排序），访问器下标从 0 开始；
+- 注意：`YOLO_DETECT` 在推理没有输出（返回 0）或 stride 校验不符（返回 -1）时会提前返回、**不刷新缓存**，此时 `YOLO_COUNT()` 仍是上一次解码留下的结果。
+
+| 参数 | 说明 |
+|------|------|
+| （无参数） | |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$i = 0
+WHILE $i < YOLO_COUNT()
+    $cls = YOLO_CLS($i)
+    PRINT $cls
+    $i = $i + 1
+END
+```
+
+【桌面】可用；推理原生缺失时降级为 0。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_CLS(index): INT
+第 `index` 个命中的类别 id（模型输出第 6 列，截断为整数）。下标越界返回 -1。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$cls = YOLO_CLS(0)     # 第 0 个命中的类别 id
+PRINT $cls
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_SCORE(index): DOUBLE
+第 `index` 个命中的置信度（模型输出第 5 列，原样返回）。下标越界返回 -1.0。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$score = YOLO_SCORE(0)     # 第 0 个命中的置信度
+PRINT $score
+```
+
+【桌面】可用；推理原生缺失时降级为 -1.0。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_X1(index): INT
+第 `index` 个命中框左上角的屏幕 X 坐标。
+- 坐标已完成 letterbox → 屏幕的逆映射（`(v - pad) / scale + roi`），并按最近一次 `"letter"` 模式 `NET_IMAGE` 的内容区裁剪（没有 letter 图像时不裁剪），四舍五入后取整；
+- 下标越界返回 -1。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$x1 = YOLO_X1(0)     # 第 0 个命中框的左上角 X
+PRINT $x1
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_Y1(index): INT
+第 `index` 个命中框左上角的屏幕 Y 坐标。换算、裁剪与越界规则同 `YOLO_X1`（越界返回 -1）。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$y1 = YOLO_Y1(0)     # 第 0 个命中框的左上角 Y
+PRINT $y1
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_X2(index): INT
+第 `index` 个命中框右下角的屏幕 X 坐标。换算、裁剪与越界规则同 `YOLO_X1`（越界返回 -1）。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$x2 = YOLO_X2(0)     # 第 0 个命中框的右下角 X
+PRINT $x2
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
+
+### YOLO_Y2(index): INT
+第 `index` 个命中框右下角的屏幕 Y 坐标。换算、裁剪与越界规则同 `YOLO_X1`（越界返回 -1）。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| index | INT | 命中下标（输出行序，从 0 开始） |
+
+```ecs
+$net = NET_LOAD("models/yolo26n.onnx")
+$count = YOLO_DETECT($net, 100, 80, 400, 300, 0.5)
+$y2 = YOLO_Y2(0)     # 第 0 个命中框的右下角 Y
+PRINT $y2
+```
+
+【桌面】可用；推理原生缺失时降级为 -1。【单片机】桌面专属能力，离线导出即报错。
 
 ---
 
@@ -746,6 +1091,7 @@ CLI 和单片机宿主未提供后台音频能力，会明确拒跑；不含音�
 | ARG(i) | 第 i 个脚本参数 | STRING | ✔ | ✔ |
 | ENV(name) | 环境变量 | STRING | ✔ | ✔ |
 | AMIIBO(i) | 切换 Amiibo 槽位（0~19，越界静默） | - | ✔ | ✔ |
+| REBOOT() | 请求重启（当前静默跳过） | - | 静默 | 静默 |
 | LEN(v) | 字符串/数组长度 | INT | ✔ | ✔ |
 | APPEND(arr, v) | 追加元素（返回新数组） | ARRAY | ✔ | ✔ |
 | STRING(v) | 转字符串 | STRING | ✔ | ✔ |
@@ -763,8 +1109,8 @@ CLI 和单片机宿主未提供后台音频能力，会明确拒跑；不含音�
 | AUDIO_UNLOAD(name) | 停止识别并释放本轮结果 | - | GUI ✔ | 拒跑 |
 | FWRITE(h, data) | 写通道（1 日志 / 2 错误） | INT | ✔ | ✔ |
 | FREAD(h, count) | 读通道（h=0 读一行输入） | STRING | ✔ | 空串 |
-| FOPEN/FCLOSE/FEOF | 文件句柄（后续版本开放） | - | 预留 | — |
-| READFILE/WRITEFILE/APPENDFILE/FILE_EXISTS | 整文件读写（后续版本开放） | - | 预留 | — |
+| FOPEN/FCLOSE/FEOF | 文件句柄（r/w/a 打开，FOPEN 失败 -1） | PTR/-/BOOL | ✔ | 导出拒绝 |
+| READFILE/WRITEFILE/APPENDFILE/FILE_EXISTS | 整文件读 / 覆盖写 / 追加写 / 存在判断 | STRING/-/-/BOOL | ✔ | 导出拒绝 |
 | NET_LOAD(path) | 加载 ONNX 模型 | PTR | ✔ | 镜像拒跑 |
 | NET_RUNH(net, tensor) | 推理，返回输出个数 | INT | ✔ | 镜像拒跑 |
 | NET_OUT(i) | 读第 i 个输出 | DOUBLE | ✔ | 镜像拒跑 |
@@ -780,3 +1126,4 @@ CLI 和单片机宿主未提供后台音频能力，会明确拒跑；不含音�
 > - "镜像拒跑"：桌面专属能力在镜像中带有标记，单片机加载期即识别并拒绝运行——确保桌面/单片机脚本各得其所。
 > - "静默"：调用不产生任何效果、不报错。
 > - "—"：该平台未提供此函数。
+> - "导出拒绝"：脚本只要调用了该函数，离线导出单片机字节码就会失败（依赖 PC 宿主能力）。

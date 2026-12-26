@@ -55,7 +55,7 @@ public struct TaggedValue
     public static TaggedValue FromStructHandle(int handle) => new() { Tag = STRUCT, I64 = handle };
 
     /// <summary>
-    /// 静态（pinned）常量串（契约 S-20 / docs/ZeroAllocVm.md §2）：句柄 bit31 置位，低 31 位=常量池索引。
+    /// 静态（pinned）常量串（契约 S-20 / docs/VmBudget.md §2）：句柄 bit31 置位，低 31 位=常量池索引。
     /// 字符数据直接取自 <c>EcxImage.Consts[kx].Str</c>（是唯一实例、内容不可变），**不参与引用计数**。
     /// 与 C 侧 <c>ECS_HANDLE_STATIC</c>/<c>make_static_str</c> 同约定；静态句柄为负值，
     /// 因此一切 <c>h &gt; 0</c> 守卫天然拒绝它——漏改点会响亮失败而非读错堆。

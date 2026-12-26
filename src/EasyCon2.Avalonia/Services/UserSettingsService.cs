@@ -125,7 +125,7 @@ public sealed class UserSettingsService : IUserSettingsService
     }
 
     internal static string NormalizeCaptureType(string? captureType)
-        => CaptureSourceCatalog.NormalizeBackendName(captureType);
+        => CaptureBackends.NormalizeBackendName(captureType);
 
     internal static string NormalizeColorSchemeName(string? colorSchemeName, bool legacyDarkMode)
     {

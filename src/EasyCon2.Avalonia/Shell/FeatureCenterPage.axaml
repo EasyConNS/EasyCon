@@ -9,7 +9,8 @@
                   VerticalScrollBarVisibility="Auto"
                   MinWidth="340">
         <StackPanel Classes="settings-page">
-            <Border Classes="settings-card">
+            <Border Classes="settings-card"
+                    x:Name="FeatureRemoteCard">
                 <StackPanel Spacing="12">
                     <TextBlock Classes="card-title"
                                Text="{loc:Translate Text.Feature.RemoteRun}"/>
@@ -27,7 +28,8 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="settings-card">
+            <Border Classes="settings-card"
+                    x:Name="FeatureFirmwareCompileCard">
                 <StackPanel Spacing="12">
                     <TextBlock Classes="card-title"
                                Text="{loc:Translate Text.Feature.CompileFlash}"/>
@@ -45,7 +47,8 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="settings-card">
+            <Border Classes="settings-card"
+                    x:Name="FeatureFirmwareCard">
                 <StackPanel Spacing="12">
                     <TextBlock Classes="card-title"
                                Text="{loc:Translate Text.Feature.Firmware}"/>
@@ -62,7 +65,8 @@
                 </StackPanel>
             </Border>
 
-            <Border Classes="settings-card">
+            <Border Classes="settings-card"
+                    x:Name="FeatureControllerCard">
                 <Grid Classes="feature-row"
                       ColumnDefinitions="*,Auto">
                     <StackPanel Spacing="4">
@@ -78,7 +82,8 @@
                 </Grid>
             </Border>
 
-            <Border Classes="settings-card dark-disabled-buttons">
+            <Border Classes="settings-card dark-disabled-buttons"
+                    x:Name="FeatureDrawingCard">
                 <StackPanel Spacing="12">
                     <TextBlock Classes="card-title"
                                Text="{loc:Translate Text.Feature.Drawing}"/>

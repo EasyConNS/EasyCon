@@ -23,7 +23,7 @@
 |---|---|---|
 | ECS 语言 | `EasyCon.Script`、`docs/Script.md`、`docs/Functions.md` | 已是产品主入口。按键、`WAIT`、`@标签`、FRAME/ROI/OCR、函数返回值、数组、结构体和 FFI 语义继续保留。 |
 | 统一编译链 | `Compilation` → `ProjectCompiler` → `ModuleCompilePipeline` → `EcxPipeline.Link` | 当前 ECX1/v3 平铺产物是 PC 与 MCU 共用的字节码格式；不要另起一套 ECS 编译器。 |
-| PC/MCU 关系 | `EasyCon.Core.Runner.EcxVm`、`src/EasyCon.Vm/native/ecs-vm` | 正式对拍对象是 PC 桌面执行和 MCU C VM。PC 直接执行高层 IR 属于 v2 的优化方向；MCU 仍以 C VM 执行 ECX。 |
+| PC/MCU 关系 | `EasyCon.Core.Runner.EcxVm`、`src/EasyCon.Vm/native` | 正式对拍对象是 PC 桌面执行和 MCU C VM。PC 直接执行高层 IR 属于 v2 的优化方向；MCU 仍以 C VM 执行 ECX。 |
 | 手柄输入 | `EasyCon.Device`、`PadSession`、`MaaControllerBinding` | 手柄模块拥有串口会话和端口选择。Maa CustomController 只做适配，不拥有串口生命周期。 |
 | 视频采集 | `EasyCon.Capture`、`FrameHub`、`FrameStore` | 采集源拥有来源选择和单生产者。识别、脚本 FRAME/ROI、OCR 取图、监视器和预览应从同一帧源取数据。 |
 | 音频采集和标签 | `WasapiAudioCapture`、`AudioMatchMonitor`、`AudioLabelService`、`AUDIO_LOAD/SCORE/UNLOAD` | “未来扩展音频基础能力”已经部分落地。v2 的工作是把音频纳入统一信息节点和来源契约，不应重新规划一遍采集和标签基础功能。 |

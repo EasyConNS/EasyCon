@@ -1,3 +1,4 @@
+using EasyCon.Core.Script;
 using EasyCon.Script;
 using EasyCon.Script.Bytecode;
 using EasyCon.Tests.Support;
@@ -42,36 +43,52 @@ public class AbiContractTests
         // 编号发布即 ABI：本测试锁定常量值，任何变更必须是有意为之的 ABI 破坏
         Assert.Multiple(() =>
         {
-            Assert.That(EcsSyscall.FWrite, Is.EqualTo(1));
-            Assert.That(EcsSyscall.FRead, Is.EqualTo(2));
-            Assert.That(EcsSyscall.FOpen, Is.EqualTo(3));
-            Assert.That(EcsSyscall.FClose, Is.EqualTo(4));
-            Assert.That(EcsSyscall.FEof, Is.EqualTo(5));
-            Assert.That(EcsSyscall.ReadFile, Is.EqualTo(6));
-            Assert.That(EcsSyscall.WriteFile, Is.EqualTo(7));
-            Assert.That(EcsSyscall.AppendFile, Is.EqualTo(8));
-            Assert.That(EcsSyscall.FileExists, Is.EqualTo(9));
-            Assert.That(EcsSyscall.Alert, Is.EqualTo(10));
-            Assert.That(EcsSyscall.Arg, Is.EqualTo(11));
-            Assert.That(EcsSyscall.Env, Is.EqualTo(12));
-            Assert.That(EcsSyscall.App, Is.EqualTo(13));
-            Assert.That(EcsSyscall.Time, Is.EqualTo(14));
-            Assert.That(EcsSyscall.Beep, Is.EqualTo(15));
-            Assert.That(EcsSyscall.Amiibo, Is.EqualTo(16));
-            Assert.That(EcsSyscall.OcrConf, Is.EqualTo(17));
+            Assert.That(EcsSyscall.Print, Is.EqualTo(1));
+            Assert.That(EcsSyscall.Alert, Is.EqualTo(2));
+            Assert.That(EcsSyscall.Rand, Is.EqualTo(3));
+            Assert.That(EcsSyscall.Time, Is.EqualTo(4));
+            Assert.That(EcsSyscall.Beep, Is.EqualTo(5));
+            Assert.That(EcsSyscall.Amiibo, Is.EqualTo(6));
+            Assert.That(EcsSyscall.FWrite, Is.EqualTo(7));
+            Assert.That(EcsSyscall.FRead, Is.EqualTo(8));
+            Assert.That(EcsSyscall.FOpen, Is.EqualTo(9));
+            Assert.That(EcsSyscall.FClose, Is.EqualTo(10));
+            Assert.That(EcsSyscall.FEof, Is.EqualTo(11));
+            Assert.That(EcsSyscall.FileExists, Is.EqualTo(12));
+            Assert.That(EcsSyscall.Arg, Is.EqualTo(13));
+            Assert.That(EcsSyscall.Env, Is.EqualTo(14));
+            Assert.That(EcsSyscall.App, Is.EqualTo(15));
+            Assert.That(EcsSyscall.OcrConf, Is.EqualTo(16));
+            Assert.That(EcsSyscall.Reboot, Is.EqualTo(17));
         });
+    }
+
+    [Test]
+    public void Rand_DefaultAndZero_UseHostOnlyForPositiveBounds()
+    {
+        EcxImage image = EcxExportService.Export("$a = RAND()\n$b = RAND(0)\nPRINT $a\nPRINT $b\n", null).Compilation.Image!;
+        EcxHost host = EcsTestHost.CreateRecording();
+        List<int> bounds = [];
+        host.Rand = max =>
+        {
+            bounds.Add(max);
+            return max - 1;
+        };
+        Assert.That(EcxInterpreter.Run(image, host), Is.Zero);
+        Assert.That(bounds, Is.EqualTo(new[] { 100 }), EcxDisassembler.Disassemble(image));
+        Assert.That(host.Lines, Is.EqualTo(new[] { "99", "0" }));
     }
 
     [Test]
     public void FeatureMask_File_Ffi_Il()
     {
-        // 文件族/PRINT → FILE；extern → FFI；图像标签 → IL（NeedIL 投影）。
+        // 文件族 → FILE；extern → FFI；图像标签 → IL（NeedIL 投影）。
         // 各脚本分放独立子目录（R1 同目录互见会互相拉进依赖图，污染特征位断言）
         var fileScript = Path.Combine(_dir, "file", "script.ecs");
         Directory.CreateDirectory(Path.GetDirectoryName(fileScript)!);
-        File.WriteAllText(fileScript, "PRINT \"x\"\n");
+        File.WriteAllText(fileScript, "FWRITE 1, \"x\"\n");
         var fileImage = Compilation.CompileFile(fileScript, new CompileOptions { UseDiskCache = false }).Image!;
-        Assert.That(fileImage.Features & EcsImageFeatures.File, Is.Not.Zero, "PRINT → FILE");
+        Assert.That(fileImage.Features & EcsImageFeatures.File, Is.Not.Zero, "FWRITE → FILE");
         Assert.That(fileImage.Features & (EcsImageFeatures.Ffi | EcsImageFeatures.Capture | EcsImageFeatures.Il),
             Is.Zero, "无 FFI/采集洞/IL");
 
@@ -83,14 +100,14 @@ public class AbiContractTests
         Assert.That(ffiImage.Natives.Select(n => n.Name), Does.Contain("kernel32.dll!Sleep"),
             "FFI 按名进名表（L3）");
 
-        // S-13（v2.3）：语言 AMIIBO n → CallN AMIIBO(#16)，槽位选择 0–19 宿主判越界静默
+        // S-13（v2.3）：语言 AMIIBO n → CallN AMIIBO(#6)，槽位选择 0–19 宿主判越界静默
         var amiiboScript = Path.Combine(_dir, "amiibo", "script.ecs");
         Directory.CreateDirectory(Path.GetDirectoryName(amiiboScript)!);
         File.WriteAllText(amiiboScript, "AMIIBO 3\n");
         var amiiboImage = Compilation.CompileFile(amiiboScript, new CompileOptions { UseDiskCache = false }).Image!;
         var amiiboIns = amiiboImage.Functions.SelectMany(f => f.Instructions).Single(i => i.Op == EcsOpcode.CallN);
         Assert.That(amiiboIns.Ext, Is.EqualTo(EcsSyscall.CallFlag | (uint)EcsSyscall.Amiibo),
-            "AMIIBO 语句 CallN 目标 = AMIIBO(#16)");
+            "AMIIBO 语句 CallN 目标 = AMIIBO(#6)");
 
         var imgScript = Path.Combine(_dir, "img", "script.ecs");
         Directory.CreateDirectory(Path.GetDirectoryName(imgScript)!);
@@ -134,7 +151,7 @@ public class AbiContractTests
             Assert.Ignore("无 cc 编译器，跳过 C VM 侧");
         var src = Path.Combine(_dir, "mix", "script.ecs");
         Directory.CreateDirectory(Path.GetDirectoryName(src)!);
-        File.WriteAllText(src, "$t = TIME()\nPRINT $t\nALERT(\"a\")\n");
+        File.WriteAllText(src, "$t = TIME()\nFWRITE 1, $t\nALERT(\"a\")\n");
         var image = Compilation.CompileFile(src, new CompileOptions { UseDiskCache = false }).Image!;
         Assert.That(image.Features & EcsImageFeatures.File, Is.Not.Zero);
 
@@ -147,5 +164,29 @@ public class AbiContractTests
         var (exitCode, stdout, _) = CvmRunner.Run(_vmBinary, EcsContainer.WriteImage(image), "abi-mix", _workDir);
         Assert.That(exitCode, Is.EqualTo(0));
         Assert.That(CvmRunner.SplitLines(stdout), Is.EqualTo(new[] { "0" }), "TIME 参考桩恒 0");
+    }
+
+    [Test]
+    public void Reboot_CompilesToSyscall_AndIsSilentNoOp()
+    {
+        // REBOOT 语句编译为 CallN REBOOT(#17)；当前宿主静默跳过，双端 exit=0
+        var src = Path.Combine(_dir, "reboot", "script.ecs");
+        Directory.CreateDirectory(Path.GetDirectoryName(src)!);
+        File.WriteAllText(src, "REBOOT\nPRINT \"done\"\n");
+        var image = Compilation.CompileFile(src, new CompileOptions { UseDiskCache = false }).Image!;
+        var calls = image.Functions.SelectMany(f => f.Instructions)
+            .Where(i => i.Op == EcsOpcode.CallN && i.Ext == (EcsSyscall.CallFlag | (uint)EcsSyscall.Reboot))
+            .ToArray();
+        Assert.That(calls, Has.Length.EqualTo(1), "REBOOT 编译为 syscall #17");
+
+        var host = EcsTestHost.CreateRecording();
+        Assert.That(EcxInterpreter.Run(image, host), Is.EqualTo(0));
+        Assert.That(host.Lines, Is.EqualTo(new[] { "done" }), "C# 侧静默跳过");
+
+        if (_vmBinary == null)
+            Assert.Ignore("无 cc 编译器，跳过 C VM 侧");
+        var (exitCode, stdout, stderr) = CvmRunner.Run(_vmBinary, EcsContainer.WriteImage(image), "abi-reboot", _workDir);
+        Assert.That(exitCode, Is.EqualTo(0), $"C VM 侧静默跳过；stderr={stderr}");
+        Assert.That(CvmRunner.SplitLines(stdout), Is.EqualTo(new[] { "done" }));
     }
 }

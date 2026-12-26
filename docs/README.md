@@ -21,6 +21,7 @@
 | 文档 | 内容 |
 |---|---|
 | [Framework.md](Framework.md) | 工程依赖图、宿主能力装配与资源所有权、统一编译、桌面执行和单片机导出 |
+| [ServerArchitecture.md](ServerArchitecture.md) | 前台 UI + 后台 server 架构：进程边界、HTTP/SSE/WS/MJPEG 协议、脚本运行模型、实施与验收 |
 | [Pipeline.md](Pipeline.md) | 源码 → EcxImage 统一编译链路、链接期行为、单一事实源落点表 |
 | [ModuleImportRules.md](ModuleImportRules.md) | 模块导入规则 R1–R5/R7、自动边收敛、编译序与常见误区 |
 | [ModuleSystem.md](ModuleSystem.md) | 接口式独立编译、Merkle 缓存键、接口完备性清单、缓存 GC |
@@ -38,17 +39,17 @@
 |---|---|---|
 | [McuBytecodeDelivery.md](McuBytecodeDelivery.md) | 📋 方案（未实施） | MCU 下发链路：McuImageBuilder/预检/能力查询 0x8A/四条件判定/标签不脱机硬门 |
 | [Maa-EasyCon-dev维护与v2设计大纲-20261020.md](Maa-EasyCon-dev维护与v2设计大纲-20261020.md) | ✅ 部分实施·含实施记录 | dev 维护边界、已落地的编译错误闸门/GUI ECX 导出，以及尚未实施的 Maa v2 信息/决策/执行工作流大纲 |
+| [QQ_BOT_SETUP.md](QQ_BOT_SETUP.md) | ✅ 现状 | QQ 机器人推送配置与内置教程说明 |
 
 ## 📎 其他
 
 - `架构图drawio.drawio` — 分层架构图源文件
-- `../baselines/` — 产物尺寸与解释器性能基线（尺寸门 N1②、性能回退判据的对照物）
 
 ## 阅读路径
 
 - **写脚本**：GETTING_STARTED → Script → Functions
 - **改编译器/VM**：Pipeline → ModuleSystem → VM2（双端语义以对拍测试为准绳，见 `test/EasyCon.Tests/Bytecode/`）
-- **改宿主/UI**：Framework → `AGENTS.md` 分层规则 → `src/EasyCon.Core/README.md`
+- **改宿主/UI**：Framework → `AGENTS.md` 分层规则
 - **做编排/画布**：Flow（＋ `frontend/README.md`；改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）
 
 ## 维护规则

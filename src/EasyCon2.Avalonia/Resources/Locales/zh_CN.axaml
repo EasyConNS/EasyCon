@@ -7,6 +7,7 @@
     <x:String x:Key="Text.Menu.Preferences" xml:space="preserve">设置</x:String>
     <x:String x:Key="Text.Menu.CheckUpdate" xml:space="preserve">检查更新</x:String>
     <x:String x:Key="Text.Menu.OpenConfigDir" xml:space="preserve">打开配置目录</x:String>
+    <x:String x:Key="Text.Menu.Navigation" xml:space="preserve">导航菜单</x:String>
 
     <!-- 面板与标签页 -->
     <x:String x:Key="Text.Panel.Switch">单片机连接</x:String>
@@ -38,9 +39,13 @@
     <!-- 通用状态与按钮 -->
     <x:String x:Key="Text.Status.NotConnected">未连接</x:String>
     <x:String x:Key="Text.Status.Connected">已连接</x:String>
+    <x:String x:Key="Text.Status.Reconnecting">重连中...</x:String>
+    <x:String x:Key="Text.Status.Unavailable">服务不可用</x:String>
+    <x:String x:Key="Text.Status.Incompatible">版本不兼容</x:String>
     <x:String x:Key="Text.Status.ConnectedWithPort">已连接{0}</x:String>
     <x:String x:Key="Text.Status.Disconnected">已断开</x:String>
     <x:String x:Key="Text.Status.Connecting">连接中...</x:String>
+    <x:String x:Key="Text.Status.Stopped">已停止</x:String>
     <x:String x:Key="Text.Status.ConnectFailed">连接失败</x:String>
     <x:String x:Key="Text.Status.AudioSilent">已收到音频，当前静音</x:String>
     <x:String x:Key="Text.Status.AudioUnsupported">当前平台不支持音频输入</x:String>
@@ -77,6 +82,7 @@
     <!-- 运行控制 -->
     <x:String x:Key="Text.Btn.Run">运行</x:String>
     <x:String x:Key="Text.Btn.Stop">停止</x:String>
+    <x:String x:Key="Text.Btn.Restart">重启</x:String>
     <x:String x:Key="Text.Msg.RunScriptFail">运行脚本失败: {0}</x:String>
 
     <!-- 视频源 -->
@@ -185,6 +191,42 @@
     <x:String x:Key="Text.Config.CustomLayout">自定义布局区域</x:String>
     <x:String x:Key="Text.Config.Capture">视频源</x:String>
     <x:String x:Key="Text.Config.About">关于</x:String>
+    <x:String x:Key="Text.Config.Group.Theme">主题</x:String>
+    <x:String x:Key="Text.Config.Group.Appearance">外观</x:String>
+    <x:String x:Key="Text.Config.Group.Connection">连接</x:String>
+    <x:String x:Key="Text.Config.Group.Server">管理服务器连接</x:String>
+    <x:String x:Key="Text.Config.Server.Connection">连接</x:String>
+    <x:String x:Key="Text.Config.Group.Script">脚本</x:String>
+    <x:String x:Key="Text.Config.Group.Workspace">工作区</x:String>
+    <x:String x:Key="Text.Config.Group.Shortcut">快捷键</x:String>
+    <x:String x:Key="Text.Workspace.Hint">选择视频与输出面板的停靠位置：下方为当前布局，右侧为原来右侧上下排列的布局。</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Title">未保存的修改</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Message">当前脚本有未保存的修改，确定不保存直接退出吗？</x:String>
+    <x:String x:Key="Text.Dialog.Unsaved.Discard">不保存并退出</x:String>
+    <x:String x:Key="Text.Dock.Bottom">下</x:String>
+    <x:String x:Key="Text.Dock.Right">右</x:String>
+    <x:String x:Key="Text.Dock.Left">左</x:String>
+    <x:String x:Key="Text.Dock.Top">上</x:String>
+    <x:String x:Key="Text.Shortcut.Hint">修改后立即生效并自动保存；留空表示禁用该快捷键，格式如 Ctrl+Shift+K。</x:String>
+    <x:String x:Key="Text.Shortcut.Invalid">无效快捷键：请使用 Ctrl/Shift/Alt/Meta 组合与字母、数字或功能键。</x:String>
+    <x:String x:Key="Text.Shortcut.ResetAll">恢复默认快捷键</x:String>
+    <x:String x:Key="Text.Shortcut.Save">保存脚本</x:String>
+    <x:String x:Key="Text.Shortcut.SaveAs">另存脚本</x:String>
+    <x:String x:Key="Text.Shortcut.Palette">命令面板</x:String>
+    <x:String x:Key="Text.Shortcut.Run">运行脚本</x:String>
+    <x:String x:Key="Text.Shortcut.Format">格式化脚本</x:String>
+    <x:String x:Key="Text.Shortcut.AiAgent">AI Agent</x:String>
+    <x:String x:Key="Text.Shortcut.BottomPanel">切换底部面板</x:String>
+    <x:String x:Key="Text.Shortcut.Monitor">显示/隐藏监视器</x:String>
+    <x:String x:Key="Text.Shortcut.Device">打开/关闭设备抽屉</x:String>
+    <x:String x:Key="Text.Shortcut.TabEditor">脚本编辑标签页</x:String>
+    <x:String x:Key="Text.Shortcut.TabTag">标签编辑标签页</x:String>
+    <x:String x:Key="Text.Shortcut.TabConfig">用户配置标签页</x:String>
+    <x:String x:Key="Text.Shortcut.TabFeature">功能中心标签页</x:String>
+    <x:String x:Key="Text.Shortcut.Config">打开配置</x:String>
+    <x:String x:Key="Text.Diagnostic.Copy">复制诊断</x:String>
+    <x:String x:Key="Text.Diagnostic.ToolTip">复制版本/环境、设备状态与工作区状态到剪贴板</x:String>
+    <x:String x:Key="Text.Diagnostic.CopiedLog">已复制诊断状态到剪贴板。</x:String>
     <x:String x:Key="Text.Config.PushSettings">推送设置</x:String>
     <x:String x:Key="Text.Config.McpServers">MCP 服务器</x:String>
     <x:String x:Key="Text.Config.Models">模型设置</x:String>
@@ -372,4 +414,48 @@
     <x:String x:Key="Text.AudioMatch.InvalidAudio">收到无效音频，已清空旧数据。请检查输入设备和格式。</x:String>
     <x:String x:Key="Text.AudioMatch.Stopped">监听已停止，命中记录保留。再次开始会清空本次结果。</x:String>
     <x:String x:Key="Text.AudioMatch.Hint">分数为 0～100 的整数相似度，向下取整，与 ECS 的 AUDIO_SCORE 一致。初始阈值 85；请同时测试目标音效和普通游戏声音，并在脚本 IF 中填写校准后的阈值。</x:String>
+
+    <!-- 统一工作台：命令条、状态栏与命令面板 -->
+    <x:String x:Key="Text.Device.Switch">单片机</x:String>
+    <x:String x:Key="Text.Device.Capture">采集卡</x:String>
+    <x:String x:Key="Text.Device.Audio">音频</x:String>
+    <x:String x:Key="Text.Device.Controller">手柄</x:String>
+    <x:String x:Key="Text.Device.Server">后台服务</x:String>
+    <x:String x:Key="Text.Device.ServerHint">后台服务由 ezcon serve 提供；不可用时请手动启动 serve</x:String>
+    <x:String x:Key="Text.Device.Title">设备连接</x:String>
+    <x:String x:Key="Text.Device.OpenHint">点击打开设备连接面板</x:String>
+    <x:String x:Key="Text.Status.Saved">已保存</x:String>
+    <x:String x:Key="Text.Status.Unsaved">未保存</x:String>
+    <x:String x:Key="Text.Btn.Close">关闭</x:String>
+    <x:String x:Key="Text.Btn.Cancel">取消</x:String>
+    <x:String x:Key="Text.Btn.Format">格式化</x:String>
+    <x:String x:Key="Text.BottomPanel.Toggle">切换底部面板 (Ctrl+J)</x:String>
+    <x:String x:Key="Text.Command.Open">命令</x:String>
+    <x:String x:Key="Text.Command.Placeholder">输入名称搜索命令…</x:String>
+    <x:String x:Key="Text.Command.Empty">没有匹配的命令</x:String>
+    <x:String x:Key="Text.Command.Hint">打开命令面板 (Ctrl+K)</x:String>
+    <x:String x:Key="Text.Command.SubmitHint">↑↓ 选择 · Enter 执行 · Esc 关闭</x:String>
+    <x:String x:Key="Text.Command.ArgumentSyntax">参数用法：命令 + 参数，例如「配色 深色」或「工具 喷射战士」</x:String>
+    <x:String x:Key="Text.Command.ColorScheme">切换配色方案</x:String>
+    <x:String x:Key="Text.Command.ColorScheme.Hint">参数：浅色 / 暖色 / 深色</x:String>
+    <x:String x:Key="Text.Command.ThemeStyle">切换主题风格</x:String>
+    <x:String x:Key="Text.Command.ThemeStyle.Hint">参数：默认 / 卡片</x:String>
+    <x:String x:Key="Text.Command.OpenTool">打开工具</x:String>
+    <x:String x:Key="Text.Command.OpenTool.Hint">参数：AI Agent / 语法 / 音频标签 / 喷射战士 / 按键映射…</x:String>
+    <x:String x:Key="Text.Command.RunScript">运行脚本</x:String>
+    <x:String x:Key="Text.Command.StopScript">停止脚本</x:String>
+    <x:String x:Key="Text.Command.OpenScript">打开脚本…</x:String>
+    <x:String x:Key="Text.Command.CloseScript">关闭脚本</x:String>
+    <x:String x:Key="Text.Command.Format">格式化脚本</x:String>
+    <x:String x:Key="Text.Command.DockBottom">停靠面板：下</x:String>
+    <x:String x:Key="Text.Command.DockRight">停靠面板：右</x:String>
+    <x:String x:Key="Text.Command.DockLeft">停靠面板：左</x:String>
+    <x:String x:Key="Text.Command.DockTop">停靠面板：上</x:String>
+    <x:String x:Key="Text.Command.OpenGitHub">打开 GitHub</x:String>
+    <x:String x:Key="Text.Command.Category.Run">运行</x:String>
+    <x:String x:Key="Text.Command.Category.File">文件</x:String>
+    <x:String x:Key="Text.Command.Category.Edit">编辑</x:String>
+    <x:String x:Key="Text.Command.Category.View">视图</x:String>
+    <x:String x:Key="Text.Command.Category.Tools">工具</x:String>
+    <x:String x:Key="Text.Command.Category.Config">配置</x:String>
 </ResourceDictionary>

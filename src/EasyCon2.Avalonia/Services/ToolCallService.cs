@@ -1,12 +1,9 @@
 using Avalonia.Threading;
-using EasyCon.Capture;
-using EasyCon.Core;
+using EasyCon.Client;
 using EasyCon.Core.Capabilities;
-using EasyCon.Core.Hosting;
 using EasyCon.Core.LLM.Agent.Tools;
-using EasyCon.Core.Maa;
 using EasyCon2.Avalonia.Services;
-using EasyDevice;
+using EasyCon2.Avalonia.TagEditor;
 using EasyScript;
 using System.Collections.Concurrent;
 using System.Text;
@@ -29,8 +26,7 @@ public class ToolCallService : IToolCallService
     private readonly Func<string?> _getScriptPath;
     private readonly Func<bool> _hasScriptPath;
     private readonly Func<DeviceStatusInfo> _getDeviceStatus;
-    private readonly Func<IControllerSession?>? _getDevice;
-    private CapabilityLease? _ocrLease;
+    private readonly IOcrService? _remoteOcr;
 
     public ToolCallService(
         IScriptService scriptService,
@@ -43,9 +39,9 @@ public class ToolCallService : IToolCallService
         Func<string?> getScriptPath,
         Func<bool> hasScriptPath,
         Func<DeviceStatusInfo> getDeviceStatus,
-        Func<IControllerSession?>? getDevice = null)
+        IOcrService? remoteOcr = null)
     {
-        _getDevice = getDevice;
+        _remoteOcr = remoteOcr;
 
         _scriptService = scriptService;
         _captureService = captureService;
@@ -264,38 +260,41 @@ public class ToolCallService : IToolCallService
 
     /// <summary>手柄输入能力。设备未连接返回 null；每次现建（设备重连后旧适配器失效，不缓存）。</summary>
     public IPadInput? GetPadInput() =>
-        _deviceService.IsConnected ? new PadInputAdapter(CreatePad()) : null;
-
-    private ICGamePad CreatePad() => new GamePadAdapter(_deviceService.GetDevice(), highResolution: false);
+        _deviceService.IsConnected ? _deviceService.GetDevice().CreatePad() : null;
 
     public ICaptureSource? GetCaptureSource()
     {
         if (!_captureService.IsConnected)
             return null;
-        _captureSource ??= new DelegateCaptureSource(
-            FrameDelegateFactory.CreateFrame(() => _captureService.AcquireLatestFrame()));
+        _captureSource ??= new CaptureServiceSource(_captureService);
         return _captureSource;
     }
 
     private ICaptureSource? _captureSource;
 
-    public IOcrService? GetOcrService() => AcquireOcr();
+    /// <summary>OCR 由 server 远程提供；未注入或服务断连时返回 null，不保留本地回退。</summary>
+    public IOcrService? GetOcrService() => _remoteOcr;
 
-    /// <summary>
-    /// 惰性装配仅感知用途的能力租约（OCR 走 ScriptHostAssembler 默认值，Pad 为空）。
-    /// 装配一次复用，避免每次工具调用重复初始化 OCR 引擎。
-    /// </summary>
-    private IOcrService? AcquireOcr()
+    /// <summary><see cref="ICaptureService"/> 纯像素租约 → <see cref="ICaptureSource"/>（Base64 PNG）。</summary>
+    private sealed class CaptureServiceSource(ICaptureService capture) : ICaptureSource
     {
-        if (_ocrLease is null)
+        public long? FrameIndex
         {
-            _ocrLease = ScriptHostAssembler.Assemble(new ScriptHostContext
+            get
             {
-                Frame = FrameDelegateFactory.CreateFrame(() => _captureService.AcquireLatestFrame()),
-                AppDir = AppDomain.CurrentDomain.BaseDirectory,
-            });
+                using FrameLease? lease = capture.AcquireLatestFrame();
+                return lease?.FrameId;
+            }
         }
-        return _ocrLease.Capabilities.Ocr;
+
+        public string? CaptureFrame(int x, int y, int width, int height)
+        {
+            using FrameLease? lease = capture.AcquireLatestFrame();
+            if (lease == null)
+                return null;
+            byte[]? png = FramePngEncoder.EncodeRegion(lease, x, y, width, height);
+            return png == null ? null : Convert.ToBase64String(png);
+        }
     }
 
     // ── 日志 ────────────────────────────────

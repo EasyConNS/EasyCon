@@ -25,6 +25,7 @@ public sealed class FrameHub : IFrameHub, IDisposable
     private readonly HashSet<CaptureUsageLease> _consumers = new();
     private readonly System.Threading.Timer _health;
     private FrameProducer? _producer;
+    private FrameNormalization _normalization = new();
     private bool _connected;
     private bool _disposed;
     private long _openedAt;
@@ -44,8 +45,9 @@ public sealed class FrameHub : IFrameHub, IDisposable
     }
     public long SourceEpoch => _producer?.SourceEpoch ?? 0;
     public string? SourceId { get; private set; }
-    public VideoCaptureAPIs? Backend { get; private set; }
+    public CaptureBackend? Backend { get; private set; }
     public CaptureSourceDescriptor? Selection { get; private set; }
+    public FrameNormalization Normalization => _producer?.Normalization ?? _normalization;
     public int? DeviceIndex { get; private set; }
     public bool HeldByUser { get; private set; }
     public bool IsStopping => _producer?.IsStopping == true;
@@ -92,7 +94,10 @@ public sealed class FrameHub : IFrameHub, IDisposable
             consumers = _consumers.ToArray();
         }
         foreach (CaptureUsageLease lease in consumers) lease.Cancel(reason);
-        Unavailable?.Invoke(reason);
+        // SourceChanged 仅在确有旧消费者被取消时才上报：连接/切换来源时的内部清理若无消费者，
+        // 不应触发全局 Unavailable，否则会在每次成功连接时刷出 "视频源不可用: SourceChanged" 并污染 LastError。
+        if (consumers.Length > 0 || reason != CaptureFailure.SourceChanged)
+            Unavailable?.Invoke(reason);
         return consumers;
     }
 
@@ -121,14 +126,17 @@ public sealed class FrameHub : IFrameHub, IDisposable
     }
 
     /// <summary>CLI 的临时数字索引按明确后端解释，不使用其他后端的枚举映射。</summary>
-    public bool Connect(int deviceId, VideoCaptureAPIs api = VideoCaptureAPIs.ANY, FrameNormalization? normalization = null)
+    public bool Connect(int deviceId, CaptureBackend api = CaptureBackend.ANY, FrameNormalization? normalization = null)
     {
         if (deviceId < 0) throw new ArgumentOutOfRangeException(nameof(deviceId));
-        VideoCaptureAPIs backend = CaptureSourceCatalog.ResolveBackend(api);
+        CaptureBackend backend = CaptureBackends.Resolve(api);
         return ConnectCore(deviceId, backend, $"temporary:{backend}:{deviceId}", null, normalization);
     }
 
-    private bool ConnectCore(int deviceId, VideoCaptureAPIs backend, string sourceId,
+    public bool Connect(int deviceId, VideoCaptureAPIs api, FrameNormalization? normalization = null)
+        => Connect(deviceId, api.ToPure(), normalization);
+
+    private bool ConnectCore(int deviceId, CaptureBackend backend, string sourceId,
         CaptureSourceDescriptor? selection, FrameNormalization? normalization)
     {
         lock (_lifecycle)
@@ -137,17 +145,19 @@ public sealed class FrameHub : IFrameHub, IDisposable
             DrainConsumers(CaptureFailure.SourceChanged);
             StopPrevious();
             SourceOwnership ownership = new($"camera:{deviceId}");
+            FrameNormalization applied = normalization ?? new FrameNormalization();
             OpenCVCapture capture = new();
             try
             {
-                if (!capture.Open(deviceId, (int)backend))
+                if (!capture.Open(deviceId, (int)backend.ToOpenCv()))
                 {
                     capture.Dispose(); ownership.Dispose();
                     return false;
                 }
-                if (capture.Backend != backend) throw new IOException($"采集实际后端 {capture.Backend} 与选择 {backend} 不符");
+                if (capture.Backend != backend.ToOpenCv()) throw new IOException($"采集实际后端 {capture.Backend} 与选择 {backend} 不符");
                 capture.SetProperties(FrameNormalization.Width, FrameNormalization.Height);
-                _producer = new FrameProducer(new OwnedSource(capture, ownership), Store, normalization, sourceId);
+                _normalization = applied;
+                _producer = new FrameProducer(new OwnedSource(capture, ownership), Store, applied, sourceId);
                 _producer.Start();
                 SourceId = sourceId;
                 Backend = backend;
@@ -169,7 +179,8 @@ public sealed class FrameHub : IFrameHub, IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             DrainConsumers(CaptureFailure.SourceChanged);
             StopPrevious();
-            _producer = new FrameProducer(source, Store, normalization, sourceId);
+            _normalization = normalization ?? new FrameNormalization();
+            _producer = new FrameProducer(source, Store, _normalization, sourceId);
             _producer.Start();
             SourceId = sourceId;
             _openedAt = Stopwatch.GetTimestamp();

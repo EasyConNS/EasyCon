@@ -4,9 +4,9 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using EasyCon.Client;
 using EasyCon2.Avalonia.Markup;
 using EasyCon2.Avalonia.Services;
-using OpenCvSharp;
 using System;
 
 namespace EasyCon2.Avalonia.Monitoring;
@@ -18,12 +18,14 @@ public partial class MonitorViewModel : ObservableObject
     private System.Timers.Timer? _updateTimer;
     private System.Timers.Timer? _reconnectCheckTimer;
     private volatile bool _closed;
+    // 按需拉流凭证：监视器活跃（可见且未暂停）期间持有，驱动 RemoteCaptureService 拉流
+    private IDisposable? _frameDemand;
 
     // 双缓冲池：两块位图交替写入/显示，跨帧复用，避免每帧 ~16MB 的原生分配抖动
     private readonly WriteableBitmap?[] _frameBuffers = new WriteableBitmap?[2];
     private PixelSize _frameBufferSize;
-    // 中间 BGRA 转换结果，CvtColor 在尺寸/类型不变时复用其缓冲，仅首帧分配
-    private Mat? _bgraMat;
+    // 预览目标高度：小窗 720、全屏 1080；不超过源分辨率（不放大）
+    private int _previewMaxHeight = 720;
     // 下一帧写入的缓冲槽位；仅在 _renderLock 内（渲染线程）读写
     private int _writeIndex;
     // 已投递的帧尚未被 UI 线程应用；为真时跳过本 tick，防止覆写仍绑定在 Image.Source 上的缓冲
@@ -70,7 +72,10 @@ public partial class MonitorViewModel : ObservableObject
         HasError = false;
 
         // 先停掉可能仍在运行的旧 timer，避免反复开关监视器时叠加出多个 30fps 循环
-        StopMonitoring();
+        StopTimers();
+
+        // 监视器活跃即登记帧需求（无论当前是否已连接），连接建立后由服务端快照触发拉流
+        _frameDemand ??= _captureService.AcquireFrameDemand();
 
         if (_captureService.IsConnected)
         {
@@ -90,11 +95,18 @@ public partial class MonitorViewModel : ObservableObject
 
     public void StopMonitoring()
     {
+        StopTimers();
+        _frameDemand?.Dispose();
+        _frameDemand = null;
+        IsLoading = false;
+    }
+
+    private void StopTimers()
+    {
         _updateTimer?.Stop();
         _updateTimer?.Dispose();
         _updateTimer = null;
         StopReconnectCheckTimer();
-        IsLoading = false;
     }
 
     private void StartReconnectCheckTimer()
@@ -160,9 +172,9 @@ public partial class MonitorViewModel : ObservableObject
         try
         {
             using var lease = _captureService.AcquireLatestFrame();
-            if (lease != null && !lease.Mat.Empty())
+            if (lease != null && lease.Width > 0 && lease.Height > 0 && !lease.Pixels.IsEmpty)
             {
-                var bitmap = RenderFrame(lease.Mat);
+                var bitmap = RenderFrame(lease);
                 if (bitmap != null)
                 {
                     _pendingDisplay = true;
@@ -211,11 +223,20 @@ public partial class MonitorViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 切换预览分辨率档位：全屏 1080、小窗 720。下一帧渲染即按新档位降采样，
+    /// 尺寸变化会触发缓冲池重建，无需在此手动重建。
+    /// </summary>
+    public void SetPreviewFullScreen(bool fullScreen)
+    {
+        _previewMaxHeight = fullScreen ? 1080 : 720;
+    }
+
+    /// <summary>
     /// 双缓冲轮换渲染：两块 WriteableBitmap 交替写入/显示。被写入的缓冲上一次
     /// 绑定到 Image.Source 已是一帧之前（33ms），规避了渲染线程读取与写入的并发，
-    /// 同时位图与中间 BGRA Mat 均跨帧复用，消除逐帧分配。
+    /// 同时位图与像素缓冲均跨帧复用，消除逐帧分配。像素转换与缩放全部使用托管代码，不依赖 OpenCV。
     /// </summary>
-    private WriteableBitmap? RenderFrame(Mat mat)
+    private WriteableBitmap? RenderFrame(FrameLease lease)
     {
         try
         {
@@ -223,9 +244,22 @@ public partial class MonitorViewModel : ObservableObject
             if (_closed)
                 return null;
 
-            var size = new PixelSize(mat.Width, mat.Height);
+            int srcWidth = lease.Width;
+            int srcHeight = lease.Height;
+            int channels = lease.Channels;
 
-            // 分辨率变化（重建捕获源后）丢弃旧缓冲池，使在途帧回调失效
+            // 动态预览分辨率：超过目标高度则降采样（小窗 720 / 全屏 1080），不放大
+            int dstWidth = srcWidth;
+            int dstHeight = srcHeight;
+            if (_previewMaxHeight < srcHeight)
+            {
+                dstHeight = _previewMaxHeight;
+                dstWidth = Math.Max(1, (int)Math.Round((double)srcWidth * _previewMaxHeight / srcHeight));
+            }
+
+            var size = new PixelSize(dstWidth, dstHeight);
+
+            // 分辨率变化（重建捕获源或切换预览档位后）丢弃旧缓冲池，使在途帧回调失效
             if (_frameBuffers[0] != null && size != _frameBufferSize)
             {
                 for (var i = 0; i < _frameBuffers.Length; i++)
@@ -246,25 +280,38 @@ public partial class MonitorViewModel : ObservableObject
             }
             _frameBufferSize = size;
 
-            // BGR → BGRA
-            _bgraMat ??= new Mat();
-            Cv2.CvtColor(mat, _bgraMat, ColorConversionCodes.BGR2BGRA);
-
-            // 使用 Mat 的实际步长，而非假设 width * 4
-            var srcStep = (int)_bgraMat.Step();
-
+            ReadOnlySpan<byte> src = lease.Pixels.Span;
+            int srcStride = srcWidth * channels;
             using (var fb = bitmap.Lock())
             {
                 unsafe
                 {
-                    var copyBytes = Math.Min(srcStep, fb.RowBytes);
-                    for (int y = 0; y < size.Height; y++)
+                    byte* dstBase = (byte*)fb.Address;
+                    if (dstWidth == srcWidth && dstHeight == srcHeight)
                     {
-                        Buffer.MemoryCopy(
-                            (void*)(_bgraMat.Data + y * srcStep),
-                            (void*)(fb.Address + y * fb.RowBytes),
-                            fb.RowBytes,
-                            copyBytes);
+                        for (int y = 0; y < srcHeight; y++)
+                        {
+                            byte* dst = dstBase + y * fb.RowBytes;
+                            ReadOnlySpan<byte> row = src.Slice(y * srcStride, srcStride);
+                            for (int x = 0; x < srcWidth; x++)
+                            {
+                                WriteBgra(dst + x * 4, row, x * channels, channels);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int y = 0; y < dstHeight; y++)
+                        {
+                            int sy = (int)((long)y * srcHeight / dstHeight);
+                            byte* dst = dstBase + y * fb.RowBytes;
+                            ReadOnlySpan<byte> row = src.Slice(sy * srcStride, srcStride);
+                            for (int x = 0; x < dstWidth; x++)
+                            {
+                                int sx = (int)((long)x * srcWidth / dstWidth);
+                                WriteBgra(dst + x * 4, row, sx * channels, channels);
+                            }
+                        }
                     }
                 }
             }
@@ -275,6 +322,36 @@ public partial class MonitorViewModel : ObservableObject
         {
             System.Diagnostics.Debug.WriteLine($"图像渲染错误: {ex.Message}");
             return null;
+        }
+    }
+
+    private static unsafe void WriteBgra(byte* dst, ReadOnlySpan<byte> row, int offset, int channels)
+    {
+        switch (channels)
+        {
+            case 3:
+                dst[0] = row[offset];
+                dst[1] = row[offset + 1];
+                dst[2] = row[offset + 2];
+                dst[3] = 255;
+                break;
+            case 4:
+                dst[0] = row[offset];
+                dst[1] = row[offset + 1];
+                dst[2] = row[offset + 2];
+                dst[3] = row[offset + 3];
+                break;
+            case 1:
+                byte g = row[offset];
+                dst[0] = g;
+                dst[1] = g;
+                dst[2] = g;
+                dst[3] = 255;
+                break;
+            default:
+                dst[0] = dst[1] = dst[2] = 0;
+                dst[3] = 255;
+                break;
         }
     }
 
@@ -293,8 +370,6 @@ public partial class MonitorViewModel : ObservableObject
             foreach (var buffer in _frameBuffers)
                 buffer?.Dispose();
             Array.Clear(_frameBuffers);
-            _bgraMat?.Dispose();
-            _bgraMat = null;
         }
     }
 }

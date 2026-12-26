@@ -1,4 +1,3 @@
-using EasyCon.Script.Binding;
 using System.Collections.Immutable;
 
 namespace EasyCon.Script.Syntax;
@@ -41,15 +40,16 @@ class FuncStmt(Token identifier, ImmutableArray<ParameterSyntax> paramters, bool
     }
 }
 
-internal sealed class ParameterSyntax(VariableExpr varExpr, TypeClauseSyntax? type)
+internal sealed class ParameterSyntax(VariableExpr varExpr, TypeClauseSyntax? type, BaseExpr? defaultValue = null)
 {
     public readonly VariableExpr Identifier = varExpr;
+    public readonly BaseExpr? Default = defaultValue;
     public readonly TypeClauseSyntax? Type = type;
 
     public override string ToString()
     {
         var type = Type == null ? "" : $": {Type.TypeName.ToUpper()}";
-        return Identifier.GetCodeText() + type;
+        return Identifier.GetCodeText() + type + (Default == null ? "" : $" = {Default.GetCodeText()}");
     }
 }
 
@@ -68,36 +68,8 @@ class ReturnStmt(Token syntax, BaseExpr? expression = null) : Statement(syntax)
     }
 }
 
-class CallStmt(Token syntax, string fnName, BaseExpr[] args, CallType callType = CallType.CallStmt) : Statement(syntax)
+sealed class CallStmt(CallExpression call, bool explicitCall = false) : Statement(call.Identifier)
 {
-    public readonly string FnName = fnName;
-    public readonly BaseExpr[] Args = args;
-
-    /// <summary>命名空间限定符（可选）。有值时为 lib.func() 形式。</summary>
-    public Token? Namespace { get; init; }
-
-    /// <summary>完整限定名：有 namespace 时为 "lib.func"，否则为 "func"。</summary>
-    public string QualifiedName => Namespace != null ? $"{Namespace.Value}.{FnName}" : FnName;
-
-    protected override string _GetString()
-    {
-        var name = QualifiedName;
-        if (Namespace == null && BuiltinFunctions.GetAll().Select(f => f.Name).Contains(FnName.ToUpper()))
-        {
-            name = FnName.ToUpper();
-        }
-        return callType switch
-        {
-            CallType.CallStmt => $"CALL {name}",
-            _ => $"{name} {string.Join(", ", Args.Select(u => u.GetCodeText()))}".Trim(),
-        };
-
-    }
-}
-
-enum CallType
-{
-    CallStmt,
-    CallStmtWithArgs,
-    CallExpression
+    public readonly CallExpression Call = call;
+    protected override string _GetString() => (explicitCall ? "CALL " : "") + Call.GetCodeText();
 }

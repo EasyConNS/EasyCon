@@ -90,7 +90,7 @@ interface_hash = SHA-256(CompilerVersion
   `ModuleProjectResult.ProcessCacheStoreSkips` 中计一次跳过写入。
 - **磁盘模块缓存**：`UseDiskCache=true` 时使用紧凑的 ECM1 格式。超出格式容量的模块照常编译并链接，
   跳过该条缓存写入。无法序列化的预声明接口也只在内存中使用。缓存键取决于源码、接口和影响编译结果的选项。
-  产物代数 M10 使此前可能截断结构体字段数量或固定数组长度的缓存失效。
+  产物代数 M11 更新了调用与输出语句的编译规则。默认值写入模块接口，修改默认值会使调用方的缓存失效。
 - **命中统计**：磁盘和进程缓存均在复用模块时计为命中。需要重新生成 FFI 签名的模块以未命中计数。
 - **GC**：运行末扫描 obj/，删除引用闭包之外且 mtime 超龄（默认 30 天，可配）的 .ecm/.err。
 
@@ -114,7 +114,7 @@ interface_hash = SHA-256(CompilerVersion
 
 ## 8. 测试锚点
 
-`ModuleProjectTests`（管线/诊断/警告/GC，M7 区段）、`Cache_MerkleInvalidation` 等缓存组
+`ModuleProjectTests`（管线/诊断/警告/GC；缓存键与产物代数见 §5，现为 M11）、`Cache_MerkleInvalidation` 等缓存组
 （`ModuleCacheOptimizationTests`）、`ModuleInterfaceTests`（round-trip）、
 `InterfaceCompletenessSnapshotTests`（§3 清单快照）、`NestedLibImport_ConstAndCrossCalls`、
 `LibConstant_Parity`、`Cache_StdVisionSharedAcrossProjects`。
