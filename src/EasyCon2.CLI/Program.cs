@@ -8,6 +8,7 @@ using EasyCon.Core.Maa;
 using EasyCon.Core.Notifications;
 using EasyCon.Core.Runner;
 using EasyCon.Core.Script;
+using EasyCon.Core.Scripting;
 using EasyCon.Lsp;
 using EasyCon.Script;
 using EasyCon.Script.Ssa;
@@ -31,6 +32,8 @@ bool isMcpCommand = args.Length > 0 && args[0] == "--mcp";
 bool isLabelCommand = args.Length > 0 && args[0] == "labels";
 bool isMaaCommand = args.Length > 0 && args[0] == "maa";
 bool isInitCommand = args.Length > 0 && args[0] == "init";
+bool isInitPyCommand = args.Length > 0 && args[0] == "initpy";
+bool isPyCommand = args.Length > 0 && (args[0] == "py" || args[0] == "pyi");
 
 string defaultCOMPort = "COM22";
 
@@ -114,9 +117,18 @@ var ocrProfileOption = new Option<string?>("--ocr-profile") { Description = "显
 runScriptCommand.Options.Add(ocrProfileOption);
 #endregion
 
+Command pyCommand = PythonCommand.Create(maaHost);
+Command pyiCommand = PythonCommand.CreateStubs();
+Command initPyCommand = PythonCommand.CreateInitPy();
+
 runScriptCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     string file = parseResult.GetValue(scriptOption)!;
+    if (ScriptRunService.IsPythonScript(file))
+    {
+        string[] pyArgs = ["py", Path.GetFullPath(file), "--port", parseResult.GetValue(portOption) ?? defaultCOMPort, "--device", (parseResult.GetValue(deviceIdOption)).ToString(), "--videotype", parseResult.GetValue(deviceTypeOption).ToString()];
+        return await rootCommand.Parse(pyArgs).InvokeAsync();
+    }
     var vId = parseResult.GetValue(deviceIdOption);
     var refs = parseResult.GetValue(deviceTypeOption);
     string COM = parseResult.GetValue(portOption) ?? defaultCOMPort;
@@ -478,6 +490,9 @@ static string DumpIr(EasyCon.Core.Script.IScriptEngine engine, EasyCon.Core.Scri
 }
 
 rootCommand.Subcommands.Add(runScriptCommand);
+rootCommand.Subcommands.Add(pyCommand);
+rootCommand.Subcommands.Add(pyiCommand);
+rootCommand.Subcommands.Add(initPyCommand);
 rootCommand.Subcommands.Add(portDevCommand);
 rootCommand.Subcommands.Add(videoCommand);
 rootCommand.Subcommands.Add(formatCommand);
@@ -648,7 +663,7 @@ if (isMcpCommand)
 ParseResult commandLine = rootCommand.Parse(args);
 bool isJsonCompile = commandLine.CommandResult.Command == compileCommand && commandLine.Errors.Count == 0 &&
     commandLine.GetValue(diagFormatOption) == "json";
-if (!isFormatCommand && !isLspCommand && !isLabelCommand && !isMaaCommand && !isInitCommand && !isJsonCompile)
+if (!isFormatCommand && !isLspCommand && !isLabelCommand && !isMaaCommand && !isInitCommand && !isInitPyCommand && !isPyCommand && !isJsonCompile)
 {
     Console.WriteLine("------------------------------------------");
     Console.WriteLine("----    EasyCon CLI Runner v0.0.1     ----");

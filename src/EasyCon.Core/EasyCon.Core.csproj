@@ -20,6 +20,7 @@
       <ProjectReference Include="..\EasyCon.Configuration\EasyCon.Configuration.csproj" />
       <ProjectReference Include="..\EasyCon.Audio\EasyCon.Audio.csproj" />
       <ProjectReference Include="..\EasyCon.Ai\EasyCon.Ai.csproj" />
+      <ProjectReference Include="..\EasyCon.Python\EasyCon.Python.csproj" />
   </ItemGroup>
 
   <ItemGroup>

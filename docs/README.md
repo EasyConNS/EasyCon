@@ -7,11 +7,12 @@
 
 | 文档 | 内容 |
 |---|---|
-| [GETTING_STARTED.md](GETTING_STARTED.md) | 安装、`ezcon init` 项目初始化、GUI/CLI 运行脚本、采集画面来源（含 OBS 虚拟摄像头） |
+| [GETTING_STARTED.md](GETTING_STARTED.md) | 安装、`ezcon init` / `ezcon initpy` 项目初始化、GUI/CLI 运行脚本、采集画面来源（含 OBS 虚拟摄像头） |
 | [DeviceConnections.md](DeviceConnections.md) | 通用串口协议注册、TCP / 蓝牙桥接配置、协议扩展与端点占用规则 |
 | [Pokeldn.md](Pokeldn.md) | pokeldn-pad 固件分析、ESP32 串口 / ESP32-S3 BLE 服务连接、能力范围与验证 |
 | [Script.md](Script.md) | ECS 脚本语言完整语法：变量/常量/类型/流程控制/函数/结构体/数组/按键语句/识图标签/IMPORT |
 | [Functions.md](Functions.md) | 内置函数手册（按功能域；速查表含桌面/单片机可用性） |
+| [Python.md](Python.md) | Python 脚本与插件（Python.NET 嵌入式 CPython）：`ezcon py`/`pyi`/`initpy`、`easycon` 能力端口、定时器、插件生命周期与安全边界 |
 | [AudioSource.md](AudioSource.md) | 连接 Windows 游戏音频输入、查看电平及连接排查 |
 | [AudioLabels.md](AudioLabels.md) | 声音标签制作、ECS 目录、LOAD/SCORE/UNLOAD 后台识别示例、0～100 整数分数校准与排错 |
 | [DrawingBoard.md](DrawingBoard.md) | 喷射战士画板：图片处理（适配/明暗/抖动/去杂点/轮廓）、绘制设置、橡皮擦模式、框选区域、耗时估算与常见问题 |
@@ -47,7 +48,7 @@
 
 ## 阅读路径
 
-- **写脚本**：GETTING_STARTED → Script → Functions
+- **写脚本**：GETTING_STARTED → Script → Functions（Python 脚本见 Python）
 - **改编译器/VM**：Pipeline → ModuleSystem → VM2（双端语义以对拍测试为准绳，见 `test/EasyCon.Tests/Bytecode/`）
 - **改宿主/UI**：Framework → `AGENTS.md` 分层规则
 - **做编排/画布**：Flow（＋ `frontend/README.md`；改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）

@@ -1,4 +1,5 @@
 #nullable enable
+using EasyCon.Python;
 using System.Text;
 
 namespace EasyCon.Core.Projects;
@@ -21,6 +22,31 @@ public static class ProjectLayout
 
     /// <summary>识图标签目录（唯一识别名，见 <see cref="ECCore.ImgDir"/>；init 生成空目录）。</summary>
     public const string LabelsDir = ECCore.ImgDir;
+}
+
+/// <summary>Python 脚手架布局路径（由 <c>initpy</c> 命令生成；相对项目根）。</summary>
+public static class PythonScaffoldLayout
+{
+    /// <summary>Python 示例主脚本相对路径（通过 <c>ezcon py main.py</c> 或编辑器打开后运行）。</summary>
+    public const string MainPyFile = "main.py";
+
+    /// <summary>插件根目录（autoexec 默认关闭，须显式加载或开启）。</summary>
+    public const string PluginsDir = "plugins";
+
+    /// <summary>示例插件目录。</summary>
+    public const string HelloPluginDir = PluginsDir + "/hello_ezcon";
+
+    /// <summary>示例插件 manifest 相对路径。</summary>
+    public const string PluginManifestFile = HelloPluginDir + "/ezcon_plugin.toml";
+
+    /// <summary>示例插件 Python 入口相对路径。</summary>
+    public const string PluginInitFile = HelloPluginDir + "/__init__.py";
+
+    /// <summary>Python 类型存根目录（Pylance/Pyright 默认识别 typings/ 下的 easycon/*.pyi）。</summary>
+    public const string TypingsDir = "typings";
+
+    /// <summary>typings/ 下的 easycon 包目录。</summary>
+    public const string TypingsPackageDir = TypingsDir + "/easycon";
 }
 
 /// <summary>init 命令的执行结果。</summary>
@@ -66,6 +92,8 @@ public static class ProjectScaffold
         # 运行：在项目根目录执行
         #   ezcon run main.ecs --port mock
         # 编译：ezcon compile main.ecs
+        #
+        # 如需 Python 脚本与插件，请额外运行：ezcon initpy
 
         $sum = ADD(1, 2)
         PRINT "欢迎使用伊机控"
@@ -81,10 +109,12 @@ public static class ProjectScaffold
         """;
 
     /// <summary>
-    /// 初始化项目框架。rootPath 不存在时自动创建；已存在时只补缺失项。
+    /// 初始化 ECS 项目框架（main.ecs + lib/mod1.ecs + models/ + ImgLabel/）。
+    /// rootPath 不存在时自动创建；已存在时只补缺失项。
     /// 预检发现模板文件已存在（force=false），或文件/目录位置被另一种类型占据时，不做任何写入。
     /// 默认不覆盖预检后并发新建的文件；IO 失败可能保留已完成项，记录于结果中。
-    /// force 仅覆盖两个模板文件，不删除/清空任何目录。
+    /// force 仅覆盖模板文件，不删除/清空任何目录。
+    /// Python 相关脚手架（main.py / plugins/ / typings/）由 <c>initpy</c>（<see cref="PythonScaffold.Create"/>）单独生成。
     /// </summary>
     public static ScaffoldResult Create(string rootPath, bool force = false)
     {
@@ -153,5 +183,165 @@ public static class ProjectScaffold
         using FileStream stream = new(path, force ? FileMode.Create : FileMode.CreateNew, FileAccess.Write);
         using StreamWriter writer = new(stream, Utf8NoBom);
         writer.Write(content.Replace("\r\n", "\n") + "\n");
+    }
+
+    internal static void WriteTemplateInternal(string path, string content, bool force) => WriteTemplate(path, content, force);
+}
+
+/// <summary>
+/// Python 脚手架：<c>initpy</c> 命令生成 Python 脚本入口（main.py）、示例插件（plugins/hello_ezcon/）
+/// 与类型存根（typings/easycon/*.pyi）。可单独在任意目录（含已 <c>init</c> 过的目录）运行。
+/// 预检发现模板文件已存在（force=false）时不做任何写入；force 仅覆盖文件，不删除目录。
+/// </summary>
+public static class PythonScaffold
+{
+    public const string MainPyTemplate =
+        """
+        # main.py — 伊机控 Python 脚本入口
+        # 类型提示：typings/easycon/*.pyi 已由 initpy 生成（VS Code 安装 Pylance 后自动提示）。
+        # 运行：
+        #   ezcon py main.py --port mock          # 虚拟手柄试运行
+        #   ezcon py main.py --port COM22         # 指定串口真实手柄
+        # 插件：默认不自动加载，需命令行 --plugin / --enable-plugins 显式开启。
+        # 显式加载项目内示例插件（plugins/hello_ezcon/ezcon_plugin.toml）：
+        #   ezcon py main.py --plugin plugins/hello_ezcon
+
+        import easycon
+
+
+        def main():
+            print("欢迎使用伊机控 Python 脚本")
+            # easycon.pad.click_buttons(easycon.pad.A, 100)  # 连接手柄后取消注释即可按键
+            # 多按键用 + 相加，例如同时按 A+B：easycon.pad.click_buttons(easycon.pad.A + easycon.pad.B, 50)
+            timer_id = easycon.timers.register(lambda: print("定时器触发一次"), 0.2, repeat=False)
+            _ = timer_id
+
+
+        main()
+        """;
+
+    public const string PluginManifestTemplate =
+        """
+        # ezcon_plugin.toml — EasyCon Python 插件清单
+        # permissions 目前是用户知情/同意声明，不是操作系统沙箱。
+        id = "hello_ezcon"
+        version = "1.0.0"
+        api_version = "1.0"
+        entry = "__init__.py"
+        permissions = ["console", "timers"]
+        """;
+
+    public const string PluginInitTemplate =
+        """
+        # __init__.py — EasyCon Python 示例插件
+        # 加载方式（默认不会自动执行）：ezcon py script.py --plugin plugins/hello_ezcon
+        # 卸载由宿主会话结束时统一执行（unregister()）。
+
+        import easycon
+
+        _timer_id = None
+
+
+        def _on_tick(greeting):
+            print(f"[hello_ezcon] {greeting}")
+            return False  # 返回 False 只执行一次后自动注销
+
+
+        def register():
+            global _timer_id
+            print("[hello_ezcon] register: 插件已注册")
+            # 定时器由 C# 主脚本线程泵送；interval 单位秒
+            _timer_id = easycon.timers.register(_on_tick, 0.5, "定时器回调就绪", repeat=False)
+
+
+        def unregister():
+            global _timer_id
+            if _timer_id is not None:
+                easycon.timers.unregister(_timer_id)
+                _timer_id = None
+            print("[hello_ezcon] unregister: 插件已卸载")
+        """;
+
+    /// <summary>
+    /// 生成 Python 脚手架（main.py + plugins/hello_ezcon/ + typings/easycon/*.pyi）。
+    /// rootPath 不存在时自动创建；已存在时只补缺失项。
+    /// 预检发现模板文件已存在（force=false）时不做任何写入。
+    /// force 仅覆盖模板文件，不删除/清空任何目录。
+    /// </summary>
+    public static ScaffoldResult Create(string rootPath, bool force = false)
+    {
+        string root = Path.GetFullPath(rootPath);
+
+        if (File.Exists(root))
+            return new ScaffoldResult { RootPath = root, Error = $"目标路径是文件而非目录: {root}" };
+
+        string[] dirs = [PythonScaffoldLayout.PluginsDir, PythonScaffoldLayout.HelloPluginDir];
+        string pluginManifestFile = PythonScaffoldLayout.PluginManifestFile;
+        string pluginInitFile = PythonScaffoldLayout.PluginInitFile;
+        var stubFiles = new (string RelativePath, string Content)[]
+        {
+            (Path.Combine(PythonScaffoldLayout.TypingsPackageDir, "__init__.pyi"), PythonStubGenerator.GenerateMainStub().TrimEnd('\n')),
+            (Path.Combine(PythonScaffoldLayout.TypingsPackageDir, "timers.pyi"), PythonStubGenerator.GenerateTimersStub().TrimEnd('\n')),
+            (Path.Combine(PythonScaffoldLayout.TypingsPackageDir, "errors.pyi"), PythonStubGenerator.GenerateErrorsStub().TrimEnd('\n')),
+        };
+        string[] files = [PythonScaffoldLayout.MainPyFile, pluginManifestFile, pluginInitFile];
+        string[] allFileKeys = files.Concat(stubFiles.Select(s => s.RelativePath)).ToArray();
+
+        var result = new ScaffoldResult { RootPath = root };
+
+        foreach (string dir in dirs)
+        {
+            string full = Path.Combine(root, dir);
+            if (File.Exists(full))
+                return new ScaffoldResult { RootPath = root, Error = $"目录位置被文件占据: {full}" };
+        }
+
+        foreach (string file in allFileKeys)
+        {
+            string full = Path.Combine(root, file);
+            if (Directory.Exists(full))
+                return new ScaffoldResult { RootPath = root, Error = $"文件位置被目录占据: {full}" };
+            if (!force && File.Exists(full))
+                result.Conflicts.Add(file);
+        }
+        if (result.Conflicts.Count > 0)
+            return result;
+
+        try
+        {
+            Directory.CreateDirectory(root);
+            foreach (string dir in dirs)
+            {
+                string full = Path.Combine(root, dir);
+                if (Directory.Exists(full))
+                    result.ExistingDirectories.Add(dir);
+                else
+                {
+                    Directory.CreateDirectory(full);
+                    result.CreatedDirectories.Add(dir);
+                }
+            }
+            ProjectScaffold.WriteTemplateInternal(Path.Combine(root, PythonScaffoldLayout.MainPyFile), MainPyTemplate, force);
+            result.CreatedFiles.Add(PythonScaffoldLayout.MainPyFile);
+            ProjectScaffold.WriteTemplateInternal(Path.Combine(root, pluginManifestFile), PluginManifestTemplate, force);
+            result.CreatedFiles.Add(pluginManifestFile);
+            ProjectScaffold.WriteTemplateInternal(Path.Combine(root, pluginInitFile), PluginInitTemplate, force);
+            result.CreatedFiles.Add(pluginInitFile);
+            foreach ((string rel, string content) in stubFiles)
+            {
+                string full = Path.Combine(root, rel);
+                string? parent = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(parent))
+                    Directory.CreateDirectory(parent);
+                ProjectScaffold.WriteTemplateInternal(full, content, force);
+                result.CreatedFiles.Add(rel);
+            }
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            result.Error = ex.Message;
+            return result;
+        }
     }
 }

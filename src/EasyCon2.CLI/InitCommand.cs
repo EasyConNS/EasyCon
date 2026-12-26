@@ -4,14 +4,15 @@ using System.CommandLine;
 namespace EasyCon2.CLI;
 
 /// <summary>
-/// init：初始化脚本项目基础框架（main.ecs / lib/mod1.ecs / models/ / ImgLabel/）。
-/// 目录约定与运行时识别规则一致：lib/ 自动导入、ImgLabel/ 顶层 *.IL、models/ 相对路径约定。
+/// init：初始化脚本项目基础框架（main.ecs + lib/mod1.ecs + models/ + ImgLabel/）。
+/// 目录约定与运行时识别规则一致：lib/ 自动导入（ECS）、ImgLabel/ 顶层 *.IL。
+/// Python 脚手架（main.py / plugins/ / typings/）由 <c>initpy</c> 命令单独生成。
 /// </summary>
 public static class InitCommand
 {
     public static Command Create()
     {
-        var command = new Command("init", "初始化脚本项目框架（main.ecs / lib/mod1.ecs / models/ / ImgLabel/）");
+        var command = new Command("init", "初始化脚本项目框架（main.ecs / lib/ / models/ / ImgLabel/；Python 脚手架请用 initpy）");
         var pathArgument = new Argument<string>("path")
         {
             Description = "项目目录；缺省为当前目录",
@@ -19,7 +20,7 @@ public static class InitCommand
         };
         var forceOption = new Option<bool>("--force", "-f")
         {
-            Description = "覆盖已存在的 main.ecs / lib/mod1.ecs（不删除任何目录）",
+            Description = "覆盖已存在的脚手架文件（main.ecs / lib/mod1.ecs；不删除任何目录）",
             DefaultValueFactory = _ => false,
         };
         command.Arguments.Add(pathArgument);
@@ -74,6 +75,7 @@ public static class InitCommand
         Console.WriteLine($"  cd {result.RootPath}");
         Console.WriteLine("  ezcon run main.ecs --port mock");
         Console.WriteLine("  ezcon compile main.ecs");
+        Console.WriteLine("  ezcon initpy            # 如需 Python 脚本与插件");
         return 0;
     }
 

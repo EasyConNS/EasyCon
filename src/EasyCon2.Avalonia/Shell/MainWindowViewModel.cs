@@ -1107,6 +1107,7 @@ public partial class MainWindowViewModel : ViewModelBase
             files = await _dialogService.OpenFilesAsync("打开脚本文件",
             [
                 new FileDialogFilter("ECS脚本文件", ["*.ecs"]),
+                new FileDialogFilter("Python脚本", ["*.py"]),
                 new FileDialogFilter("文本文件", ["*.txt"]),
                 new FileDialogFilter("所有文件", ["*"])
             ]);
@@ -1191,15 +1192,17 @@ public partial class MainWindowViewModel : ViewModelBase
             string targetPath;
             if (needsSaveDialog)
             {
+                bool isPython = HasSelectedScriptPath() && CurrentScriptPath.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
                 string suggestedName = HasSelectedScriptPath()
                     ? Path.GetFileName(CurrentScriptPath)
                     : $"{ScriptPathSentinels.UntitledScript}.ecs";
                 string? selectedPath;
                 try
                 {
-                    selectedPath = await _dialogService.SaveFileAsync("另存为", "ecs",
+                    selectedPath = await _dialogService.SaveFileAsync("另存为", isPython ? "py" : "ecs",
                     [
                         new FileDialogFilter("ECS脚本文件", ["*.ecs"]),
+                        new FileDialogFilter("Python脚本", ["*.py"]),
                         new FileDialogFilter("文本文件", ["*.txt"]),
                         new FileDialogFilter("所有文件", ["*"])
                     ], suggestedName);

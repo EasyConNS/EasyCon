@@ -138,16 +138,21 @@ PRINT "完成！"    # 显示完成消息
 
 **如果您使用命令行版本**（默认 `ezcon` 已加入 PATH；发布包中的 Windows 可执行文件为 `ezcon.exe`，仓库内构建产物名为 `EasyCon2.CLI.exe`）：
 ```bash
-# 初始化脚本项目框架（生成 main.ecs / lib/mod1.ecs / models/ / ImgLabel/）
+# 初始化脚本项目框架（生成 main.ecs / lib/ / models/ / ImgLabel/）
 ezcon init my-project
 cd my-project
 
 # 在命令行中运行
 ezcon run main.ecs --port mock
+
+# 如需 Python 脚本与插件（生成 main.py / plugins/ / typings/easycon/）
+ezcon initpy
+ezcon py main.py --port mock
 ```
 
 `ezcon init` 的路径可省略（默认当前目录）；已存在模板文件时默认拒绝写入，
 使用 `--force` 只覆盖 `main.ecs` 与 `lib/mod1.ecs`，不会删除任何目录。
+`ezcon initpy` 独立于 `init`，可单独在任意目录运行，生成 Python 脚本入口、示例插件与类型存根。
 
 ---
 

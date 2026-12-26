@@ -30,6 +30,7 @@
     <Project Path="src/EasyCon.Script/EasyCon.Script.csproj" />
     <Project Path="src/EasyCon.SDLInput/EasyCon.SDLInput.csproj" />
     <Project Path="src/EasyCon.Lsp/EasyCon.Lsp.csproj" />
+    <Project Path="src/EasyCon.Python/EasyCon.Python.csproj" />
   </Folder>
   <Folder Name="/Server/">
     <Project Path="src/EasyCon.Protocol/EasyCon.Protocol.csproj" />

@@ -7,6 +7,7 @@ using EasyCon.Core.Hosting;
 using EasyCon.Core.Maa;
 using EasyCon.Core.Script;
 using EasyCon.Core.Services;
+using EasyCon.Python;
 using EasyCon.Script;
 using EasyCon.Script.Text;
 using EasyScript;
@@ -78,6 +79,12 @@ public sealed class ScriptRunService
     /// <summary>Maa OCR 参数映射 JSON；为空则用环境变量 EASYCON_MAA_OCR_PROFILE。</summary>
     public string? OcrProfilePath { get; set; }
 
+    /// <summary>Python 脚本运行选项（仅影响 <c>.py</c> 脚本；默认 DrainTimers=true、autoexec 关闭）。</summary>
+    public PythonSessionOptions? PythonOptions { get; set; }
+
+    public static bool IsPythonScript(string? path)
+        => path is not null && path.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
+
     public ScriptRunStateSnapshot Snapshot
     {
         get
@@ -119,6 +126,10 @@ public sealed class ScriptRunService
                 scriptDir = Path.GetFullPath(request.ProjectPath);
                 logicalPath = Path.Combine(scriptDir, string.IsNullOrWhiteSpace(request.EntryName) ? "unsaved.ecs" : request.EntryName);
                 labelRoot = scriptDir;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.EntryName))
+            {
+                logicalPath = request.EntryName;
             }
         }
         else
@@ -181,8 +192,20 @@ public sealed class ScriptRunService
     {
         string outcome = "failed";
         string? errorCode = null;
+        bool pythonRun = IsPythonScript(logicalPath ?? sourcePath ?? name);
+        string? pythonErrorCode = null;
         try
         {
+            token.ThrowIfCancellationRequested();
+            if (pythonRun)
+            {
+                ExecutePython(runId, token, content!, logicalPath ?? sourcePath ?? name, scriptDir, args, out pythonErrorCode);
+                outcome = pythonErrorCode != null ? "failed" : "succeeded";
+                errorCode = pythonErrorCode;
+                _log.AddLog("Python 脚本运行结束");
+                return;
+            }
+
             LabelDiscovery labels = labelRoot == null
                 ? LegacyLabelCatalog.FromParents(AppPaths.DataDir, AppPaths.DataDir)
                 : LegacyLabelCatalog.FromParents(labelRoot, AppPaths.DataDir);
@@ -310,7 +333,12 @@ public sealed class ScriptRunService
                     "Cancelled" => "cancelled",
                     _ => "failed",
                 };
-                errorCode = native.ErrorCode ?? errorCode;
+                errorCode = pythonErrorCode ?? native.ErrorCode ?? errorCode;
+            }
+            if (pythonErrorCode != null)
+            {
+                outcome = "failed";
+                errorCode = pythonErrorCode;
             }
             var result = new ScriptRunResultInfo(runId, outcome, errorCode,
                 (long)(native?.Elapsed.TotalMilliseconds ?? 0), native?.CleanupStatus.ToString() ?? CleanupStatus.NotRequired.ToString(),
@@ -328,6 +356,76 @@ public sealed class ScriptRunService
                 _lastResult = result;
             }
             StateChanged?.Invoke();
+        }
+    }
+
+    private void ExecutePython(string runId, CancellationToken token, string content, string? logicalPath,
+        string? scriptDir, string[] args, out string? errorCode)
+    {
+        errorCode = null;
+        bool mock = _isMockMcu?.Invoke() == true;
+
+        // Python 脚本可动态调用手柄：若已自动连接成功则注入真实输入，否则不注入以免误报未连接；显式 mock 模式注入虚拟手柄。
+        bool padReady = _controller.InputConnected || mock;
+        if (!padReady)
+        {
+            string? connected = _autoConnectMcu();
+            padReady = connected != null || _controller.InputConnected;
+        }
+
+        bool captureReady = _frames.CaptureConnected;
+        _runs.Run("python", logicalPath, padReady && !mock, token, scope =>
+        {
+            var frameDelegate = FrameDelegateFactory.CreateFrame(() => scope.AcquireFrame(_frames.AcquireLatest));
+            using CapabilityLease lease = ScriptHostAssembler.Assemble(new ScriptHostContext
+            {
+                PadInput = mock
+                    ? new PadInputAdapter(new MockPad())
+                    : _controller.InputConnected
+                        ? scope.CreatePad(HighResolutionTiming ? DelayType.HighResolution : DelayType.LowCPU)
+                        : null,
+                Console = new ConsoleIoAdapter(_log, _alert),
+                Frame = captureReady ? frameDelegate : null,
+                Roi = MatExtensions.CropBase64,
+                CancellationToken = scope.Token,
+                Args = args,
+                AppDir = AppDomain.CurrentDomain.BaseDirectory,
+                AudioSource = _audio,
+                ScriptDirectory = scriptDir,
+            });
+
+            PythonSessionOptions baseOptions = PythonOptions ?? new PythonSessionOptions();
+            string? projectDir = scriptDir ?? baseOptions.ProjectDirectory;
+            var options = baseOptions with
+            {
+                Arguments = args,
+                ProjectDirectory = projectDir,
+                Log = message => _log.AddLog(message),
+            };
+
+            try
+            {
+                PythonScriptRunner.Run(content, logicalPath ?? "<script>", options, lease.Capabilities, message => _log.AddLog(message), scope.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (PythonScriptException pyEx)
+            {
+                string detail = string.IsNullOrWhiteSpace(pyEx.PythonTraceback) ? pyEx.Message : pyEx.PythonTraceback.Trim();
+                _log.AddLog($"Python 运行出错: {detail}");
+                throw new ControllerOperationException("python-script-error", pyEx.Message);
+            }
+        }, requiresCapture: false, compatibilityProfile: nameof(LegacyCompatibilityProfile.LegacyGui),
+            resourceGeneration: null, runId: runId);
+
+        HostRunResult? native = _runs.LastResult;
+        if (native != null && native.RunId == runId && native.BusinessStatus is not "Succeeded")
+        {
+            errorCode = native.BusinessStatus == "Cancelled" || token.IsCancellationRequested
+                ? "cancelled"
+                : native.ErrorCode ?? "python-script-error";
         }
     }
 

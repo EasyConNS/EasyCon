@@ -33,7 +33,8 @@ public class RepoContractTests
         ["EasyCon.Configuration"] = ["EasyCon.Schema"],
         ["EasyCon.Protocol"] = [],
         ["EasyCon.Schema"] = [],
-        ["EasyCon.Core"] = ["EasyCon.Schema", "EasyCon.Configuration", "EasyCon.Script", "EasyCon.Device", "EasyCon.Capture", "EasyCon.Audio", "EasyCon.Ai"],
+        ["EasyCon.Core"] = ["EasyCon.Schema", "EasyCon.Configuration", "EasyCon.Script", "EasyCon.Device", "EasyCon.Capture", "EasyCon.Audio", "EasyCon.Ai", "EasyCon.Python"],
+        ["EasyCon.Python"] = ["EasyCon.Schema"],
         ["EasyCon.Capture"] = ["EasyCon.Schema", "EasyCon.Audio", "EzTesseract"],
         ["EasyCon.Audio"] = ["EasyCon.Schema"],
         ["EasyCon.Ai"] = ["EasyCon.Schema"],
@@ -124,7 +125,7 @@ public class RepoContractTests
     }
 
     private static readonly string[] UiAllowedProjectClosure =
-        ["EasyCon2.Avalonia", "EasyCon.Schema", "EasyCon.Configuration", "EasyCon.Lsp", "EasyCon.SDLInput", "EasyCon.Client", "EasyCon.Protocol", "EasyCon.Script", "EasyCon.Audio", "EasyCon.Ai"];
+        ["EasyCon2.Avalonia", "EasyCon.Schema", "EasyCon.Configuration", "EasyCon.Lsp", "EasyCon.SDLInput", "EasyCon.Client", "EasyCon.Protocol", "EasyCon.Script", "EasyCon.Audio", "EasyCon.Ai", "EasyCon.Python"];
 
     private static readonly string[] HostOwnedProjects =
         ["EasyCon.Core", "EasyCon.Capture", "EasyCon.Device", "EasyCon.Server", "EasyCon2.UI.Common", "EzTesseract"];

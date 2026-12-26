@@ -44,9 +44,17 @@ public class ProjectScaffoldTests
         Assert.That(Directory.Exists(Path.Combine(_root, ProjectLayout.ModelsDir)), Is.True);
         Assert.That(Directory.Exists(Path.Combine(_root, ProjectLayout.LabelsDir)), Is.True);
         Assert.That(Directory.Exists(Path.Combine(_root, "obj")), Is.False, "obj/ 应由编译生成，不应由 init 预建");
-        Assert.That(result.CreatedFiles, Is.EquivalentTo([ProjectLayout.MainFile, ProjectLayout.ModuleFile]));
-        Assert.That(result.CreatedDirectories,
-            Is.EquivalentTo([ProjectLayout.LibDir, ProjectLayout.ModelsDir, ProjectLayout.LabelsDir]));
+        Assert.That(result.CreatedFiles, Is.EquivalentTo([
+            ProjectLayout.MainFile, ProjectLayout.ModuleFile,
+        ]));
+        Assert.That(result.CreatedDirectories, Is.EquivalentTo([
+            ProjectLayout.LibDir, ProjectLayout.ModelsDir, ProjectLayout.LabelsDir,
+        ]));
+        // init 不应生成 Python 相关文件（由 initpy 单独生成）
+        Assert.That(File.Exists(Path.Combine(_root, "main.py")), Is.False);
+        Assert.That(Directory.Exists(Path.Combine(_root, "plugins")), Is.False);
+        Assert.That(Directory.Exists(Path.Combine(_root, "typings")), Is.False);
+        Assert.That(File.ReadAllText(Path.Combine(_root, ProjectLayout.MainFile)), Does.Contain("ezcon initpy"));
     }
 
     [Test]
@@ -61,11 +69,85 @@ public class ProjectScaffoldTests
         Assert.That(main, Does.Contain("ADD(1, 2)"));
         Assert.That(main, Does.Contain("欢迎使用伊机控"));
         Assert.That(main, Does.Contain("ezcon run main.ecs"));
+        Assert.That(main, Does.Contain("ezcon initpy"));
         Assert.That(module, Does.Contain("FUNC ADD($a, $b):INT"));
         Assert.That(module, Does.Contain("RETURN $a + $b"));
         // 生成脚本按 LF + 结尾换行落盘（跨平台稳定）
         Assert.That(main, Does.Not.Contain("\r\n"));
         Assert.That(main, Does.EndWith("\n"));
+    }
+
+    [Test]
+    public void InitPy_CreatesPythonScaffold()
+    {
+        ScaffoldResult result = PythonScaffold.Create(_root);
+
+        Assert.That(result.Success, Is.True, result.Error);
+        Assert.That(File.Exists(Path.Combine(_root, PythonScaffoldLayout.MainPyFile)), Is.True);
+        Assert.That(File.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginManifestFile)), Is.True);
+        Assert.That(File.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginInitFile)), Is.True);
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginsDir)), Is.True);
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.HelloPluginDir)), Is.True);
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.TypingsDir)), Is.True);
+        Assert.That(result.CreatedFiles, Is.EquivalentTo([
+            PythonScaffoldLayout.MainPyFile,
+            PythonScaffoldLayout.PluginManifestFile,
+            PythonScaffoldLayout.PluginInitFile,
+            PythonScaffoldLayout.TypingsPackageDir + "/__init__.pyi",
+            PythonScaffoldLayout.TypingsPackageDir + "/timers.pyi",
+            PythonScaffoldLayout.TypingsPackageDir + "/errors.pyi",
+        ]));
+        string mainPy = File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.MainPyFile));
+        Assert.That(mainPy, Does.Contain("import easycon"));
+        Assert.That(mainPy, Does.Contain("easycon.pad.click_buttons(easycon.pad.A"));
+        Assert.That(mainPy, Does.Not.Contain("load_plugin"));
+        Assert.That(File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.PluginManifestFile)), Does.Contain("id = \"hello_ezcon\""));
+        string pluginInit = File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.PluginInitFile));
+        Assert.That(pluginInit, Does.Contain("import easycon"));
+        Assert.That(pluginInit, Does.Not.Contain("easycon.load_plugin"));
+        Assert.That(File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.TypingsPackageDir + "/__init__.pyi")), Does.Contain("def delay(seconds: float) -> None:"));
+        // initpy 不生成 ECS 基础框架
+        Assert.That(File.Exists(Path.Combine(_root, ProjectLayout.MainFile)), Is.False);
+        Assert.That(Directory.Exists(Path.Combine(_root, ProjectLayout.LibDir)), Is.False);
+    }
+
+    [Test]
+    public void InitPy_InExistingEcsProject_AddsOnlyPythonFiles()
+    {
+        ProjectScaffold.Create(_root);
+        ScaffoldResult result = PythonScaffold.Create(_root);
+
+        Assert.That(result.Success, Is.True, result.Error);
+        Assert.That(File.Exists(Path.Combine(_root, ProjectLayout.MainFile)), Is.True, "init 的 main.ecs 应保留");
+        Assert.That(File.Exists(Path.Combine(_root, PythonScaffoldLayout.MainPyFile)), Is.True);
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginsDir)), Is.True);
+    }
+
+    [Test]
+    public void InitPy_ExistingTemplateFiles_RefusedWithoutAnyWrite()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, PythonScaffoldLayout.MainPyFile), "old main.py");
+
+        ScaffoldResult result = PythonScaffold.Create(_root);
+
+        Assert.That(result.Success, Is.False);
+        Assert.That(result.Conflicts, Does.Contain(PythonScaffoldLayout.MainPyFile));
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginsDir)), Is.False, "冲突时不应创建目录");
+        Assert.That(File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.MainPyFile)), Is.EqualTo("old main.py"));
+    }
+
+    [Test]
+    public void InitPy_Force_OverwritesOnlyTemplates()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, PythonScaffoldLayout.PluginsDir));
+        File.WriteAllText(Path.Combine(_root, PythonScaffoldLayout.MainPyFile), "old main.py");
+
+        ScaffoldResult result = PythonScaffold.Create(_root, force: true);
+
+        Assert.That(result.Success, Is.True, result.Error);
+        Assert.That(File.ReadAllText(Path.Combine(_root, PythonScaffoldLayout.MainPyFile)), Does.Contain("import easycon"));
+        Assert.That(result.ExistingDirectories, Does.Contain(PythonScaffoldLayout.PluginsDir));
     }
 
     [Test]
@@ -111,6 +193,19 @@ public class ProjectScaffoldTests
     }
 
     [Test]
+    public void InitPy_TargetPathIsFile_Fails()
+    {
+        Directory.CreateDirectory(_root);
+        string file = Path.Combine(_root, "not-a-directory.py");
+        File.WriteAllText(file, "");
+
+        ScaffoldResult result = PythonScaffold.Create(file);
+
+        Assert.That(result.Success, Is.False);
+        Assert.That(result.Error, Does.Contain("文件而非目录"));
+    }
+
+    [Test]
     public void Init_DirectoryOccupiedByFile_Fails()
     {
         Directory.CreateDirectory(_root);
@@ -121,6 +216,19 @@ public class ProjectScaffoldTests
         Assert.That(result.Success, Is.False);
         Assert.That(result.Error, Does.Contain("被文件占据"));
         Assert.That(Directory.Exists(Path.Combine(_root, ProjectLayout.ModelsDir)), Is.False);
+    }
+
+    [Test]
+    public void InitPy_DirectoryOccupiedByFile_Fails()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, PythonScaffoldLayout.PluginsDir), "occupied");
+
+        ScaffoldResult result = PythonScaffold.Create(_root);
+
+        Assert.That(result.Success, Is.False);
+        Assert.That(result.Error, Does.Contain("被文件占据"));
+        Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.HelloPluginDir)), Is.False);
     }
 
     [TestCase(ProjectLayout.MainFile, false)]
@@ -147,6 +255,26 @@ public class ProjectScaffoldTests
             Assert.That(Directory.Exists(Path.Combine(_root, ProjectLayout.LibDir)), Is.False);
     }
 
+    [TestCase(PythonScaffoldLayout.MainPyFile, false)]
+    [TestCase(PythonScaffoldLayout.MainPyFile, true)]
+    [TestCase(PythonScaffoldLayout.PluginManifestFile, false)]
+    [TestCase(PythonScaffoldLayout.PluginManifestFile, true)]
+    public void InitPy_TemplateOccupiedByDirectory_RefusesBeforeWriting(string template, bool force)
+    {
+        Directory.CreateDirectory(Path.Combine(_root, template));
+
+        ScaffoldResult result = PythonScaffold.Create(_root, force);
+
+        Assert.That(result.Success, Is.False);
+        Assert.That(result.Error, Does.Contain("被目录占据"));
+        Assert.That(result.CreatedFiles, Is.Empty);
+        Assert.That(result.CreatedDirectories, Is.Empty);
+        if (template == PythonScaffoldLayout.MainPyFile)
+            Assert.That(Directory.Exists(Path.Combine(_root, PythonScaffoldLayout.HelloPluginDir)), Is.False);
+        else
+            Assert.That(File.Exists(Path.Combine(_root, PythonScaffoldLayout.PluginInitFile)), Is.False);
+    }
+
     [Test]
     public void WriteTemplate_FileCreatedAfterPreflight_IsNotOverwritten()
     {
@@ -155,7 +283,7 @@ public class ProjectScaffoldTests
         File.WriteAllText(path, "concurrent user script");
         // 直接验证写入边界，避免依赖线程调度重现预检后的短暂竞争窗口。
         Action<string, string, bool> writeTemplate = typeof(ProjectScaffold)
-            .GetMethod("WriteTemplate", BindingFlags.NonPublic | BindingFlags.Static)!
+            .GetMethod("WriteTemplateInternal", BindingFlags.NonPublic | BindingFlags.Static)!
             .CreateDelegate<Action<string, string, bool>>();
 
         Assert.Throws<IOException>(() => writeTemplate(path, ProjectScaffold.MainTemplate, false));

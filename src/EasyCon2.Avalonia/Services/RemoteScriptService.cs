@@ -64,7 +64,10 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     public event Action<bool> IsRunningChanged;
 
     public Task<bool> CompileAsync(string scriptText, string? fileName) =>
-        _compileService.CompileAsync(scriptText, fileName);
+        IsPythonScriptPath(fileName) ? Task.FromResult(true) : _compileService.CompileAsync(scriptText, fileName);
+
+    private static bool IsPythonScriptPath(string? path) =>
+        path is not null && path.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
 
     public string GetFormattedCode() => _compileService.GetFormattedCode();
 
