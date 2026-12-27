@@ -6,7 +6,7 @@ namespace EasyCon2.Avalonia.Core.Tests;
 
 public partial class ScriptServiceTests
 {
-    [TestCase("RETURN 99\n", true)]
+    [TestCase("B 30\n", true)]
     [TestCase("BREAK\n", false)]
     public async Task CompileAndBuildAsync_UsesRequestedPlanAfterAnotherCompileCompletes(string otherText, bool otherCompiles)
     {
@@ -17,7 +17,7 @@ public partial class ScriptServiceTests
                 throw new TimeoutException("等待测试线程允许完成编译超时");
         });
         ScriptService service = new(log);
-        const string scriptText = "RETURN 42\n";
+        const string scriptText = "A 20\n";
         CompileContinuationContext context = new();
         SynchronizationContext? previous = SynchronizationContext.Current;
         Task<(bool Compiled, byte[] Bytes)> pending;
@@ -40,7 +40,7 @@ public partial class ScriptServiceTests
         startExport();
 
         var (compiled, bytes) = await pending;
-        EcxExportResult expected = EcxExportService.Export(scriptText, null, [], stripDebug: true);
+        EcxBytecodeExportResult expected = EcxBytecodeExportService.Export(scriptText, null);
         Assert.Multiple(() =>
         {
             Assert.That(otherCompiled, Is.EqualTo(otherCompiles));
@@ -55,12 +55,12 @@ public partial class ScriptServiceTests
     {
         FakeLogService log = new();
         ScriptService service = new(log);
-        string path = CreateScriptFile("editor.ecs", "BREAK\n");
-        const string editorText = "RETURN 42\n";
+        string path = CreateScriptFile("editor.ecs", "A 20\n");
+        const string editorText = "B 20\n";
 
         Assert.That(await service.CompileAsync(editorText, path), Is.True);
         byte[] guiBytes = await service.BuildAsync(stripDebug: true);
-        EcxExportResult cliEquivalent = EcxExportService.Export(editorText, path, [], stripDebug: true);
+        EcxBytecodeExportResult cliEquivalent = EcxBytecodeExportService.Export(editorText, path);
 
         Assert.Multiple(() =>
         {
@@ -72,6 +72,36 @@ public partial class ScriptServiceTests
     }
 
     [Test]
+    public async Task CompileAndBuildAsync_IgnoresFileNameTitleAndMatchingExportService()
+    {
+        FakeLogService log = new();
+        ScriptService service = new(log);
+        const string scriptText = "$n = 1\nA 20\n";
+        string path = CreateScriptFile("光速过帧测试.ecs", scriptText);
+
+        var (compiled, guiBytes) = await service.CompileAndBuildAsync(scriptText, path, stripDebug: true);
+        EcxBytecodeExportResult withTitle = EcxBytecodeExportService.Export(scriptText, path,
+            options: new EcxBytecodeExportOptions { Title = "光速过帧测试" });
+        EcxBytecodeExportResult withoutTitle = EcxBytecodeExportService.Export(scriptText, path);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(compiled, Is.True);
+            Assert.That(withTitle.Success, Is.True);
+            Assert.That(withoutTitle.Success, Is.True);
+            Assert.That(guiBytes, Is.EqualTo(withoutTitle.Bytes));
+            Assert.That(withTitle.Bytes, Is.EqualTo(withoutTitle.Bytes));
+            Assert.That(guiBytes.Length, Is.EqualTo(withoutTitle.Bytes!.Length));
+        });
+        for (int offset = 0; offset + 10 <= guiBytes.Length; offset += 10)
+        {
+            byte type = guiBytes[offset];
+            byte cmd = guiBytes[offset + 1];
+            Assert.That(type == 3 && (cmd == 59 || cmd == 60), Is.False, $"offset {offset} 不得出现标题段记录");
+        }
+    }
+
+    [Test]
     public async Task BuildAsync_RejectsVisionAfterSuccessfulPcCompilation()
     {
         FakeLogService log = new();
@@ -79,44 +109,32 @@ public partial class ScriptServiceTests
 
         Assert.That(await service.CompileAsync("RETURN OCR_INIT(\"eng\")\n", null), Is.True);
         Assert.That(await service.BuildAsync(stripDebug: true), Is.Empty);
-        Assert.That(log.Snapshot().Any(message => message.Contains("无法生成单片机离线字节码", StringComparison.Ordinal)),
+        Assert.That(log.Snapshot().Any(message => message.Contains("ECX 导出失败", StringComparison.Ordinal)),
             Is.True);
     }
 
-    [TestCase(3, 2, 0)]
-    [TestCase(9, 8, 0)]
-    [TestCase(12, 8, 3)]
-    public async Task CompileAndBuildAsync_LimitsOfflineDiagnosticNotesInLog(int callCount, int visibleCount, int omittedCount)
+    [TestCase(3, 3)]
+    [TestCase(10, 10)]
+    public async Task CompileAndBuildAsync_ReportsAllEcxLimitErrorsWithoutTruncation(int callCount, int expectedCount)
     {
         FakeLogService log = new();
         ScriptService service = new(log);
-        string[] variables = Enumerable.Range(1, callCount).Select(i => $"$data{i}").ToArray();
-        string reads = string.Concat(variables.Select((name, index) => $"{name} = READFILE(\"host{index}.txt\")\n"));
-        string scriptText = "# 宿主文件读取\n\n" + reads + "RETURN " + string.Join(" + ", variables) + "\n";
-        string path = CreateScriptFile("notes.ecs", scriptText);
+        string reads = string.Concat(Enumerable.Range(1, callCount).Select(i => $"$data{i} = OCR_CONF()\n"));
+        string scriptText = "# 多条 ECX 导出违规应全部列出\n" + reads;
+        string path = CreateScriptFile("ecx-limit.ecs", scriptText);
 
         var (compiled, bytes) = await service.CompileAndBuildAsync(scriptText, path, stripDebug: true);
-        EcxExportResult fullExport = EcxExportService.Export(scriptText, path, [], stripDebug: true);
+        EcxBytecodeExportResult fullExport = EcxBytecodeExportService.Export(scriptText, path);
         List<string> messages = log.Snapshot();
-        IEnumerable<string> visibleLines = messages.Where(message => message.StartsWith("  notes.ecs:", StringComparison.Ordinal))
-            .Select(message => message.Split(':', 3)[1]);
-        string[] summaries = messages.Where(message => message.StartsWith("  另有 ", StringComparison.Ordinal)).ToArray();
 
         Assert.Multiple(() =>
         {
             Assert.That(compiled, Is.True);
             Assert.That(bytes, Is.Empty);
-            Assert.That(fullExport.Diagnostics.Single(diagnostic => diagnostic.IsError).Notes, Has.Length.EqualTo(callCount - 1));
-            Assert.That(messages.Any(message => message.StartsWith("ECX 导出失败: notes.ecs:3: ", StringComparison.Ordinal) &&
-                message.Contains("无法生成单片机离线字节码", StringComparison.Ordinal)), Is.True);
-            Assert.That(visibleLines, Is.EqualTo(Enumerable.Range(4, visibleCount).Select(line => line.ToString())));
-            if (omittedCount == 0)
-                Assert.That(summaries, Is.Empty);
-            else
-                Assert.That(summaries, Is.EqualTo(new[]
-                {
-                    $"  另有 {omittedCount} 处附注。保存脚本后，用 ezcon compile --diagnostic-format json <脚本路径> 查看全部。",
-                }));
+            Assert.That(fullExport.Success, Is.False);
+            Assert.That(messages.Count(m => m.StartsWith("ECX 导出失败: ", StringComparison.Ordinal) &&
+                m.Contains("ECX 不支持内置函数", StringComparison.Ordinal)), Is.EqualTo(expectedCount));
+            Assert.That(messages.Any(m => m.StartsWith("ECX 导出失败: ") && m.Contains("ecx-limit.ecs") && m.EndsWith(fullExport.Diagnostics.First(d => d.IsError).Message)), Is.True);
         });
     }
 
@@ -126,7 +144,7 @@ public partial class ScriptServiceTests
         FakeLogService log = new();
         ScriptService service = new(log);
 
-        Assert.That(await service.CompileAsync("RETURN 42\n", null), Is.True);
+        Assert.That(await service.CompileAsync("A 20\n", null), Is.True);
         Assert.That(await service.CompileAsync("BREAK\n", null), Is.False);
 
         byte[] bytes = await service.BuildAsync(stripDebug: true);

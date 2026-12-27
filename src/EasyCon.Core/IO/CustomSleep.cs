@@ -63,10 +63,10 @@ public sealed class CustomDelay
     /// <param name="spinTail">true = 尾部自旋（精确收口）；false = 尾部让出（低 CPU）。</param>
     public static void WaitUntil(long deadlineTicks, CancellationToken token, bool spinTail = true)
     {
-        token.ThrowIfCancellationRequested();
         int spins = 0;
         while (true)
         {
+            token.ThrowIfCancellationRequested();
             long remaining = deadlineTicks - Stopwatch.GetTimestamp();
             if (remaining <= 0) return;
             double remainingMs = remaining * 1000.0 / Stopwatch.Frequency;

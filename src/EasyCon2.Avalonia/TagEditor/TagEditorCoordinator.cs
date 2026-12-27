@@ -137,7 +137,7 @@ public sealed class TagEditorCoordinator : IDisposable
             ImgLabel label = JsonSerializer.Deserialize<ImgLabel>(content)!;
             label.name = ViewModel.Label.name;
 
-            LabelTestResult remote = await _recognition.TestLabelAsync(label, content).ConfigureAwait(false);
+            LabelTestResult remote = await _recognition.TestLabelAsync(label, content);
             ViewModel.SetTestResult(remote.Match, remote.RoiPng);
             _logService.AddLog(string.Format(L10n.T("Text.Msg.TagTestResult"), remote.LabelName, remote.Match));
         }

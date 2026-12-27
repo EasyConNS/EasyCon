@@ -13,20 +13,22 @@ namespace EasyCon.Server;
 /// <summary>
 /// 远程手柄会话：UI 建立 pad 会话并经 WebSocket 上报按键/摇杆/方向/整包；服务端按与本地
 /// 输入相同的 <see cref="IControllerSession"/> 手动输入路径应用到设备。会话在脚本运行占用输入时
-/// 由 controller 以 Busy 拒绝，这里静默丢弃。
+/// 或串口正在执行命令时以 Busy 拒绝，不补发过期输入。
 /// </summary>
 public sealed class PadSessionManager : IDisposable
 {
     private readonly IControllerSession _controller;
     private readonly ServerLogService _log;
+    private readonly McuCommandQueue _commands;
     private readonly ConcurrentDictionary<string, PadSessionState> _sessions = new();
 
     public event Action? Changed;
 
-    public PadSessionManager(IControllerSession controller, ServerLogService log)
+    internal PadSessionManager(IControllerSession controller, ServerLogService log, McuCommandQueue commands)
     {
         _controller = controller;
         _log = log;
+        _commands = commands;
     }
 
     private sealed class PadSessionState
@@ -89,6 +91,7 @@ public sealed class PadSessionManager : IDisposable
         }
         byte[] buffer = new byte[64 * 1024];
         using MemoryStream message = new();
+        bool busyReported = false;
         try
         {
             while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
@@ -102,7 +105,19 @@ public sealed class PadSessionManager : IDisposable
                 if (!result.EndOfMessage) continue;
                 string text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
                 message.SetLength(0);
-                HandleFrame(text);
+                try
+                {
+                    HandleFrame(text);
+                    busyReported = false;
+                }
+                catch (ControllerOperationException ex) when (ex.ErrorCode == "Busy")
+                {
+                    // 旧客户端只发送不读取；同一段连续拒绝仅回报一次，避免回压阻塞输入。
+                    if (busyReported) continue;
+                    busyReported = true;
+                    byte[] error = JsonSerializer.SerializeToUtf8Bytes(new ApiErrorEnvelope(new(ApiErrorCodes.DeviceBusy, ex.Message)), ApiJson.Options);
+                    await socket.SendAsync(error, WebSocketMessageType.Text, true, token).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) { }
@@ -139,13 +154,14 @@ public sealed class PadSessionManager : IDisposable
         }
         try
         {
-            Apply(frame);
+            _commands.PostManual(() =>
+            {
+                if (!_controller.CanAcceptManualInput)
+                    throw new ControllerOperationException("Busy", "手柄正被占用或尚未连接");
+                Apply(frame);
+            });
         }
-        catch (ControllerOperationException ex) when (ex.ErrorCode == "Busy")
-        {
-            // 脚本运行中占用输入，手动输入被拒是正常语义；不逐帧记日志。
-        }
-        catch (ControllerOperationException ex)
+        catch (ControllerOperationException ex) when (ex.ErrorCode != "Busy")
         {
             _log.AddLog($"手柄输入未被接受: {ex.Message}");
         }

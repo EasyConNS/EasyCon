@@ -15,6 +15,7 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     private readonly ILogService _log;
     private readonly ScriptService _compileService;
     private bool _running;
+    private volatile string? _acceptedRunId;
 
     public RemoteScriptService(IServerClient server, ILogService logService)
     {
@@ -81,8 +82,12 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     {
         try
         {
-            _server.Scripts.StartAsync(request).GetAwaiter().GetResult();
-            SetRunning(true);
+            RunAcceptedDto accepted = _server.Scripts.StartAsync(request).GetAwaiter().GetResult();
+            _acceptedRunId = accepted.RunId;
+            if (_server.Snapshot?.Script.LastResult?.RunId != accepted.RunId)
+                SetRunning(true);
+            else
+                _acceptedRunId = null;
         }
         catch (ServerApiException ex) when (ex.Code == "run-busy")
         {
@@ -96,7 +101,8 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
 
     public void Stop()
     {
-        string? runId = _server.Snapshot?.Script?.RunId;
+        // 接受请求的 HTTP 响应可能先于首个 running 快照到达。
+        string? runId = _acceptedRunId ?? _server.Snapshot?.Script.RunId;
         if (string.IsNullOrEmpty(runId))
         {
             _log.AddLog("没有正在运行的脚本");
@@ -128,6 +134,8 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
 
     private void ApplySnapshot(ServerSnapshotDto snapshot)
     {
+        if (snapshot.Script.LastResult?.RunId == _acceptedRunId || snapshot.Script.RunId == _acceptedRunId)
+            _acceptedRunId = null;
         SetRunning(snapshot.Script.State == "running");
     }
 

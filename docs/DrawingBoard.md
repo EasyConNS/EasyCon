@@ -240,11 +240,11 @@ PNG、JPG、BMP、GIF（取第一帧）、WebP、ICO、WBMP。
 
 | 文件 | 职责 |
 |---|---|
-| `SplatoonDrawing.cs` | 扫描（`SearchLines`）、估算（`EstimateCost`，用空手柄跑同一套按键序列，得到计划耗时与各类操作次数）、绘制（`Draw` / `Home` / `MoveTo` / 暂停）、额外耗时实测（`Overhead`，按点按 / 落笔抬笔 / 延迟分类） |
+| `SplatoonDrawing.cs` | GUI 侧扫描（`SearchLines`）、估算（`EstimateCost`，用空手柄跑同一套按键序列，得到计划耗时与各类操作次数）、绘制（`Draw` / `Home` / `MoveTo` / 暂停）、额外耗时实测（`Overhead`，按点按 / 落笔抬笔 / 延迟分类） |
 | `InkMask.cs`、`InkMask.Filters.cs` | 二值化、反转、去杂点（8 连通）、轮廓（4 邻域，画布边缘不算轮廓） |
 | `Dithering.cs`、`ToneAdjust.cs` | 抖动算法；明暗调整 |
 | `PreviewOverlay.cs` | 绘制进度图与区域框 |
-| `DrawingRunner.cs` | `IDrawingRunner`：经 `HostRunCoordinator` 取运行租约，与脚本互斥；勾选“绘制时保持唤醒”时，绘制期间持有 `KeepAwake` |
+| `RemoteDrawingRunner.cs` | 在 GUI 侧运行绘制算法；把 `IPadInput` 的按键/摇杆动作逐条转成 server 命令通道的 `input-*` 命令，维持独占会话并等待释放确认 |
 | `KeepAwake.cs` | 绘制期间阻止空闲休眠、熄屏与屏幕保护：macOS 用 `NSProcessInfo.beginActivityWithOptions`（UserInitiated、IdleDisplaySleepDisabled、LatencyCritical），Windows 用 `SetThreadExecutionState`（按线程生效，须同线程获取与释放）；其它平台不处理，失败不影响绘制 |
 | `DrawingBoardViewModel*.cs` | 按职责分为 核心 / Picture / Adjust / Settings / Drawing 五个分部文件 |
 | `DrawingBoardWindow.axaml(.cs)` | 布局；代码后置只做指针坐标换算与最小高度计算 |

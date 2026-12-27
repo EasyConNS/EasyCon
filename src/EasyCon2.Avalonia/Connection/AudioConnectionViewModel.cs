@@ -399,8 +399,8 @@ public partial class AudioConnectionViewModel : ObservableObject, IDisposable
                     AudioFormatText = "";
                     AudioLevelText = "";
                     Interlocked.Exchange(ref _lastLevelUpdateTimestamp, 0);
+                    _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.AudioDisconnectError"), ex.Message));
                 });
-                _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.AudioDisconnectError"), ex.Message));
             }
         });
     }

@@ -56,7 +56,7 @@ var videoCommand = new Command("video", "视频采集设备功能");
 var formatCommand = new Command("format", "格式化脚本");
 var irCommand = new Command("ir", "打印 SSA IR（中间表示）");
 var modulesCommand = new Command("modules", "输出模块项目的独立编译清单（依赖图/缓存/导出，ModuleSystem.md M7）");
-var compileCommand = new Command("compile", "脚本编译为 ECX 镜像（独立编译管线；可与 ecs-vm run 组成全链路）");
+var compileCommand = new Command("compile", "脚本编译为 .ecx 指令流（10 字节定长 ECX 指令，供 MCU 烧录）");
 
 #region 命令行参数解析
 var scriptOption = new Argument<string>("file")
@@ -531,11 +531,11 @@ rootCommand.Subcommands.Add(modulesCommand);
 compileCommand.Arguments.Add(scriptOption);
 var outOption = new Option<string>("--out", "-o")
 {
-    Description = "输出 .ecx 路径（缺省 = 脚本同名 .ecx）",
+    Description = "输出 .ecx 路径（内容为 ECX 字节流；缺省 = 脚本同名 .ecx）",
 };
 var stripOption = new Option<bool>("--no-strip")
 {
-    Description = "保留调试段（SEC_LINES/DEBUG_NAMES）；缺省省略（MCU 发布形态）",
+    Description = "兼容保留参数（ECX 为纯指令流，无调试段）",
 };
 var diagFormatOption = new Option<string>("--diagnostic-format")
 {
@@ -555,8 +555,9 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
         jsonDiag ? Console.Error : Console.Out,
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
     string source = File.ReadAllText(file);
-    EcxExportResult export = EcxExportService.Export(
-        source, file, label.Select(il => il.name), stripDebug: strip, useDiskCache: true);
+    _ = strip;
+    EcxBytecodeExportResult export = EcxBytecodeExportService.Export(
+        source, file, label.Select(il => il.name));
     if (jsonDiag)
     {
         Console.WriteLine(EasyCon.Script.DiagnosticFormat.ToJson(export.Diagnostics));
@@ -581,8 +582,9 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
     File.WriteAllBytes(outPath, export.Bytes!);
     if (!jsonDiag)
     {
-        Console.WriteLine($"已生成 {outPath}（{new FileInfo(outPath).Length} B，{export.Compilation.Image!.Functions.Count} 函数{(strip ? "，stripDebug" : "，含调试段")}，模块: {string.Join(" → ", export.Compilation.Artifacts.Select(a => a.Name))}）");
-        Console.WriteLine($"执行: ecs-vm run {outPath}");
+        int byteCount = export.Bytes!.Length;
+        Console.WriteLine($"已生成 {outPath}（{byteCount} B，{byteCount / 10} 条 ECX 指令，ECX 格式原始指令流）");
+        Console.WriteLine("该文件后缀为 .ecx、内容为 ECX 10 字节大端指令，可直接烧录到 ECX 虚拟机。");
     }
     return 0;
 });

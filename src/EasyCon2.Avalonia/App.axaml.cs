@@ -94,7 +94,7 @@ public partial class App : Application
                 return window;
             });
             windowService.Register(WindowKeys.DrawingBoard, () => DrawingBoardWindow.Create(
-                new RemoteDrawingRunner(deviceService.GetDevice()), new SkiaImageProcessor(), uiDispatcher, logService));
+                new RemoteDrawingRunner(server.Devices, () => deviceService.IsConnected), new SkiaImageProcessor(), uiDispatcher, logService));
             var mainWindow = new MainWindow { DataContext = mainWindowViewModel };
             desktop.MainWindow = mainWindow;
             // 显式关停，不用 OnMainWindowClose：其 TryShutdown 会被关停瞬间仍在窗口列表里的

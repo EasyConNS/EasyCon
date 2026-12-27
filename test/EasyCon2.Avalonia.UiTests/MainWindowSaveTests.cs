@@ -1318,10 +1318,11 @@ public partial class MainWindowSaveTests
         public void Disconnect() { }
         public IControllerDevice GetDevice() => null!;
         public void Reset() { }
-        public bool RemoteStart() => false;
-        public bool RemoteStop() => false;
-        public bool Flash(byte[] asmBytes) => false;
-        public int GetVersion() => -1;
+        public async Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
+        {
+            await Task.Delay(10, token).ConfigureAwait(false);
+            return new(request.Op == "clear-flash" || request is { Op: "flash", Bytes.Length: > 0 }, 0x45);
+        }
         public bool UnPair() => false;
         public Task DisconnectAsync() => Task.CompletedTask;
         public FrameLease? AcquireLatestFrame() => null;

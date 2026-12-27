@@ -29,7 +29,7 @@ public interface IControllerSession : IReporter, IManualInputSink, IDisposable
     event BytesTransferedHandler BytesSent;
     event BytesTransferedHandler BytesReceived;
     event StatusChangedHandler StatusChanged;
-    ControllerConnectResult TryConnect(string port);
+    ControllerConnectResult TryConnect(string port, CancellationToken token = default);
     void Disconnect();
     ControllerRunLease BeginRun(string runId, CancellationToken token, long? expectedConnectionEpoch = null);
     IPadInput CreatePad(DelayType timing, ControllerRunLease? run = null);
@@ -40,6 +40,7 @@ public interface IControllerSession : IReporter, IManualInputSink, IDisposable
     void HatDirection(DirectionKey key, bool down);
     void ApplyReport(SwitchReport report);
     void Reset();
+    void ResetAndWait();
     bool Flash(byte[] bytes);
     bool RemoteStart();
     bool RemoteStop();

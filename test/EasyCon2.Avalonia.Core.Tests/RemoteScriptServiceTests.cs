@@ -42,7 +42,7 @@ public class RemoteScriptServiceTests
         }
     }
 
-    private sealed class FakeServerClient : IServerClient
+    private sealed class FakeServerClient : IServerClient, IScriptRunClient
     {
         public ServerConnectionOptions Options { get; } = new();
         public Uri BaseUri { get; } = new("http://127.0.0.1:19391/");
@@ -62,7 +62,19 @@ public class RemoteScriptServiceTests
         public IDeviceClient Devices => null!;
         public ICaptureClient Capture => null!;
         public IRecognitionClient Recognition => null!;
-        public IScriptRunClient Scripts => null!;
+        public IScriptRunClient Scripts => this;
+        public string? StoppedRunId { get; private set; }
+        public Task<RunAcceptedDto> StartAsync(ScriptRunRequestDto request, CancellationToken ct = default) =>
+            Task.FromResult(new RunAcceptedDto("accepted", "running"));
+        public Task<ScriptStateDto> StopAsync(string runId, CancellationToken ct = default)
+        {
+            StoppedRunId = runId;
+            return Task.FromResult(Snapshot!.Script);
+        }
+        public Task<ScriptStateDto> GetCurrentAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RunRecordDto> GetAsync(string runId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<RunListDto> ListAsync(int limit = 20, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<EvalResultDto> EvalAsync(EvalRequestDto request, CancellationToken ct = default) => throw new NotSupportedException();
         public IAlertClient Alerts => null!;
         public IServerOptionsClient OptionsClient => FakeOptions;
         public IPadClient Pads => null!;
@@ -98,6 +110,17 @@ public class RemoteScriptServiceTests
         new PadStateDto(false, null, 0),
         new ScriptStateDto("idle", null, null, null, false, null),
         new ServerOptionsDto(null));
+
+    [Test]
+    public void StopBeforeFirstRunningSnapshot_UsesAcceptedId()
+    {
+        FakeServerClient server = new();
+        server.SetSnapshot(Snapshot());
+        using RemoteScriptService service = new(server, new FakeLogService());
+        service.RunFromContent("A 50");
+        service.Stop();
+        Assert.That(server.StoppedRunId, Is.EqualTo("accepted"));
+    }
 
     [Test]
     public void Constructor_DoesNotReadOrPatchServerOptions()

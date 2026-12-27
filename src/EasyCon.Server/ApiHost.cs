@@ -214,7 +214,7 @@ public sealed class ApiHost : IAsyncDisposable
         if (method == "POST" && path == ApiRoutes.McuConnect)
         {
             ConnectMcuRequest request = await ReadJsonAsync<ConnectMcuRequest>(ctx, ct).ConfigureAwait(false);
-            _runtime.Mcu.Connect(request.Endpoint);
+            _runtime.Mcu.Connect(request.Endpoint, ct);
             WriteJson(ctx, 200, _runtime.Snapshot());
             return;
         }
@@ -227,7 +227,7 @@ public sealed class ApiHost : IAsyncDisposable
         if (method == "POST" && path == ApiRoutes.McuCommand)
         {
             DeviceCommandRequest request = await ReadJsonAsync<DeviceCommandRequest>(ctx, ct).ConfigureAwait(false);
-            WriteJson(ctx, 200, _runtime.Mcu.Execute(request));
+            WriteJson(ctx, 200, await _runtime.Mcu.ExecuteAsync(request, ct).ConfigureAwait(false));
             return;
         }
         if (method == "PUT" && path == ApiRoutes.McuDebug)

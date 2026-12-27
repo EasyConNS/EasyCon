@@ -55,7 +55,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         _frameSource = new FrameHubCaptureSource(_host.Frames);
         Mcu = new McuSession(_host.Controller, Log);
         Capture = new CaptureSession(_host.Frames, Log);
-        Pad = new PadSessionManager(_host.Controller, Log);
+        Pad = new PadSessionManager(_host.Controller, Log, Mcu.Commands);
         Alerts = new ServerAlertService(Log, imageProvider: CaptureAlertImage, configPath: alertConfigPath,
             http: alertHttp);
         Recognition = new RecognitionService(_host.Frames, () => Scripts.OcrProfilePath);
@@ -63,7 +63,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         Scripts = new ScriptRunService(_host.Controller, _host.Frames, Log, Alerts, _audio, AutoConnectCore,
             LegacyCompatibilityProfile.LegacyGui,
             ocrProfilePath: ocrProfilePath ?? storedOcrProfile,
-            isMockMcu: () => Mcu.IsMockConnected);
+            isMockMcu: () => Mcu.IsMockConnected, reserveInput: Mcu.ReserveScriptInput);
         if (!string.IsNullOrWhiteSpace(pythonDllPath))
             Scripts.PythonOptions = new PythonSessionOptions { PythonDllPath = pythonDllPath };
         Events = new EventHub(Log, () => Scripts.Snapshot.RunId);
@@ -339,12 +339,14 @@ public sealed class ServerRuntime : IAsyncDisposable
 
     public bool StopRun(string? runId = null) => Scripts.Stop(runId);
 
-    private string? AutoConnectCore()
+    private string? AutoConnectCore(CancellationToken token)
     {
-        string? connected = Mcu.AutoConnect();
-        if (connected != null)
-            PublishSnapshot();
-        return connected;
+        try { return Mcu.AutoConnectReserved(token); }
+        catch (ApiException ex) when (ex.ErrorCode == ApiErrorCodes.DeviceBusy)
+        {
+            throw new ControllerOperationException("Busy", ex.Message);
+        }
+        finally { PublishSnapshot(); }
     }
 
     private static IAudioCaptureSource? CreateAudio()
@@ -368,8 +370,8 @@ public sealed class ServerRuntime : IAsyncDisposable
         }
         catch { }
         try { Capture.Disconnect(); } catch { }
-        try { Mcu.Disconnect(); } catch { }
         Pad.Dispose();
+        await Mcu.DisposeAsync().ConfigureAwait(false);
         Capture.Dispose();
         if (_audio != null)
         {

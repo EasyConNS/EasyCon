@@ -114,7 +114,7 @@
 - 请求体上限 4 MiB，UTF-8；`content` 与 `scriptPath` 互斥。
 - **单运行**：每个 server 同一时刻只跑一个脚本；运行中再次提交返回 `409 run-busy`（`details.currentRunId`）。
 - 返回 `202 {runId, state:"running"}`；生命周期 `idle` → `running` → `idle`，带 `stopRequested` 与 `lastResult`（`HostRunCoordinator` 字段：BusinessStatus/ErrorCode/Elapsed/CleanupStatus/DiagnosticPath 等，报告仍落 `run-reports/run-*.json`，保留 128）。
-- 停止：`POST /api/v1/runs/{runId}/stop` 幂等；取消 CTS，编译后检查取消；UI 以 SSE `state` 变 `idle` 视为结束。
+- 停止：`POST /api/v1/runs/{runId}/stop` 幂等；取消令牌传到 ECS 和 Python 的自动连接，包括候选协议握手、中性报告确认与端口间等待；UI 以 SSE `state` 变 `idle` 视为结束。
 - 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
 - 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项（`serve --ocr-profile` 或 `PATCH /api/v1/options`）。
 - server 重启会丢掉进行中的运行（进程内 CTS 不可恢复）；重启后状态空闲、设备断开，历史以 run-report 为准。
@@ -144,7 +144,7 @@
 | `GET /api/v1/devices/mcu/ports` | 枚举串口 | `{ports:[…]}` |
 | `POST /api/v1/devices/mcu/connect` | 连接 MCU | `{endpoint:"COM22"|"mock"|"auto"}`；幂等；不同端点已连返回 `409 device-busy`；失败 `422` + `not-connected`（state.lastError） |
 | `POST /api/v1/devices/mcu/disconnect` | 断开 MCU | 幂等 → 快照 |
-| `POST /api/v1/devices/mcu/command` | 旧版 MCU 动作/ESP 配置/录制 | `{op, text?, index?, value?, mode?, bytes?}`；兼容阶段 2 窗口，非核心协议 |
+| `POST /api/v1/devices/mcu/command` | 烧录、清除、远程启停、输入会话、设备配置、录制 | `{op, text?, index?, value?, mode?, bytes?, sessionId?, key?, duration?, x?, y?}` → `{ok, value?, text?}`，见 §4.4 |
 | `GET /api/v1/capture/sources?backend=` | 枚举视频源 | `{sources:[{sourceId,name,backend}]}` |
 | `POST /api/v1/capture/connect` | 连接采集 | `{sourceId, backend, normalization?}` → 快照；失败带 lastError |
 | `POST /api/v1/capture/disconnect` | 断开采集 | 幂等；等待旧 Read 退出时 `409 capture-busy` |
@@ -232,9 +232,14 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - 响应只增字段，不做破坏性变更；需要破坏时升 `/api/v2`。
 - `message` 为 UI 展示来源，程序逻辑只用 `code`。
 
+**串口命令**：`McuSession` 持有服务端唯一的 FIFO 命令队列，最多 64 条（含执行中）。命令从入队到完成占用串口，其他命令按序等待。队列满、切换连接、自动连接、脚本占用输入时，冲突操作返回 `409 device-busy`。连接、断开和手动输入不排队；脚本在编译后按需申请输入，冲突时运行结果为 `Busy`。只读快照、枚举端口和调试日志开关不写串口。
+
+- `flash` 的 `bytes` 是非空的 Base64 字节流；`clear-flash` 写空脚本标记 `FF FF`。服务端在同一条命令内查询版本并写入，版本不是 `0x45` 时返回 `{ok:false,value:实际版本}`，不会写入。`remote-start` / `remote-stop` 控制离线脚本。
+- 画板算法在 GUI 侧执行，服务端只执行它逐条发来的按键命令：`input-begin`（`sessionId` 为 32 位无连字符 GUID）占住一个队列位置并取得手柄运行租约，之后 `input-press` / `input-release` / `input-click` / `input-stick` / `input-set-stick` 在同一会话内串行执行（`key` 为 `GamePadKey` 名称，`input-click` 与 `input-stick` 的 `duration` 为 1～10000 ms，`x`/`y` 为 0～255，`input-stick`/`input-set-stick` 仅支持 `LS`/`RS`），`input-end` 立即取消当前按键、写出中性报告并等待清理完成；`input-keepalive` 只刷新失联计时，不写串口。会话期间其他命令排队、连接切换/脚本以 `409 device-busy` 拒绝、手动输入以 `Busy` 拒绝。连续 15 秒没有任何会话命令或保活自动取消，防止客户端异常退出后仍占用手柄。
+
 ### 4.5 输入会话（pad）
 
-- UI 的本地输入（键盘/SDL 手柄/VPad 画板）不再调用设备会话，而是通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；WS 帧：
+- UI 的本地输入（键盘/SDL 手柄/VPad）通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；WS 帧：
 
 ```json
 { "type": "key", "keyCode": 3, "down": true, "report": {"button": 4, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
@@ -246,7 +251,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 
 - 服务端按 `keyCode`（0..15 → `SwitchButton(1<<code)`，含 0x10 位 → `HAT`，32/33 → 左/右摇杆 `report.lx/ly/rx/ry`）还原 `ECKey`，转发给 Core 内部 `IControllerSession.Down/Up/LeftDirection/RightDirection/HatDirection/ApplyReport/Reset`。
 - WS 断开、会话删除、MCU 断开、服务关闭时触发按键释放（`Reset`；释放不确认沿用 `ControllerOperationException("ReleaseUnconfirmed")` 语义）。
-- 会话独立于脚本运行（VPad 可无运行使用）；脚本运行占用租约时手动输入被 `Busy` 拒绝（沿用现有控制器语义，服务端不把它当作日志噪音）。UI 在首次手动输入时建立会话，UI 关闭时删除会话。
+- 串口命令、连接切换或脚本占用输入时，手动帧以 `Busy` 拒绝，WS 返回 `device-busy` 错误信封，不补发。UI 在首次手动输入时建立会话，关闭时删除会话。
 - 延迟：WS 单帧直传，不做 HTTP 轮询；快照 `pad` 反映 `clients`。
 
 ### 4.6 识别 API（`/api/v1/recognize`）
@@ -295,7 +300,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - `RemoteDeviceService`、`RemoteCaptureService`、`RemoteScriptService` 等（Avalonia `Services/`）实现 UI 端口：读取来自快照缓存，写操作转 HTTP；事件随快照/SSE 通知线程触发，连接面板等消费方经 `IUiDispatcher` 切回 UI 线程。`RemoteScriptService` 的选项从快照或 `GET /options` 初始化，只有用户显式修改时才 `PATCH /options`；`MainWindowViewModel.ApplyUserSettings` 的 `IsLoading` 保护期不推送选项。
 - **采集帧（无 OpenCV）**：`RemoteCaptureService` 消费 Client 的 `IFrameStreamClient` 帧流与 `FrameLease`（纯像素缓冲 + 元数据），本地仅保留“最新一帧”的紧凑像素存储（BGR8 字节），不出现 `Mat`/OpenCV；Monitor 直接把像素写入 `WriteableBitmap`（BGR→BGRA 转换在 UI 侧用托管代码完成）；TagEditor、AI 工具取帧、截图都走同一像素租约。按需拉流保持：Monitor 可见/脚本运行时保持帧需求，偶发取帧走一次性拉取。
 - **识别**：`RemoteRecognitionService` 经 `ConnectedServer.RecognizeAsync` 调用 `/api/v1/recognize`，标签测试只回传匹配度与 ROI 小图，工具层 OCR 复用同一服务；GUI 不再为识别装配本地 Maa/OCR，**未连接服务端时不保留本地识别/OCR 回退**。`TagEditorCoordinator` 的预览/裁剪/测试全部经 server 完成（不再使用 `MaaLabelConverter`/`MaaVisionService`/`Mat`）。
-- **输入（无 IControllerSession）**：Client 提供 `PadSessionHandle`/`IPadInputSink`；`RemoteControllerSession` 改为基于 pad WS 的 `IPadInputSink` 实现，读状态来自快照；手动输入（Down/Up/方向/HAT/Report/Reset）与 `IPadInput`（按键/摇杆/脉冲）经 pad WS；旧版 MCU 动作/ESP/录制经 `/devices/mcu/command`；画板用 `RemoteDrawingRunner`（基于 pad sink，不经过 HostRunCoordinator）。删除未使用的 `DeviceService`、`DrawingRunner` 及 UI 对 `IControllerSession`/`EasyDevice.Connection` 的依赖。
+- **输入**：手动输入经 pad WS。画板逻辑（扫描、估算、绘制循环与计时）仍在 GUI 侧执行，`RemoteDrawingRunner` 只是把 `IPadInput` 的按键/摇杆动作逐条经 `/devices/mcu/command` 的 `input-begin` / `input-*` / `input-end` 发给服务端独占执行。烧录、清除、远程启停、输入会话、ESP 配置与录制均走该命令通道。
 - **脚本**：`ScriptService` 仅保留本地编译/格式化/ECX 导出与运行需求分析（依赖 `EasyCon.Script`，不依赖 Core）；`RemoteScriptService` 负责 `Run/RunFromContent/Stop` 与 server 选项同步（`GET/PATCH /options`），不再在本地执行脚本。
 - **告警**：`AlertConfigViewModel`/`QQNotificationViewModel` 经 `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`（含草稿 `ChannelConfig`）与 QQ verify/bind/cancel 端点操作 server 配置与绑定；UI 本地不再持有分发的 `AlertService`/`AlertDispatcher`，只展示 SSE `alert`。
 - **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
@@ -310,10 +315,10 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 |---|---|---|
 | 运行/停止、日志、运行状态 | ✅ server | — |
 | MCU 连接/断开/自动连接/状态、采集连接/断开/状态 | ✅ server | — |
-| 按键输入（键盘/手柄/VPad/画板） | ✅ pad 会话（Client `PadSessionHandle`） | — |
+| 按键输入（键盘/手柄/VPad） | ✅ pad 会话 | — |
 | 运行选项（OCR profile） | ✅ `GET/PATCH /options`（server 持久化） | — |
 | 图像识别（标签模板匹配/OCR/区域裁剪） | ✅ `/api/v1/recognize`（纯远程，无本地回退） | — |
-| 远程运行/停止、版本查询、Flash 固件、Reset、UnPair、ESP 配置、录制 | ✅ 经 `/devices/mcu/command`（兼容） | 阶段 2 拆专用端点/二进制 body |
+| 画板（算法在 GUI 侧，按键经命令通道执行）、远程运行/停止、版本查询、烧录与清除、Reset、UnPair、ESP 配置、录制 | ✅ 经 `/devices/mcu/command` 串行执行 | — |
 | 音频采集、AudioLabels | ✅ `EasyCon.Audio`（UI 本地音频 UI + server 音频采集端口） | 阶段 2 扩展远端音频 |
 | Flow 画布/执行 | ❌（暂停） | 阶段 3 接入统一 server |
 | 告警通知 | ✅ server：`GET/PUT /alerts/config`、`POST /alerts/test`、`AlertDispatcher` 分发、SSE `alert` | — |

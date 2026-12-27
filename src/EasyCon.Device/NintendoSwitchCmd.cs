@@ -19,7 +19,7 @@ public partial class NintendoSwitch
     public bool? ConsoleConnected => clientCon?.ConsoleConnected;
     public string? LastConnectionError { get; private set; }
 
-    private ConnectResult _TryConnect(Func<IConnection> createConnection)
+    private ConnectResult _TryConnect(Func<IConnection> createConnection, CancellationToken token)
     {
         Disconnect();
         LastConnectionError = null;
@@ -60,7 +60,7 @@ public partial class NintendoSwitch
         try
         {
             connection.Connect();
-            ConnectResult result = completion.Task.Wait(connection.ConnectTimeoutMilliseconds)
+            ConnectResult result = completion.Task.Wait(connection.ConnectTimeoutMilliseconds, token)
                 ? completion.Task.Result : ConnectResult.Timeout;
             if (result != ConnectResult.Success)
             {
@@ -69,6 +69,12 @@ public partial class NintendoSwitch
                 LastConnectionError = connection.LastError ?? LastConnectionError;
             }
             return result;
+        }
+        catch (OperationCanceledException)
+        {
+            clientCon = null;
+            connection.Disconnect();
+            throw;
         }
         finally
         {

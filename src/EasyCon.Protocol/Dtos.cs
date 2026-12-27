@@ -124,9 +124,19 @@ public sealed record DeviceCommandRequest(
     int? Index = null,
     int? Value = null,
     byte[]? Bytes = null,
-    string? Mode = null);
+    string? Mode = null,
+    string? SessionId = null,
+    string? Key = null,
+    int? Duration = null,
+    int? X = null,
+    int? Y = null);
 
 public sealed record DeviceCommandResultDto(bool Ok, int? Value = null, string? Text = null);
+
+public static class McuProtocol
+{
+    public const byte FlashVersion = 0x45;
+}
 
 public sealed record CaptureSourceDto(string SourceId, string Name, string Backend, string DisplayKey);
 

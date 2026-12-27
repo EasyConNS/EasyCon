@@ -16,7 +16,7 @@ internal sealed class KeepAwake : IDisposable
 
     /// <summary>
     /// 开始阻止休眠，释放时恢复。Windows 上的设置按线程生效，必须在同一线程上获取与释放
-    /// （<see cref="DeviceDrawingRunner.Run"/> 同步执行整段绘制，满足这一点）。
+    /// （<see cref="RemoteDrawingRunner.Run"/> 同步执行整段绘制，满足这一点）。
     /// </summary>
     public static KeepAwake Acquire()
     {

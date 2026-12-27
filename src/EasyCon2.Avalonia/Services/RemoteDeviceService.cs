@@ -68,7 +68,7 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
             _server.ConnectMcuAsync(port).GetAwaiter().GetResult();
             return IsConnected;
         }
-        catch (ServerApiException)
+        catch (ServerApiException ex) when (ex.Code != ApiErrorCodes.DeviceBusy)
         {
             // 服务端已记录失败日志（经 SSE 到达），不在此处重复写。
             return false;
@@ -88,7 +88,7 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
             _server.ConnectMcuAsync("auto").GetAwaiter().GetResult();
             return _server.Snapshot?.Mcu is { Connected: true } mcu ? mcu.Endpoint : null;
         }
-        catch (ServerApiException)
+        catch (ServerApiException ex) when (ex.Code != ApiErrorCodes.DeviceBusy)
         {
             // 服务端已记录失败汇总日志（经 SSE 到达），不在此处重复写。
             return null;
@@ -115,17 +115,8 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
         catch (Exception ex) { _log.AddLog($"释放按键失败: {ex.Message}"); }
     }
 
-    public bool RemoteStart() =>
-        Command(new DeviceCommandRequest("remote-start")).Ok;
-
-    public bool RemoteStop() =>
-        Command(new DeviceCommandRequest("remote-stop")).Ok;
-
-    public bool Flash(byte[] asmBytes) =>
-        Command(new DeviceCommandRequest("flash", Bytes: asmBytes)).Ok;
-
-    public int GetVersion() =>
-        Command(new DeviceCommandRequest("get-version")).Value ?? -1;
+    public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default) =>
+        _server.Devices.CommandAsync(request, token);
 
     public bool UnPair() =>
         Command(new DeviceCommandRequest("unpair")).Ok;

@@ -1,3 +1,5 @@
+using EasyCon.Protocol;
+
 namespace EasyCon2.Avalonia.Services;
 
 public interface IDeviceService
@@ -23,13 +25,7 @@ public interface IDeviceService
     /// </summary>
     void Reset();
 
-    // 远程控制
-    bool RemoteStart();
-    bool RemoteStop();
-
-    // 烧录
-    bool Flash(byte[] asmBytes);
-    int GetVersion();
+    Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default);
 
     // 配对
     bool UnPair();

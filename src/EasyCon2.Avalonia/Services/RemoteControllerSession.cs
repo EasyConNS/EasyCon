@@ -106,14 +106,6 @@ public sealed class RemoteControllerSession : IControllerDevice
         Post(new PadFrameDto("reset"));
     }
 
-    public bool Flash(byte[] bytes) => Exec(new DeviceCommandRequest("flash", Bytes: bytes)).Ok;
-
-    public bool RemoteStart() => Exec(new DeviceCommandRequest("remote-start")).Ok;
-
-    public bool RemoteStop() => Exec(new DeviceCommandRequest("remote-stop")).Ok;
-
-    public int GetVersion() => Exec(new DeviceCommandRequest("get-version")).Value ?? -1;
-
     public bool UnPair() => Exec(new DeviceCommandRequest("unpair")).Ok;
 
     public bool ChangeAmiiboIndex(byte index) => Exec(new DeviceCommandRequest("change-amiibo-index", Index: index)).Ok;
@@ -123,14 +115,6 @@ public sealed class RemoteControllerSession : IControllerDevice
     public bool ChangeControllerColor(byte[] color) => Exec(new DeviceCommandRequest("change-controller-color", Bytes: color)).Ok;
 
     public bool SaveAmiibo(byte index, byte[] data) => Exec(new DeviceCommandRequest("save-amiibo", Index: index, Bytes: data)).Ok;
-
-    public void StartRecord() => Exec(new DeviceCommandRequest("start-record"));
-
-    public void StopRecord() => Exec(new DeviceCommandRequest("stop-record"));
-
-    public void PauseRecord() => Exec(new DeviceCommandRequest("pause-record"));
-
-    public string GetRecordScript() => Exec(new DeviceCommandRequest("get-record-script")).Text ?? "";
 
     public void Dispose()
     {

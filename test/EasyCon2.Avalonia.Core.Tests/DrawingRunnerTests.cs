@@ -1,15 +1,26 @@
+#nullable enable
+using EasyCon.Client;
 using EasyCon.Core.Capabilities;
+using EasyCon.Core.Maa;
+using EasyCon.Protocol;
 using EasyCon2.Avalonia.DrawingBoard;
-using EasyCon2.Avalonia.Services;
-using EasyDevice;
 using EasyScript;
 
 namespace EasyCon2.Avalonia.Core.Tests;
 
-/// <summary>远程画板执行器：手柄输入经 <see cref="IControllerDevice.CreatePad"/> 发往 server，不在 UI 进程持有真实设备。</summary>
+/// <summary>远程画板执行器：绘制逻辑在 GUI 侧运行，按键命令经 server 命令通道独占执行。</summary>
 [TestFixture]
 public class DrawingRunnerTests
 {
+    private sealed class Devices(Func<DeviceCommandRequest, CancellationToken, Task<DeviceCommandResultDto>> send) : IDeviceClient
+    {
+        public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken ct = default) => send(request, ct);
+        public Task<PortsDto> GetPortsAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ServerSnapshotDto> ConnectAsync(string endpoint, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<ServerSnapshotDto> DisconnectAsync(CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<OkResponse> SetDebugAsync(bool enabled, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
     [Test]
     public void KeepAwake_AcquireAndRelease_CallsThePlatformApiWithoutThrowing()
     {
@@ -21,10 +32,14 @@ public class DrawingRunnerTests
     }
 
     [Test]
-    public void Run_CreatesRemotePadAndPassesCancellationToken()
+    public void Run_SendsInputCommandsThroughCommandChannel_AndEndsSession()
     {
-        using FakeControllerDevice device = new();
-        RemoteDrawingRunner runner = new(device);
+        List<DeviceCommandRequest> commands = [];
+        RemoteDrawingRunner runner = new(new Devices((request, _) =>
+        {
+            lock (commands) commands.Add(request);
+            return Task.FromResult(new DeviceCommandResultDto(true));
+        }), () => true);
         using CancellationTokenSource cts = new();
         IPadInput? seenPad = null;
         CancellationToken seenToken = default;
@@ -34,70 +49,83 @@ public class DrawingRunnerTests
             seenPad = pad;
             seenToken = token;
             pad.PressButtons(GamePadKey.A);
+            pad.ClickButtons(GamePadKey.RIGHT, 50, token);
+            pad.ClickStick(GamePadKey.LS, 0, 0, 4000, token);
             pad.ReleaseButtons(GamePadKey.A);
         }, keepAwake: false, cts.Token);
 
         Assert.Multiple(() =>
         {
             Assert.That(runner.IsConnected, Is.True);
-            Assert.That(seenPad, Is.SameAs(device.Pad));
+            Assert.That(seenPad, Is.Not.Null);
             Assert.That(seenToken, Is.EqualTo(cts.Token));
-            Assert.That(device.Pad.Pressed, Is.EqualTo(new[] { GamePadKey.A }));
+            Assert.That(commands.Select(c => c.Op), Is.EqualTo(new[]
+            {
+                "input-begin", "input-press", "input-click", "input-stick", "input-release", "input-end",
+            }));
+            string? id = commands[0].SessionId;
+            Assert.That(id, Does.Match("^[0-9a-f]{32}$"));
+            Assert.That(commands.All(c => c.SessionId == id), Is.True);
+            Assert.That(commands[1].Key, Is.EqualTo(nameof(GamePadKey.A)));
+            Assert.That(commands[2].Key, Is.EqualTo(nameof(GamePadKey.RIGHT)));
+            Assert.That(commands[2].Duration, Is.EqualTo(50));
+            Assert.That(commands[3].Key, Is.EqualTo(nameof(GamePadKey.LS)));
+            Assert.That(commands[3].X, Is.EqualTo(0));
+            Assert.That(commands[3].Y, Is.EqualTo(0));
+            Assert.That(commands[3].Duration, Is.EqualTo(4000));
+            Assert.That(commands[4].Key, Is.EqualTo(nameof(GamePadKey.A)));
         });
     }
 
-    private sealed class RecordingPad : IPadInput
+    [Test]
+    public async Task Stop_CancelsRunningCommand_AndEndsSessionForCleanup()
     {
-        public List<GamePadKey> Pressed { get; } = [];
-        public void ClickButtons(GamePadKey key, int duration, CancellationToken token) { }
-        public void PressButtons(GamePadKey key) => Pressed.Add(key);
-        public void ReleaseButtons(GamePadKey key) { }
-        public void ClickStick(GamePadKey key, byte x, byte y, int duration, CancellationToken token) { }
-        public void SetStick(GamePadKey key, byte x, byte y) { }
-        public void ChangeAmiibo(uint index) { }
+        using CancellationTokenSource cts = new();
+        TaskCompletionSource clickStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<string?> ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        List<string> ops = [];
+        string? id = null;
+        RemoteDrawingRunner runner = new(new Devices((request, ct) =>
+        {
+            lock (ops) ops.Add(request.Op);
+            if (request.Op == "input-begin")
+            {
+                id = request.SessionId;
+                return Task.FromResult(new DeviceCommandResultDto(true));
+            }
+            if (request.Op == "input-click")
+            {
+                clickStarted.TrySetResult();
+                return WaitForCancelAsync(ct);
+            }
+            if (request.Op == "input-end")
+            {
+                ended.TrySetResult(request.SessionId);
+                return Task.FromResult(new DeviceCommandResultDto(true));
+            }
+            return Task.FromResult(new DeviceCommandResultDto(true));
+        }), () => true);
+
+        Task run = Task.Run(() => runner.Run((pad, token) => pad.ClickButtons(GamePadKey.A, 50, token), false, cts.Token));
+        await clickStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cts.Cancel();
+        Assert.CatchAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.That(await ended.Task.WaitAsync(TimeSpan.FromSeconds(2)), Is.EqualTo(id).And.Not.Null);
+        Assert.That(ops[0], Is.EqualTo("input-begin"));
+        Assert.That(ops[^1], Is.EqualTo("input-end"));
     }
 
-    private sealed class FakeControllerDevice : IControllerDevice, IDisposable
+    private static async Task<DeviceCommandResultDto> WaitForCancelAsync(CancellationToken ct)
     {
-        private readonly object _gate = new();
-        private readonly SwitchReport _report = new();
+        await Task.Delay(Timeout.Infinite, ct);
+        return new DeviceCommandResultDto(true);
+    }
 
-        public RecordingPad Pad { get; } = new();
-        public bool InputConnected => true;
-        public bool SupportsLegacyCommands => true;
-        public string? FirmwareName => null;
-        public string? FirmwareVersion => null;
-        public bool? ConsoleConnected => true;
-        public string? LastConnectionError => null;
-        public string? InputEndpoint => "ws://fake";
-        public long InputEpoch => 1;
-        public long ConnectionEpoch => 1;
-        public bool ControllerConnected => true;
-        public bool IsConnected() => true;
-        public bool CanAcceptManualInput => true;
-
-        public IPadInput CreatePad() => Pad;
-        public SwitchReport GetReport() { lock (_gate) return (SwitchReport)_report.Clone(); }
-        public void Down(ECKey key) { }
-        public void Up(ECKey key) { }
-        public void LeftDirection(DirectionKey key, bool down) { }
-        public void RightDirection(DirectionKey key, bool down) { }
-        public void HatDirection(DirectionKey key, bool down) { }
-        public void ApplyReport(SwitchReport report) { }
-        public void Reset() { lock (_gate) _report.Reset(); }
-        public bool Flash(byte[] bytes) => false;
-        public bool RemoteStart() => false;
-        public bool RemoteStop() => false;
-        public int GetVersion() => -1;
-        public bool UnPair() => false;
-        public bool ChangeAmiiboIndex(byte index) => false;
-        public bool ChangeControllerMode(byte mode) => false;
-        public bool ChangeControllerColor(byte[] color) => false;
-        public bool SaveAmiibo(byte index, byte[] data) => false;
-        public void StartRecord() { }
-        public void StopRecord() { }
-        public void PauseRecord() { }
-        public string GetRecordScript() => "";
-        public void Dispose() { }
+    [Test]
+    public void Busy_IsMappedToTheLocalizedDrawingError()
+    {
+        RemoteDrawingRunner runner = new(new Devices((_, _) => throw new ServerApiException(ApiErrorCodes.DeviceBusy, "busy")), () => true);
+        Assert.That(Assert.Throws<ControllerOperationException>(() => runner.Run((_, _) => { }, false, default))!.ErrorCode,
+            Is.EqualTo("Busy"));
     }
 }

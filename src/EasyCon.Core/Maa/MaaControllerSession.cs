@@ -68,11 +68,12 @@ public sealed class MaaControllerSession : IControllerSession
         previous.Dispose();
     }
 
-    public ControllerConnectResult TryConnect(string port)
+    public ControllerConnectResult TryConnect(string port, CancellationToken token = default)
     {
         lock (_lifecycleGate)
         {
             if (string.IsNullOrWhiteSpace(port)) return ControllerConnectResult.InvalidArgument;
+            token.ThrowIfCancellationRequested();
             DrainActive(RunCancellationReason.DeviceLost);
             lock (_transition)
             {
@@ -80,7 +81,7 @@ public sealed class MaaControllerSession : IControllerSession
                 {
                     ObjectDisposedException.ThrowIf(_disposed, this);
                     RenewManual();
-                    ControllerReply reply = _manual.Send(new() { Op = "device.connect", Port = port }, default);
+                    ControllerReply reply = _manual.Send(new() { Op = "device.connect", Port = port }, token);
                     ControllerConnectResult result = Enum.Parse<ControllerConnectResult>(reply.Value!);
                     if (result == ControllerConnectResult.Success &&
                         (_manual.Native.LinkStart().Wait() != MaaJobStatus.Succeeded || !_manual.IsInitialized))
@@ -205,7 +206,8 @@ public sealed class MaaControllerSession : IControllerSession
     public void RightDirection(DirectionKey key, bool down) => PostManual(new() { Op = "input.right", Direction = key, Down = down });
     public void HatDirection(DirectionKey key, bool down) => PostManual(new() { Op = "input.hat", Direction = key, Down = down });
     public void ApplyReport(SwitchReport report) => PostManual(new() { Op = "input.report", Report = ControllerReport.FromReport(report) });
-    public void Reset() { if (CanAcceptManualInput) PostManual(new() { Op = "input.reset" }); }
+    public void Reset() => PostManual(new() { Op = "input.reset" });
+    public void ResetAndWait() => Send(new() { Op = "input.reset" });
     public bool Flash(byte[] bytes) => Command("device.flash", data: bytes);
     public bool RemoteStart() => Command("device.start");
     public bool RemoteStop() => Command("device.stop");

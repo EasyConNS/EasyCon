@@ -149,8 +149,8 @@ public partial class ControllerConnectionViewModel : ObservableObject
                 {
                     IsConnectingController = false;
                     SetControlStatus("Text.Status.ConnectFailed");
+                    _logService.AddLog(string.Format(L10n.T("Text.Msg.ConnectControllerError"), ex.Message));
                 });
-                _logService.AddLog(string.Format(L10n.T("Text.Msg.ConnectControllerError"), ex.Message));
             }
         });
     }

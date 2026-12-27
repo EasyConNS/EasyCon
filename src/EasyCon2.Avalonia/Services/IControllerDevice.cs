@@ -23,17 +23,9 @@ public interface IControllerDevice : IManualInputSink, IReporter
 
     IPadInput CreatePad();
 
-    bool Flash(byte[] bytes);
-    bool RemoteStart();
-    bool RemoteStop();
-    int GetVersion();
     bool UnPair();
     bool ChangeAmiiboIndex(byte index);
     bool ChangeControllerMode(byte mode);
     bool ChangeControllerColor(byte[] color);
     bool SaveAmiibo(byte index, byte[] data);
-    void StartRecord();
-    void StopRecord();
-    void PauseRecord();
-    string GetRecordScript();
 }

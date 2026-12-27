@@ -12,17 +12,15 @@ using ILogService = EasyCon.Core.Services.ILogService;
 namespace EasyCon2.Avalonia.Services;
 
 /// <summary>
-/// UI 本地脚本编译器：只做编译、格式化、ECX 导出与需求分析（依赖 EasyCon.Script），
+/// UI 本地脚本编译器：只做编译、格式化、ECX 烧录字节导出与需求分析（依赖 EasyCon.Script），
 /// 不装配设备/采集/识别能力，也不执行脚本——运行/停止由 <see cref="RemoteScriptService"/> 交给 server。
 /// </summary>
 public class ScriptService : IScriptCompilerService
 {
-    private const int MaxExportDiagnosticNotes = 8;
-
     private readonly ILogService _logService;
     private readonly object _compileGate = new();
     private CompileResult? _session;
-    private CompileResult? _exportCompilation;
+    private (string Source, string? FileName)? _exportSource;
 
     public bool HasKeyAction => _session?.KeyAction ?? false;
 
@@ -67,7 +65,7 @@ public class ScriptService : IScriptCompilerService
             lock (_compileGate)
             {
                 _session = compilation;
-                _exportCompilation = compilation;
+                _exportSource = compilation != null ? (scriptText, fileName) : null;
             }
             return compilation;
         }
@@ -76,7 +74,7 @@ public class ScriptService : IScriptCompilerService
             lock (_compileGate)
             {
                 _session = null;
-                _exportCompilation = null;
+                _exportSource = null;
             }
             _logService.AddLog($"编译异常: {ex.Message}");
             return null;
@@ -101,10 +99,11 @@ public class ScriptService : IScriptCompilerService
 
     public Task<byte[]> BuildAsync(bool stripDebug)
     {
-        CompileResult? compilation;
+        (string Source, string? FileName)? snapshot;
         lock (_compileGate)
-            compilation = _exportCompilation;
-        return ExportAsync(compilation, stripDebug);
+            snapshot = _exportSource;
+        _ = stripDebug; // ECX 为纯 10B 指令流，无调试段
+        return ExportAsync(snapshot, stripDebug);
     }
 
     public async Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug)
@@ -112,36 +111,33 @@ public class ScriptService : IScriptCompilerService
         CompileResult? compilation = await CompileSessionAsync(scriptText, fileName);
         if (compilation is null)
             return (false, []);
-        return (true, await ExportAsync(compilation, stripDebug));
+        return (true, await ExportAsync((scriptText, fileName), stripDebug));
     }
 
-    private async Task<byte[]> ExportAsync(CompileResult? compilation, bool stripDebug)
+    private async Task<byte[]> ExportAsync((string Source, string? FileName)? snapshot, bool stripDebug)
     {
+        _ = stripDebug;
         try
         {
-            if (compilation == null)
+            if (snapshot is not { } snap)
             {
                 _logService.AddLog("ECX 导出失败: 没有可导出的已编译脚本");
                 return [];
             }
 
-            string? sourcePath = compilation.MainTree?.Text.FileName;
-            EcxExportResult export = await Task.Run(() => EcxExportService.Export(compilation, stripDebug));
+            string? sourcePath = snap.FileName;
+            IEnumerable<string>? labels = string.IsNullOrWhiteSpace(sourcePath) ? null : LoadLabelNames(sourcePath);
+            EcxBytecodeExportResult export = await Task.Run(() => EcxBytecodeExportService.Export(snap.Source, sourcePath, labels));
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
             {
                 string location = FormatDiagnosticLocation(diagnostic.Location, sourcePath);
                 _logService.AddLog($"ECX 导出失败: {location}: {diagnostic.Message}");
-                foreach (DiagnosticNote note in diagnostic.Notes.Take(MaxExportDiagnosticNotes))
-                    _logService.AddLog($"  {FormatDiagnosticLocation(note.Location, sourcePath)}: {note.Message}");
-                int omittedNotes = diagnostic.Notes.Length - MaxExportDiagnosticNotes;
-                if (omittedNotes > 0)
-                    _logService.AddLog($"  另有 {omittedNotes} 处附注。保存脚本后，用 ezcon compile --diagnostic-format json <脚本路径> 查看全部。");
             }
 
             if (!export.Success)
             {
                 if (!export.Diagnostics.Any(d => d.IsError))
-                    _logService.AddLog("ECX 导出失败: 编译未生成可分发镜像");
+                    _logService.AddLog("ECX 导出失败: 脚本不满足 ECX 烧录限制");
                 return [];
             }
 

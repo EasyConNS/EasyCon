@@ -33,6 +33,7 @@
 | 文档 | 内容 |
 |---|---|
 | [VM2.md](VM2.md) | 现役 VM 规格：L0-L3 分层、值模型、指令表、宿主 ABI、调用约定、能力降级（§6.3）。双端语义一致性由 corpus/FullChain/ABI 对拍测试锁定（`test/EasyCon.Tests/Bytecode/`），产物容器位级规格见 `EcsContainer`/链接器测试 |
+| [VMNext.md](VMNext.md) | 🗄️ 架构存档：VMN1（32 位寄存器式 MCU ISA）设计与回退经验存档；现行 MCU 烧录导出为 10 字节大端定长 ECX 指令流（`EcxBytecodeExportService`） |
 
 ## 📐 设计思路与方案
 
@@ -48,7 +49,7 @@
 
 ## 阅读路径
 
-- **写脚本**：GETTING_STARTED → Script → Functions（Python 脚本见 Python）
+- **写脚本**：GETTING_STARTED → Script → Functions
 - **改编译器/VM**：Pipeline → ModuleSystem → VM2（双端语义以对拍测试为准绳，见 `test/EasyCon.Tests/Bytecode/`）
 - **改宿主/UI**：Framework → `AGENTS.md` 分层规则
 - **做编排/画布**：Flow（＋ `frontend/README.md`；改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）

@@ -77,12 +77,12 @@ internal sealed class PadSession : IDisposable
         }
     }
 
-    public bool Release(InputOwner owner)
+    public bool Release(InputOwner owner, CancellationToken token = default)
     {
         lock (_gate)
         {
             Validate(owner, cleanup: true);
-            bool written = _device.ResetAndWaitForWriteAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            bool written = _device.ResetAndWaitForWriteAsync(TimeSpan.FromSeconds(2), token).GetAwaiter().GetResult();
             LastCleanup = written ? CleanupStatus.Written : CleanupStatus.ReleaseUnconfirmed;
             if (!written) _ready = false;
             return written;
@@ -110,7 +110,7 @@ internal sealed class PadSession : IDisposable
             catch (IOException ex) { throw new ControllerOperationException("Busy", ex.Message); }
             try
             {
-                NintendoSwitch.ConnectResult result = _device.TryConnect(endpoint);
+                NintendoSwitch.ConnectResult result = _device.TryConnect(endpoint, operationToken);
                 if (result != NintendoSwitch.ConnectResult.Success)
                 {
                     _ownership.Dispose(); _ownership = null;
@@ -118,12 +118,15 @@ internal sealed class PadSession : IDisposable
                 }
                 Endpoint = endpoint;
                 HeldByUser = true;
-                _ready = Release(owner);
+                _ready = Release(owner, operationToken);
                 return new(command.RequestId, true, Completion: _ready ? InputCompletion.Written : InputCompletion.Accepted,
                     Value: (_ready ? ControllerConnectResult.Success : ControllerConnectResult.ReleaseUnconfirmed).ToString());
             }
             catch
             {
+                Endpoint = null;
+                HeldByUser = false;
+                _ready = false;
                 _device.Disconnect();
                 _ownership?.Dispose(); _ownership = null;
                 throw;

@@ -2,6 +2,7 @@ using EasyCon.Capture;
 using EasyCon.Client;
 using EasyCon.Core.Capabilities;
 using EasyCon.Core.Services;
+using EasyCon.Protocol;
 using EasyCon2.Avalonia.Connection;
 using EasyCon2.Avalonia.Services;
 using EasyDevice;
@@ -112,19 +113,11 @@ public partial class ScriptServiceTests
         public void HatDirection(DirectionKey key, bool down) { }
         public void ApplyReport(SwitchReport report) { }
         public void Reset() { lock (_gate) _report.Reset(); }
-        public bool Flash(byte[] bytes) => false;
-        public bool RemoteStart() => false;
-        public bool RemoteStop() => false;
-        public int GetVersion() => -1;
         public bool UnPair() => false;
         public bool ChangeAmiiboIndex(byte index) => false;
         public bool ChangeControllerMode(byte mode) => false;
         public bool ChangeControllerColor(byte[] color) => false;
         public bool SaveAmiibo(byte index, byte[] data) => false;
-        public void StartRecord() { }
-        public void StopRecord() { }
-        public void PauseRecord() { }
-        public string GetRecordScript() => "";
     }
 
     private sealed class FakeDeviceService : IDeviceService
@@ -181,13 +174,8 @@ public partial class ScriptServiceTests
 
         public void Reset() => ResetCalls++;
 
-        public bool RemoteStart() => false;
-
-        public bool RemoteStop() => false;
-
-        public bool Flash(byte[] asmBytes) => false;
-
-        public int GetVersion() => -1;
+        public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default) =>
+            Task.FromResult(new DeviceCommandResultDto(false));
 
         public bool UnPair() => false;
     }

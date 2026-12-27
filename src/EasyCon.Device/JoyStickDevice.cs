@@ -42,7 +42,7 @@ public partial class NintendoSwitch : IReporter
     private readonly OperationRecords operationRecords = new();
     internal RecordState recordState = RecordState.RECORD_STOP;
 
-    public ConnectResult TryConnect(string constr)
+    public ConnectResult TryConnect(string constr, CancellationToken cancellationToken = default)
     {
         ConnectionEndpoint endpoint;
         try
@@ -57,7 +57,8 @@ public partial class NintendoSwitch : IReporter
         ConnectResult result = ConnectResult.None;
         foreach (Func<IConnection> candidate in GetConnectionProviders().SelectMany(provider => provider.GetCandidates(endpoint)))
         {
-            result = _TryConnect(candidate);
+            cancellationToken.ThrowIfCancellationRequested();
+            result = _TryConnect(candidate, cancellationToken);
             if (result == ConnectResult.Success)
             {
                 source = new();

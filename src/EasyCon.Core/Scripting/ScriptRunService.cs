@@ -37,7 +37,8 @@ public sealed class ScriptRunService
     private readonly ILogService _log;
     private readonly IAlertService? _alert;
     private readonly IAudioCaptureSource? _audio;
-    private readonly Func<string?> _autoConnectMcu;
+    private readonly Func<CancellationToken, string?> _autoConnectMcu;
+    private readonly Func<IDisposable>? _reserveInput;
     private readonly Func<bool>? _isMockMcu;
     private readonly LegacyCompatibilityProfile _compatibility;
     private readonly HostRunCoordinator _runs;
@@ -56,9 +57,9 @@ public sealed class ScriptRunService
     public event Action? StateChanged;
 
     public ScriptRunService(IControllerSession controller, FrameHub frames, ILogService log,
-        IAlertService? alert, IAudioCaptureSource? audio, Func<string?> autoConnectMcu,
+        IAlertService? alert, IAudioCaptureSource? audio, Func<CancellationToken, string?> autoConnectMcu,
         LegacyCompatibilityProfile compatibility = LegacyCompatibilityProfile.LegacyGui,
-        string? ocrProfilePath = null, Func<bool>? isMockMcu = null)
+        string? ocrProfilePath = null, Func<bool>? isMockMcu = null, Func<IDisposable>? reserveInput = null)
     {
         _controller = controller;
         _frames = frames;
@@ -66,6 +67,7 @@ public sealed class ScriptRunService
         _alert = alert;
         _audio = audio;
         _autoConnectMcu = autoConnectMcu;
+        _reserveInput = reserveInput;
         _isMockMcu = isMockMcu;
         _compatibility = compatibility;
         OcrProfilePath = ocrProfilePath;
@@ -232,13 +234,15 @@ public sealed class ScriptRunService
 
             bool hasKeyAction = session.Info.KeyAction;
             bool needImageRecognition = ScriptHardwareRequirements.RequiresLiveCapture(session.Info);
+            using IDisposable? reservation = hasKeyAction ? _reserveInput?.Invoke() : null;
             bool mock = _isMockMcu?.Invoke() == true;
 
             if (hasKeyAction && !mock && !_controller.InputConnected)
             {
                 _log.AddLog("脚本需要单片机，尝试自动连接...");
                 // 连接结果（成功的端口/协议、失败汇总）由自动连接委托方记录，此处不重复写日志。
-                string? connected = _autoConnectMcu();
+                string? connected = _autoConnectMcu(token);
+                token.ThrowIfCancellationRequested();
                 if (connected == null)
                 {
                     errorCode = "device-not-connected";
@@ -358,13 +362,15 @@ public sealed class ScriptRunService
         string? scriptDir, string[] args, out string? errorCode)
     {
         errorCode = null;
+        using IDisposable? reservation = _reserveInput?.Invoke();
         bool mock = _isMockMcu?.Invoke() == true;
 
         // Python 脚本可动态调用手柄：若已自动连接成功则注入真实输入，否则不注入以免误报未连接；显式 mock 模式注入虚拟手柄。
         bool padReady = _controller.InputConnected || mock;
         if (!padReady)
         {
-            string? connected = _autoConnectMcu();
+            string? connected = _autoConnectMcu(token);
+            token.ThrowIfCancellationRequested();
             padReady = connected != null || _controller.InputConnected;
         }
 

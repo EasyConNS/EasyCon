@@ -142,10 +142,14 @@ public partial class SwitchConnectionViewModel : ObservableObject
             {
                 IsConnectingNintendoSwitch = true;
                 try { await Task.Run(_deviceService.Disconnect); }
-                finally { IsConnectingNintendoSwitch = false; }
-                IsNintendoSwitchConnected = false;
-                SetSwitchStatus("Text.Status.NotConnected");
-                NintendoSwitchButtonText = L10nBridge.T("Text.Btn.ConnectSwitch");
+                finally
+                {
+                    await _ui.InvokeAsync(() =>
+                    {
+                        IsConnectingNintendoSwitch = false;
+                        SyncFromService();
+                    });
+                }
                 return;
             }
 
@@ -180,8 +184,8 @@ public partial class SwitchConnectionViewModel : ObservableObject
                     {
                         IsConnectingNintendoSwitch = false;
                         SetSwitchStatus("Text.Status.ConnectFailed");
+                        _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.ConnectSwitchError"), ex.Message));
                     });
-                    _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.ConnectSwitchError"), ex.Message));
                 }
             });
         }
@@ -222,8 +226,8 @@ public partial class SwitchConnectionViewModel : ObservableObject
                 {
                     IsConnectingNintendoSwitch = false;
                     SetSwitchStatus("Text.Status.AutoConnectFailed");
+                    _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.AutoConnectError"), ex.Message));
                 });
-                _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.AutoConnectError"), ex.Message));
             }
         });
     }
@@ -269,13 +273,12 @@ public partial class SwitchConnectionViewModel : ObservableObject
 
         try
         {
-            // RemoteStart 底层是带超时的同步串口 I/O，放后台执行避免卡 UI
-            var ok = await Task.Run(_deviceService.RemoteStart);
-            _logService.AddLog(ok ? L10nBridge.T("Text.Msg.RemoteRunOk") : L10nBridge.T("Text.Msg.RemoteRunFail"));
+            bool ok = (await _deviceService.CommandAsync(new("remote-start"))).Ok;
+            await _ui.InvokeAsync(() => _logService.AddLog(L10nBridge.T(ok ? "Text.Msg.RemoteRunOk" : "Text.Msg.RemoteRunFail")));
         }
         catch (Exception ex)
         {
-            _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteRunError"), ex.Message));
+            await _ui.InvokeAsync(() => _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteRunError"), ex.Message)));
         }
     }
 
@@ -289,12 +292,12 @@ public partial class SwitchConnectionViewModel : ObservableObject
 
         try
         {
-            var ok = await Task.Run(_deviceService.RemoteStop);
-            _logService.AddLog(ok ? L10nBridge.T("Text.Msg.RemoteStopOk") : L10nBridge.T("Text.Msg.RemoteStopFail"));
+            bool ok = (await _deviceService.CommandAsync(new("remote-stop"))).Ok;
+            await _ui.InvokeAsync(() => _logService.AddLog(L10nBridge.T(ok ? "Text.Msg.RemoteStopOk" : "Text.Msg.RemoteStopFail")));
         }
         catch (Exception ex)
         {
-            _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteStopError"), ex.Message));
+            await _ui.InvokeAsync(() => _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteStopError"), ex.Message)));
         }
     }
 }

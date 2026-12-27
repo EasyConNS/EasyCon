@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using EasyCon.Core.Config;
+using EasyCon2.Avalonia.Connection;
 using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Markup;
 using EasyCon2.Avalonia.Services;
@@ -21,6 +22,37 @@ namespace EasyCon2.Avalonia.UiTests;
 
 public partial class MainWindowSaveTests
 {
+    [Test]
+    public void FirmwareCommands_UseAvaloniaResourcesAndNotifyOnDispatcher()
+    {
+        ResourceDictionary locale = (ResourceDictionary)AvaloniaXamlLoader.Load(new Uri("avares://EasyCon2.Avalonia/Resources/Locales/zh_CN.axaml"));
+        Application.Current!.Resources.MergedDictionaries.Add(locale);
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        L10nBridge.Resolver = L10n.T;
+        try
+        {
+            TestServices services = new() { Ports = ["fake"] };
+            ((IDeviceService)services).TryConnect("fake");
+            FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, AvaloniaUiDispatcher.Instance);
+            List<bool> notifications = [];
+            vm.PropertyChanged += (_, _) => notifications.Add(Dispatcher.UIThread.CheckAccess());
+            foreach (IAsyncRelayCommand command in new[] { vm.CompileFlashCommand, vm.ClearFlashCommand })
+            {
+                Task work = command.ExecuteAsync(null);
+                WaitUntil(() => work.IsCompleted, TimeSpan.FromSeconds(5), "烧录命令未完成");
+                work.GetAwaiter().GetResult();
+            }
+            Assert.That(services.Messages, Does.Contain("烧录成功"));
+            Assert.That(services.Messages, Does.Contain("清除烧录成功"));
+            Assert.That(notifications, Is.EqualTo(new[] { true, true, true, true }));
+        }
+        finally
+        {
+            L10nBridge.Resolver = previousResolver;
+            Application.Current.Resources.MergedDictionaries.Remove(locale);
+        }
+    }
+
     [TestCase("classic", 1200)]
     [TestCase("classic", 800)]
     [TestCase("card", 1200)]

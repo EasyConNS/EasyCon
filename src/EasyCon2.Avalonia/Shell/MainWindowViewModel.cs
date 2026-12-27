@@ -488,7 +488,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Controller = new ControllerConnectionViewModel(controllerService, windowService, logService, () => Switch.IsNintendoSwitchConnected, uiDispatcher);
         Firmware = new FlashFirmwareViewModel(deviceService, scriptService, logService,
             () => EditorText,
-            () => HasSelectedScriptPath() ? CurrentScriptPath : null);
+            () => HasSelectedScriptPath() ? CurrentScriptPath : null, uiDispatcher);
         Welcome = new WelcomeConsoleViewModel(scriptService, ConfigState.DefaultWelcomeText, uiDispatcher);
 
         // 子 VM 与主 VM 的联动
@@ -590,8 +590,8 @@ public partial class MainWindowViewModel : ViewModelBase
         RunScriptCommand = new AsyncRelayCommand(RunScriptAsync);
         ClearLogCommand = new RelayCommand(ClearLog);
         DropFileCommand = new RelayCommand<string>(DropFile);
-        StartRecordCommand = new RelayCommand(StartRecord);
-        StopRecordCommand = new RelayCommand(StopRecord);
+        StartRecordCommand = new AsyncRelayCommand(StartRecordAsync);
+        StopRecordCommand = new AsyncRelayCommand(StopRecordAsync);
         ShowMonitorCommand = new RelayCommand(ShowMonitor);
         OpenTagEditorCommand = new RelayCommand(OpenTagEditor);
         OpenAudioLabelsCommand = new RelayCommand(() => _windowService.Show(WindowKeys.AudioLabels));
@@ -1945,7 +1945,7 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         });
     }
-    private void StartRecord()
+    private async Task StartRecordAsync()
     {
         if (IsRecording)
         {
@@ -1968,9 +1968,8 @@ public partial class MainWindowViewModel : ViewModelBase
         _logService.AddLog(L10n.T("Text.Msg.RecordStart"));
         try
         {
-            var device = _deviceService.GetDevice();
-            device.StartRecord();
-            IsRecording = true;
+            bool ok = (await _deviceService.CommandAsync(new("start-record"))).Ok;
+            await _ui.InvokeAsync(() => IsRecording = ok);
         }
         catch (Exception ex)
         {
@@ -1978,7 +1977,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
-    private void StopRecord()
+    private async Task StopRecordAsync()
     {
         if (!Switch.IsNintendoSwitchConnected)
         {
@@ -1992,15 +1991,14 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
-        var device = _deviceService.GetDevice();
         try
         {
-            device.StopRecord();
-            IsRecording = false;
-            var script = device.GetRecordScript();
+            if (!(await _deviceService.CommandAsync(new("stop-record"))).Ok) return;
+            await _ui.InvokeAsync(() => IsRecording = false);
+            string? script = (await _deviceService.CommandAsync(new("get-record-script"))).Text;
             if (!string.IsNullOrEmpty(script))
             {
-                EditorText = script;
+                await _ui.InvokeAsync(() => EditorText = script);
                 _logService.AddLog("录制完成，脚本已加载到编辑器");
             }
             else

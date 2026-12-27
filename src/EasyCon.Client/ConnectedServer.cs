@@ -357,7 +357,9 @@ public sealed class ConnectedServer : IServerClient
         using HttpRequestMessage request = new(method, path);
         if (body != null)
             request.Content = new StringContent(JsonSerializer.Serialize(body, ApiJson.Options), Encoding.UTF8, "application/json");
-        using HttpResponseMessage response = await _api.SendAsync(request, linked.Token).ConfigureAwait(false);
+        // 烧录、画板及排在它们之后的命令可能超过普通 API 的 30 秒超时。
+        HttpClient client = path == ApiRoutes.McuCommand ? _stream : _api;
+        using HttpResponseMessage response = await client.SendAsync(request, linked.Token).ConfigureAwait(false);
         string text = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw ServerApiException.FromResponse(response.StatusCode, text);
