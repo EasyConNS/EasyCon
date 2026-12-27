@@ -5,6 +5,7 @@ using EasyCon.Protocol;
 using EasyCon.Server;
 using OpenCvSharp;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
@@ -26,6 +27,14 @@ public sealed class ServerOwnershipTests
     {
         string dir = Directory.CreateTempSubdirectory("easycon-server-tests-").FullName;
         return dir;
+    }
+
+    /// <summary>直连 server API 的客户端统一带鉴权头（/api/v1 全部接口要求 Authorization: Bearer）。</summary>
+    private static HttpClient CreateClient(ApiHost host)
+    {
+        HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(ApiAuth.Scheme, ApiAuth.DefaultToken);
+        return client;
     }
 
     private static async Task<JsonDocument> SendJsonAsync(HttpClient client, HttpMethod method, string path, object? body = null)
@@ -63,7 +72,7 @@ public sealed class ServerOwnershipTests
                 alertConfigPath: Path.Combine(dir, "alert.json"));
             await using ApiHost host = new(runtime, 0);
             await host.StartAsync(CancellationToken.None);
-            using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+            using HttpClient client = CreateClient(host);
 
             using HttpResponseMessage response = await client.GetAsync("/").ConfigureAwait(false);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -89,29 +98,29 @@ public sealed class ServerOwnershipTests
             {
                 await using ApiHost host = new(runtime, 0);
                 await host.StartAsync(CancellationToken.None);
-                using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+                using HttpClient client = CreateClient(host);
 
                 using (JsonDocument options = await SendJsonAsync(client, HttpMethod.Get, ApiRoutes.Options))
                 {
                     initial = options.RootElement.Deserialize<ServerOptionsDto>(ApiJson.Options)!;
-                    Assert.That(initial.HighResolutionTiming, Is.False);
                     Assert.That(initial.OcrProfile, Is.Null);
                 }
                 using (JsonDocument updated = await SendJsonAsync(client, HttpMethod.Patch, ApiRoutes.Options,
-                    new { highResolutionTiming = true, ocrProfile = "/tmp/profile.json" }))
+                    new { ocrProfile = "/tmp/profile.json" }))
                 {
                     ServerOptionsDto dto = updated.RootElement.Deserialize<ServerOptionsDto>(ApiJson.Options)!;
-                    Assert.That(dto.HighResolutionTiming, Is.True);
                     Assert.That(dto.OcrProfile, Is.EqualTo("/tmp/profile.json"));
                 }
                 int status = await ExpectErrorAsync(client, HttpMethod.Patch, ApiRoutes.Options, """{"unknownField":1}""");
                 Assert.That(status, Is.EqualTo(400));
+                // 运行选项只接受已知字段：历史字段名同样按未知字段拒绝
+                int timingStatus = await ExpectErrorAsync(client, HttpMethod.Patch, ApiRoutes.Options, """{"highResolutionTiming":true}""");
+                Assert.That(timingStatus, Is.EqualTo(400), "未知字段必须返回 400");
                 Assert.That(File.Exists(optionsPath), Is.True);
             }
 
             await using (ServerRuntime restored = new(optionsPath: optionsPath, alertConfigPath: Path.Combine(dir, "alert.json")))
             {
-                Assert.That(restored.Options().HighResolutionTiming, Is.True);
                 Assert.That(restored.Options().OcrProfile, Is.EqualTo("/tmp/profile.json"));
             }
         }
@@ -132,7 +141,7 @@ public sealed class ServerOwnershipTests
             {
                 await using ApiHost host = new(runtime, 0);
                 await host.StartAsync(CancellationToken.None);
-                using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+                using HttpClient client = CreateClient(host);
 
                 AlertConfigDto saved;
                 using (JsonDocument response = await SendJsonAsync(client, HttpMethod.Put, ApiRoutes.AlertsConfig, new AlertConfigDto(
@@ -213,7 +222,7 @@ public sealed class ServerOwnershipTests
             {
                 await using ApiHost host = new(runtime, 0);
                 await host.StartAsync(CancellationToken.None);
-                using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+                using HttpClient client = CreateClient(host);
                 using JsonDocument response = await SendJsonAsync(client, HttpMethod.Post, ApiRoutes.AlertsTest,
                     new AlertTestRequest(Message: "hello", Title: "test"));
                 AlertTestResultDto result = response.RootElement.Deserialize<AlertTestResultDto>(ApiJson.Options)!;
@@ -293,7 +302,7 @@ public sealed class ServerOwnershipTests
                 alertConfigPath: Path.Combine(dir, "alert.json"));
             await using ApiHost host = new(runtime, 0);
             await host.StartAsync(CancellationToken.None);
-            using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+            using HttpClient client = CreateClient(host);
 
             using (JsonDocument response = await SendJsonAsync(client, HttpMethod.Post, ApiRoutes.Eval,
                 new EvalRequestDto("$v = 1 + 1\nPRINT $v")))
@@ -344,7 +353,7 @@ public sealed class ServerOwnershipTests
                 alertConfigPath: Path.Combine(dir, "alert.json"), alertHttp: alertHttp);
             await using ApiHost host = new(runtime, 0);
             await host.StartAsync(CancellationToken.None);
-            using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
+            using HttpClient client = CreateClient(host);
 
             int missing = await ExpectErrorAsync(client, HttpMethod.Post, ApiRoutes.AlertsQqVerify,
                 """{"appId":"","secret":""}""");

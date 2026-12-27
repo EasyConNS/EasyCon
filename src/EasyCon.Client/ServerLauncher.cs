@@ -69,12 +69,7 @@ internal static class ServerLauncher
                 return sibling;
         }
 
-        // 3. 环境变量
-        string? environment = Environment.GetEnvironmentVariable("EASYCON_SERVER_EXE");
-        if (!string.IsNullOrWhiteSpace(environment) && File.Exists(environment))
-            return environment;
-
-        // 4. PATH
+        // 3. PATH
         string? path = Environment.GetEnvironmentVariable("PATH");
         if (string.IsNullOrWhiteSpace(path))
             return null;

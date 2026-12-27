@@ -5,6 +5,7 @@ using EasyCon.Script.Bytecode;
 using EasyCon.Script.Symbols;
 using EasyScript;
 using System.Collections.Immutable;
+using System.Diagnostics;
 
 namespace EasyCon.Core.Runner;
 
@@ -26,7 +27,9 @@ public static class EcxVm
     public static Value Run(EcxImage image, CapabilitySet capabilities, CancellationToken token,
         string[]? args = null, ImmutableArray<FunctionSymbol> nativeSymbols = default)
     {
-        var startTicks = DateTime.Now.Ticks;
+        // 预热等待原语：一次性校准必须在脚本计时窗口之外完成，否则首个 WAIT 会被冷启动开销拖慢
+        CustomDelay.WarmUp();
+        var startTimestamp = Stopwatch.GetTimestamp();
         var rand = new Random();
 
         var externMap = new Dictionary<(string Lib, string Name), FunctionSymbol>();
@@ -39,7 +42,7 @@ public static class EcxVm
         NativeLoader? loader = null;
         IAudioSession? audio = null;
 
-        var host = BuildHost(capabilities, token, args, startTicks, rand);
+        var host = BuildHost(capabilities, token, args, startTimestamp, rand);
         host.Native = (name, argv, ctx) =>
         {
             if (name is "AUDIO_LOAD" or "AUDIO_SCORE" or "AUDIO_UNLOAD")
@@ -105,7 +108,7 @@ public static class EcxVm
     }
 
     static EcxHost BuildHost(CapabilitySet capabilities, CancellationToken token, string[]? args,
-        long startTicks, Random rand)
+        long startTimestamp, Random rand)
     {
         IPadInput? input = capabilities.Input;
         IVisionService? vision = capabilities.Vision;
@@ -114,8 +117,8 @@ public static class EcxVm
         {
             Args = capabilities.Environment?.Args ?? args ?? [],
             AppDir = capabilities.Environment?.AppDir ?? AppDomain.CurrentDomain.BaseDirectory,   // __APP__
-            WaitMs = ms => CustomDelay.Delay(ms, token),
-            TimeMs = () => (int)((DateTime.Now.Ticks - startTicks) / 10_000),
+            WaitMs = ms => WaitScriptClock(ms, startTimestamp, token),
+            TimeMs = () => (int)((Stopwatch.GetTimestamp() - startTimestamp) * 1000 / Stopwatch.Frequency),
             Rand = max => rand.Next(max),
             ImgLabel = name => vision != null
                 ? vision.MatchLabel(name)
@@ -144,6 +147,23 @@ public static class EcxVm
                     Console.Beep(f, d);
             },
         };
+    }
+
+    /// <summary>
+    /// 脚本 WAIT 的等待实现：与 TIME() 共用同一单调时钟栅格，
+    /// 等待结束时脚本时钟恰好前进 <paramref name="milliseconds"/> 毫秒，
+    /// 消除 TIME() 整数毫秒截断带来的 ±1ms 抖动。
+    /// </summary>
+    static void WaitScriptClock(int milliseconds, long startTimestamp, CancellationToken token)
+    {
+        if (milliseconds <= 0)
+        {
+            token.ThrowIfCancellationRequested();
+            return;
+        }
+        long elapsedMs = (Stopwatch.GetTimestamp() - startTimestamp) * 1000 / Stopwatch.Frequency;
+        long deadline = startTimestamp + (elapsedMs + milliseconds) * Stopwatch.Frequency / 1000;
+        CustomDelay.WaitUntil(deadline, token);
     }
 
     static readonly Dictionary<string, ICallable> BuiltinMap =

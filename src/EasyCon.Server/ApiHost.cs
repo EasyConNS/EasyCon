@@ -49,6 +49,7 @@ public sealed class ApiHost : IAsyncDisposable
     private readonly ServerRuntime _runtime;
     private int _port;
     private readonly McpEndpoint _mcp;
+    private readonly ApiAuthGate _auth;
     private readonly Action? _shutdownRequested;
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -57,11 +58,22 @@ public sealed class ApiHost : IAsyncDisposable
     public string BaseUrl => $"http://127.0.0.1:{_port}";
     public int Port => _port;
 
-    public ApiHost(ServerRuntime runtime, int port, bool mcpAllowDangerous = false, Action? shutdownRequested = null)
+    /// <param name="token">请求鉴权 token；为空时用写死的 <see cref="ApiAuth.DefaultToken"/>（不读环境变量）。</param>
+    /// <param name="protectedPathPrefixes">纳入鉴权的路径前缀；为空时用 <see cref="ApiAuthGate.DefaultProtectedPathPrefixes"/>。</param>
+    /// <param name="mcpRequiresAuth">/mcp 是否纳入鉴权；默认不校验。</param>
+    public ApiHost(
+        ServerRuntime runtime,
+        int port,
+        bool mcpAllowDangerous = false,
+        Action? shutdownRequested = null,
+        string? token = null,
+        IReadOnlyList<string>? protectedPathPrefixes = null,
+        bool mcpRequiresAuth = ApiAuthGate.McpRequiresAuthByDefault)
     {
         _runtime = runtime;
         _port = port;
         _shutdownRequested = shutdownRequested;
+        _auth = new ApiAuthGate(token ?? ApiAuth.DefaultToken, protectedPathPrefixes, mcpRequiresAuth);
         ToolRegistry registry = ServerMcp.BuildRegistry(runtime);
         _mcp = McpServerHost.CreateHttpEndpoint(registry, "easycon-server", runtime.Info.Version, mcpAllowDangerous);
     }
@@ -115,6 +127,13 @@ public sealed class ApiHost : IAsyncDisposable
         try
         {
             string path = ctx.Request.Url?.AbsolutePath ?? "/";
+            // 鉴权闸门：在任何路由/端点处理之前统一校验（SSE 与 WebSocket 握手同样适用）。
+            if (_auth.RequiresAuth(path) && !_auth.IsAuthorized(ctx.Request.Headers[ApiAuth.HeaderName]))
+            {
+                try { ctx.Response.Headers["WWW-Authenticate"] = ApiAuth.Scheme; } catch { }
+                WriteError(ctx, 401, ApiErrorCodes.Unauthorized, "缺少或无效的鉴权头");
+                return;
+            }
             if (path == ApiRoutes.Mcp || path.StartsWith(ApiRoutes.Mcp + "/", StringComparison.Ordinal))
             {
                 closeResponse = false;
@@ -405,8 +424,7 @@ public sealed class ApiHost : IAsyncDisposable
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, "请求体必须是 JSON 对象");
         foreach (JsonProperty property in root.EnumerateObject())
         {
-            if (property.Name.Equals("highResolutionTiming", StringComparison.OrdinalIgnoreCase)
-                || property.Name.Equals("ocrProfile", StringComparison.OrdinalIgnoreCase))
+            if (property.Name.Equals("ocrProfile", StringComparison.OrdinalIgnoreCase))
                 continue;
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, $"未知字段: {property.Name}");
         }

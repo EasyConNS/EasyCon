@@ -274,9 +274,6 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool _showFolding = true;
 
     [ObservableProperty]
-    private bool _isHighResolutionTimingEnabled = false;
-
-    [ObservableProperty]
     private string _welcomeText = ConfigState.DefaultWelcomeText;
 
     /// <summary>界面语言（与 Resources/Locales 下的字典键一致）。</summary>
@@ -711,7 +708,6 @@ public partial class MainWindowViewModel : ViewModelBase
         Capture.SelectedCaptureSource = null;
         IsAutoCompletionEnabled = cfg.EnableAutoCompletion;
         ShowFolding = cfg.ShowFolding;
-        IsHighResolutionTimingEnabled = cfg.HighResolutionTiming;
         ShowDebugInfo = cfg.ShowDebugInfo;
         var language = !string.IsNullOrEmpty(cfg.LanguageCode) && LanguageOptions.Contains(cfg.LanguageCode)
             ? cfg.LanguageCode
@@ -853,7 +849,6 @@ public partial class MainWindowViewModel : ViewModelBase
             cfg.CaptureProfile = new CaptureProfile(source, source?.Index, cfg.CaptureType, _captureService.Normalization, Capture.SelectedCaptureSource);
         cfg.EnableAutoCompletion = IsAutoCompletionEnabled;
         cfg.ShowFolding = ShowFolding;
-        cfg.HighResolutionTiming = IsHighResolutionTimingEnabled;
         cfg.ShowDebugInfo = ShowDebugInfo;
         cfg.WelcomeText = WelcomeText ?? string.Empty;
         cfg.LanguageCode = SelectedLanguageCode;
@@ -1808,14 +1803,6 @@ public partial class MainWindowViewModel : ViewModelBase
     partial void OnShowFoldingChanged(bool value)
     {
         FoldingVisibilityChanged?.Invoke(value);
-        _settings.ScheduleSave(CollectUserSettings);
-    }
-
-    partial void OnIsHighResolutionTimingEnabledChanged(bool value)
-    {
-        // 启动加载用户配置（IsLoading）不是用户修改，不得推送 PATCH /options。
-        if (!_settings.IsLoading)
-            _scriptService.HighResolutionTiming = value;
         _settings.ScheduleSave(CollectUserSettings);
     }
 

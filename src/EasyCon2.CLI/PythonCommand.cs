@@ -29,7 +29,7 @@ public static class PythonCommand
             DefaultValueFactory = _ => null,
         };
         var exprOption = new Option<string?>("--expr", "-e") { Description = "直接执行 Python 代码片段（不指定脚本文件）" };
-        var pythonDllOption = new Option<string?>("--python-dll") { Description = "CPython 共享库路径（也可用 EZCON_PYTHON_DLL 环境变量）" };
+        var pythonDllOption = new Option<string?>("--python-dll") { Description = "CPython 共享库路径" };
         var pluginOption = new Option<string[]>("--plugin") { Description = "显式加载的插件目录或 ezcon_plugin.toml 路径（可多次指定）", AllowMultipleArgumentsPerToken = true };
         var enablePluginsOption = new Option<bool>("--enable-plugins") { Description = "启用项目 plugins/ 目录自动加载（autoexec，默认关闭）", DefaultValueFactory = _ => false };
         var drainTimersOption = new Option<bool>("--drain-timers") { Description = "脚本主体结束后继续泵送非持久定时器直至完成或 easycon.quit()", DefaultValueFactory = _ => true };

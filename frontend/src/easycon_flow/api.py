@@ -1,16 +1,15 @@
 """EasyCon Flow 服务 HTTP 客户端（后端 = CLI `serve` 或 GUI 内嵌服务）。
 
-只依赖 requests；后端地址默认 http://127.0.0.1:19391（可用环境变量 EC_FLOW_URL 覆盖）。
+只依赖 requests；后端地址默认 http://127.0.0.1:19391（可用 --backend 覆盖）。
 """
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 import requests
 
-DEFAULT_BASE_URL = os.environ.get("EC_FLOW_URL", "http://127.0.0.1:19391")
+DEFAULT_BASE_URL = "http://127.0.0.1:19391"
 DEFAULT_TIMEOUT = 20.0
 
 

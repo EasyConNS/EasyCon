@@ -26,7 +26,6 @@ public record ConfigState
     public bool IsRunningTwoColumnLayoutSelected { get; set; } = true;
     public bool IsRunningOneColumnLayoutSelected { get; set; } = false;
     public double EditorFontSize { get; set; } = 14;
-    public bool HighResolutionTiming { get; set; } = false;
     public string WelcomeText { get; set; } = DefaultWelcomeText;
 
     /// <summary>界面语言（文化代码，如 zh_CN / en_US）。空值 = 默认 zh_CN。</summary>

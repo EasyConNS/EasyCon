@@ -235,7 +235,6 @@
     <x:String x:Key="Text.Config.CaptureType">Capture Card Type</x:String>
     <x:String x:Key="Text.Config.SetEnvVariable">Set Environment Variables</x:String>
     <x:String x:Key="Text.Config.OpenConfig">Open Config</x:String>
-    <x:String x:Key="Text.Config.HighPrecisionMode">High Precision Mode</x:String>
     <x:String x:Key="Text.Config.Reset">Reset</x:String>
     <x:String x:Key="Text.Config.Style">Style</x:String>
     <x:String x:Key="Text.Config.RestoreDefault">Restore Default</x:String>

@@ -29,7 +29,7 @@ public static class LabelsCommand
                 if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
                 LabelDiscovery discovery = LegacyLabelCatalog.Scan([source], parse.GetValue(recursive));
                 string destination = parse.GetValue(output) ?? MaaLabelConverter.CacheRoot(source);
-                string? ocrPath = parse.GetValue(ocrProfile) ?? Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE");
+                string? ocrPath = parse.GetValue(ocrProfile);
                 LabelConversionResult result = MaaLabelConverter.Build(discovery, destination, parse.GetValue(profile), strict: true,
                     ocrProfile: string.IsNullOrWhiteSpace(ocrPath) ? null : MaaOcrProfile.Load(ocrPath));
                 Console.WriteLine(JsonSerializer.Serialize(new

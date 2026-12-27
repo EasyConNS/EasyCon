@@ -20,7 +20,6 @@ public interface IScriptCompilerService
 public interface IScriptService : IScriptCompilerService
 {
     bool IsRunning { get; }
-    bool HighResolutionTiming { get; set; }
     event Action<bool> IsRunningChanged;
     void Run(string scriptPath, string[]? args = null);
     void RunFromContent(string content, string[]? args = null, string? fileName = null);

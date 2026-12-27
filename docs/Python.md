@@ -33,7 +33,7 @@ ezcon pyi -o typings                  # 重新生成 .pyi 存根与 python-api.m
 | `--port/-p <串口或 mock>` | 联机手柄端口；`mock` 注入虚拟手柄 |
 | `--plugin <目录或 toml>` | 显式预加载插件（可重复） |
 | `--enable-plugins` | 开启项目 `plugins/` 目录自动扫描加载（默认关闭，对应 Blender autoexec 默认关闭原则） |
-| `--python-dll <路径>` | 指定 CPython 共享库路径（同环境变量 `EZCON_PYTHON_DLL`） |
+| `--python-dll <路径>` | 指定 CPython 共享库路径（`py`/`pyi` 与 `serve` 均可用） |
 | `--drain-timers` | 主体结束后继续泵送非持久定时器（默认 true） |
 | `--args <参数...>` | 传给脚本 `sys.argv`（`sys.argv[0]` 为脚本路径） |
 
@@ -42,11 +42,10 @@ ezcon pyi -o typings                  # 重新生成 .pyi 存根与 python-api.m
 解释器在进程内只初始化一次（CPython 不支持干净地重复 `Py_Finalize`/`Py_Initialize`），每次运行复用解释器但使用独立的 `__main__` 模块字典、独立 `sys.path` 前缀、`sys.argv` 与 `stdout/stderr` 重定向，并在会话结束时恢复现场、卸载插件、使桥对象失效。
 
 查找顺序：
-1. `PythonSessionOptions.PythonDllPath`（CLI `--python-dll`）
-2. 环境变量 `EZCON_PYTHON_DLL`
-3. `python3.13` → `python3.12` → `python3.11`（Windows 下含 `py -3.x` 启动器）解释器的 `sysconfig` 查询结果
-4. `python3`（限版本 3.11–3.13；排除 free-threaded `libpython3.13t` / `python313t` 构建）
-5. 平台常见安装路径（Homebrew、uv 管理的 CPython、Linux `/usr/lib`、Windows `%LocalAppData%\Programs\Python\Python313` 等）
+1. `PythonSessionOptions.PythonDllPath`（CLI `--python-dll`，`py`/`pyi`/`serve` 均可传）
+2. `python3.13` → `python3.12` → `python3.11`（Windows 下含 `py -3.x` 启动器）解释器的 `sysconfig` 查询结果
+3. `python3`（限版本 3.11–3.13；排除 free-threaded `libpython3.13t` / `python313t` 构建）
+4. 平台常见安装路径（Homebrew、uv 管理的 CPython、Linux `/usr/lib`、Windows `%LocalAppData%\Programs\Python\Python313` 等）
 
 内置 Python 支撑库位于 `src/EasyCon.Python/pylib/easycon/`（构建与发布时原样复制到产物旁的 `pylib/easycon/`，单文件发布也不打进 exe 内部），查找失败时抛出明确 `DirectoryNotFoundException`（也可用环境变量 `EZCON_PYTHON_LIB` 指定）。
 

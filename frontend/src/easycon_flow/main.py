@@ -3,7 +3,7 @@
 用法：
     python -m easycon_flow.main [--backend http://127.0.0.1:19391]
 
-后端地址也可用环境变量 EC_FLOW_URL 指定；界面内可随时“重载节点目录”重连。
+后端地址也可用 --backend 指定；界面内可随时“重载节点目录”重连。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from .window import FlowWindow
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="EasyCon Flow 编排画布（后端必须已启动）")
     parser.add_argument("--backend", default=None,
-                        help=f"后端 Flow 服务地址（默认 {DEFAULT_BASE_URL}，可用 EC_FLOW_URL 覆盖）")
+                        help=f"后端 Flow 服务地址（默认 {DEFAULT_BASE_URL}）")
     parser.add_argument("--self-test", action="store_true", help="只做离线自检，不打开界面")
     return parser.parse_args(argv)
 

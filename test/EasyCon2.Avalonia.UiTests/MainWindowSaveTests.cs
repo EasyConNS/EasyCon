@@ -1090,35 +1090,6 @@ public partial class MainWindowSaveTests
     }
 
     [Test]
-    public void LoadingUserSettings_DoesNotPushHighResolutionTiming_ExplicitChangeDoes()
-    {
-        TestServices services = new();
-        ConfigState config = new() { HighResolutionTiming = true };
-        MainWindowViewModel vm = CreateViewModel(services, config);
-        try
-        {
-            Assert.Multiple(() =>
-            {
-                Assert.That(vm.IsHighResolutionTimingEnabled, Is.True);
-                Assert.That(services.HighResolutionTimingWrites, Is.EqualTo(0),
-                    "ApplyUserSettings 处于 IsLoading 保护期，不得向 server 推送选项");
-            });
-
-            vm.IsHighResolutionTimingEnabled = false;
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(services.HighResolutionTimingWrites, Is.EqualTo(1));
-                Assert.That(services.HighResolutionTiming, Is.False);
-            });
-        }
-        finally
-        {
-            vm.OnMainWindowClosing();
-        }
-    }
-
-    [Test]
     public void DiagnosticStatus_BuildsCopyableSummaryAndRaisesCopyEvent()
     {
         TestServices services = new();
@@ -1311,17 +1282,6 @@ public partial class MainWindowSaveTests
         public string CaptureType { get; set; } = "ANY";
         public bool IsRunning => false;
         public bool HasKeyAction => false;
-        private bool _highResolutionTiming;
-        public bool HighResolutionTiming
-        {
-            get => _highResolutionTiming;
-            set
-            {
-                _highResolutionTiming = value;
-                HighResolutionTimingWrites++;
-            }
-        }
-        public int HighResolutionTimingWrites { get; private set; }
         public string? SavePath { get; set; }
         public string? FolderPath { get; set; }
         public int SaveDialogCalls { get; private set; }
@@ -1429,6 +1389,7 @@ public partial class MainWindowSaveTests
         public Task<HealthResponse> GetHealthAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ServerSnapshotDto> GetSnapshotAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Uri ResolveWebSocketUri(string wsUrl) => throw new NotSupportedException();
+        public Task ConnectWebSocketAsync(System.Net.WebSockets.ClientWebSocket socket, Uri uri, CancellationToken ct = default) => throw new NotSupportedException();
         public Task ShutdownAsync() => Task.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

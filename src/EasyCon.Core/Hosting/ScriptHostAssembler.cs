@@ -166,7 +166,7 @@ public static class ScriptHostAssembler
         IOcrService? ocr = context.Ocr;
         if (ocr is null && context.EnableOcr)
         {
-            string? maaProfile = context.MaaOcrProfilePath ?? Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE");
+            string? maaProfile = context.MaaOcrProfilePath;
             if (!string.IsNullOrWhiteSpace(maaProfile)) ocr = new MaaOcrService(MaaOcrProfile.Load(maaProfile), context.CancellationToken);
             // OCR 无条件装配（与历史行为一致）：tessdata 缺失时识别给出明确错误，
             // 而非让脚本看到「能力不存在」这种无从排查的语义。

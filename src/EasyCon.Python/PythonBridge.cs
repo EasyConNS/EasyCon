@@ -325,50 +325,50 @@ public sealed class PythonBridge
         switch (member.CustomBinder)
         {
             case PythonCustomBinder.PadClickButtons:
-            {
-                IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
-                int duration = (int)ConvertValue(pyArgs[1], typeof(int));
-                PadClick(pad, keys, duration);
-                return null;
-            }
-
-            case PythonCustomBinder.PadPressButtons:
-            {
-                IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
-                PadPress(pad, keys);
-                return null;
-            }
-
-            case PythonCustomBinder.PadReleaseButtons:
-            {
-                IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
-                PadRelease(pad, keys);
-                return null;
-            }
-
-            case PythonCustomBinder.PadClickStick:
-            {
-                GamePadKey stick = PythonPadButtons.DecodeStick(PythonPortCatalog.ReadPadMask(pyArgs[0]));
-                byte x = (byte)ConvertValue(pyArgs[1], typeof(byte));
-                byte y = (byte)ConvertValue(pyArgs[2], typeof(byte));
-                int duration = (int)ConvertValue(pyArgs[3], typeof(int));
-                if (duration < 0)
                 {
-                    throw new PythonBridgeArgumentException($"按键持续时间不能为负：{duration}");
+                    IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
+                    int duration = (int)ConvertValue(pyArgs[1], typeof(int));
+                    PadClick(pad, keys, duration);
+                    return null;
                 }
 
-                pad.ClickStick(stick, x, y, duration, _token);
-                return null;
-            }
+            case PythonCustomBinder.PadPressButtons:
+                {
+                    IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
+                    PadPress(pad, keys);
+                    return null;
+                }
+
+            case PythonCustomBinder.PadReleaseButtons:
+                {
+                    IReadOnlyList<GamePadKey> keys = PythonPadButtons.DecodeButtons(PythonPortCatalog.ReadPadMask(pyArgs[0]));
+                    PadRelease(pad, keys);
+                    return null;
+                }
+
+            case PythonCustomBinder.PadClickStick:
+                {
+                    GamePadKey stick = PythonPadButtons.DecodeStick(PythonPortCatalog.ReadPadMask(pyArgs[0]));
+                    byte x = (byte)ConvertValue(pyArgs[1], typeof(byte));
+                    byte y = (byte)ConvertValue(pyArgs[2], typeof(byte));
+                    int duration = (int)ConvertValue(pyArgs[3], typeof(int));
+                    if (duration < 0)
+                    {
+                        throw new PythonBridgeArgumentException($"按键持续时间不能为负：{duration}");
+                    }
+
+                    pad.ClickStick(stick, x, y, duration, _token);
+                    return null;
+                }
 
             case PythonCustomBinder.PadSetStick:
-            {
-                GamePadKey stick = PythonPadButtons.DecodeStick(PythonPortCatalog.ReadPadMask(pyArgs[0]));
-                byte x = (byte)ConvertValue(pyArgs[1], typeof(byte));
-                byte y = (byte)ConvertValue(pyArgs[2], typeof(byte));
-                pad.SetStick(stick, x, y);
-                return null;
-            }
+                {
+                    GamePadKey stick = PythonPadButtons.DecodeStick(PythonPortCatalog.ReadPadMask(pyArgs[0]));
+                    byte x = (byte)ConvertValue(pyArgs[1], typeof(byte));
+                    byte y = (byte)ConvertValue(pyArgs[2], typeof(byte));
+                    pad.SetStick(stick, x, y);
+                    return null;
+                }
 
             default:
                 throw new InvalidOperationException($"未知的 pad 绑定器 {member.CustomBinder}");

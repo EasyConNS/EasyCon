@@ -58,7 +58,7 @@ public sealed class ScriptRunService
     public ScriptRunService(IControllerSession controller, FrameHub frames, ILogService log,
         IAlertService? alert, IAudioCaptureSource? audio, Func<string?> autoConnectMcu,
         LegacyCompatibilityProfile compatibility = LegacyCompatibilityProfile.LegacyGui,
-        bool highResolutionTiming = false, string? ocrProfilePath = null, Func<bool>? isMockMcu = null)
+        string? ocrProfilePath = null, Func<bool>? isMockMcu = null)
     {
         _controller = controller;
         _frames = frames;
@@ -68,15 +68,11 @@ public sealed class ScriptRunService
         _autoConnectMcu = autoConnectMcu;
         _isMockMcu = isMockMcu;
         _compatibility = compatibility;
-        HighResolutionTiming = highResolutionTiming;
         OcrProfilePath = ocrProfilePath;
         _runs = new HostRunCoordinator(controller, frames);
     }
 
-    /// <summary>低 CPU/高分辨率按键时序（运行前/中由选项写入）。</summary>
-    public bool HighResolutionTiming { get; set; }
-
-    /// <summary>Maa OCR 参数映射 JSON；为空则用环境变量 EASYCON_MAA_OCR_PROFILE。</summary>
+    /// <summary>Maa OCR 参数映射 JSON；为空则用默认 OCR 引擎（Tesseract）。</summary>
     public string? OcrProfilePath { get; set; }
 
     /// <summary>Python 脚本运行选项（仅影响 <c>.py</c> 脚本；默认 DrainTimers=true、autoexec 关闭）。</summary>
@@ -225,8 +221,7 @@ public sealed class ScriptRunService
             if (requiredLabels.Count != 0)
             {
                 string project = labelRoot ?? AppPaths.DataDir;
-                string? ocrPath = string.IsNullOrWhiteSpace(OcrProfilePath)
-                    ? Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE") : OcrProfilePath;
+                string? ocrPath = OcrProfilePath;
                 LabelConversionResult conversion = MaaLabelConverter.Build(labels, MaaLabelConverter.CacheRoot(project), _compatibility,
                     ocrProfile: string.IsNullOrWhiteSpace(ocrPath) ? null : MaaOcrProfile.Load(ocrPath));
                 foreach (LabelDiagnostic diagnostic in conversion.Report.Diagnostics)
@@ -275,7 +270,7 @@ public sealed class ScriptRunService
                     PadInput = hasKeyAction
                         ? mock
                             ? new PadInputAdapter(new MockPad())
-                            : scope.CreatePad(HighResolutionTiming ? DelayType.HighResolution : DelayType.LowCPU)
+                            : scope.CreatePad(DelayType.HighResolution)
                         : null,
                     Console = new ConsoleIoAdapter(_log, _alert),
                     Frame = frameDelegate,
@@ -382,7 +377,7 @@ public sealed class ScriptRunService
                 PadInput = mock
                     ? new PadInputAdapter(new MockPad())
                     : _controller.InputConnected
-                        ? scope.CreatePad(HighResolutionTiming ? DelayType.HighResolution : DelayType.LowCPU)
+                        ? scope.CreatePad(DelayType.HighResolution)
                         : null,
                 Console = new ConsoleIoAdapter(_log, _alert),
                 Frame = captureReady ? frameDelegate : null,

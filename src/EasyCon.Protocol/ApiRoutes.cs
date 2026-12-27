@@ -47,6 +47,7 @@ public static class ApiErrorCodes
     public const string CaptureBusy = "capture-busy";
     public const string CaptureNotFound = "capture-not-found";
     public const string Unsupported = "unsupported";
+    public const string Unauthorized = "unauthorized";
     public const string Internal = "internal";
 }
 

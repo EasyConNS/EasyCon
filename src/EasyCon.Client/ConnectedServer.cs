@@ -16,6 +16,7 @@ namespace EasyCon.Client;
 public sealed class ConnectedServer : IServerClient
 {
     private readonly ServerConnectionOptions _options;
+    private readonly string _token;
     private readonly HttpClient _api;
     private readonly HttpClient _stream;
     private readonly CancellationTokenSource _disposeCts = new();
@@ -34,8 +35,11 @@ public sealed class ConnectedServer : IServerClient
     public ConnectedServer(ServerConnectionOptions options)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        _token = options.Token ?? ApiAuth.DefaultToken;
         _api = new HttpClient { BaseAddress = options.BaseUri, Timeout = TimeSpan.FromSeconds(30) };
         _stream = new HttpClient { BaseAddress = options.BaseUri, Timeout = Timeout.InfiniteTimeSpan };
+        ApplyAuthorization(_api);
+        ApplyAuthorization(_stream);
         Snapshots = new SnapshotClient(this);
         Devices = new DeviceClient(this);
         Capture = new CaptureClient(this);
@@ -182,6 +186,19 @@ public sealed class ConnectedServer : IServerClient
         {
             return null;
         }
+    }
+
+    /// <summary>所有出站 HTTP 请求统一带鉴权头；默认头随每次请求发送，SSE 长连接复用连接也不会漏带。</summary>
+    private void ApplyAuthorization(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(ApiAuth.Scheme, _token);
+    }
+
+    /// <summary>建立带鉴权头的 WebSocket 连接：ClientWebSocket 不继承 HttpClient 默认头，必须显式设置请求头。</summary>
+    public async Task ConnectWebSocketAsync(ClientWebSocket socket, Uri uri, CancellationToken ct = default)
+    {
+        socket.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
+        await socket.ConnectAsync(uri, ct).ConfigureAwait(false);
     }
 
     private CancellationTokenSource LinkLifecycle(CancellationToken ct)
@@ -494,7 +511,7 @@ public sealed class ConnectedServer : IServerClient
     {
         using CancellationTokenSource linked = LinkLifecycle(ct);
         using ClientWebSocket socket = new();
-        await socket.ConnectAsync(ResolveWebSocketUri(ApiRoutes.CaptureStream), linked.Token).ConfigureAwait(false);
+        await ConnectWebSocketAsync(socket, ResolveWebSocketUri(ApiRoutes.CaptureStream), linked.Token).ConfigureAwait(false);
         byte[] buffer = new byte[RawFrameCodec.HeaderSize + 1920 * 1080 * 4];
         while (!linked.Token.IsCancellationRequested && socket.State == WebSocketState.Open)
         {

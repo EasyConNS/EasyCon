@@ -76,8 +76,7 @@ public sealed class RecognitionService : IDisposable
         string content = request.LabelJson;
         LegacyLabelSource source = new(label.name, Path.Combine(AppPaths.DataDir, "preview.IL"), content,
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))), 0);
-        string? ocrPath = string.IsNullOrWhiteSpace(_ocrProfilePath())
-            ? Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE") : _ocrProfilePath();
+        string? ocrPath = _ocrProfilePath();
         LabelGeneration generation = MaaLabelConverter.Build(new([source], [], 1),
             MaaLabelConverter.CacheRoot(Path.Combine(AppPaths.DataDir, "preview")), LegacyCompatibilityProfile.LegacyGui,
             ocrProfile: string.IsNullOrWhiteSpace(ocrPath) ? null : MaaOcrProfile.Load(ocrPath)).Generation!;

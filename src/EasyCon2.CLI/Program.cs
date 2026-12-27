@@ -194,7 +194,7 @@ runScriptCommand.SetAction(async (parseResult, cancellationToken) =>
     IReadOnlyList<string> requiredLabels = ScriptHardwareRequirements.ReferencedLabels(session.Info);
     if (requiredLabels.Count != 0)
     {
-        string? ocrPath = parseResult.GetValue(ocrProfileOption) ?? Environment.GetEnvironmentVariable("EASYCON_MAA_OCR_PROFILE");
+        string? ocrPath = parseResult.GetValue(ocrProfileOption);
         LabelConversionResult conversion = MaaLabelConverter.Build(labels, MaaLabelConverter.CacheRoot(scriptBasePath), compatibility,
             ocrProfile: string.IsNullOrWhiteSpace(ocrPath) ? null : MaaOcrProfile.Load(ocrPath));
         foreach (LabelDiagnostic diagnostic in conversion.Report.Diagnostics)

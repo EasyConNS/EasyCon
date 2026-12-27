@@ -116,15 +116,15 @@
 - 返回 `202 {runId, state:"running"}`；生命周期 `idle` → `running` → `idle`，带 `stopRequested` 与 `lastResult`（`HostRunCoordinator` 字段：BusinessStatus/ErrorCode/Elapsed/CleanupStatus/DiagnosticPath 等，报告仍落 `run-reports/run-*.json`，保留 128）。
 - 停止：`POST /api/v1/runs/{runId}/stop` 幂等；取消 CTS，编译后检查取消；UI 以 SSE `state` 变 `idle` 视为结束。
 - 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
-- 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项/环境变量。
+- 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项（`serve --ocr-profile` 或 `PATCH /api/v1/options`）。
 - server 重启会丢掉进行中的运行（进程内 CTS 不可恢复）；重启后状态空闲、设备断开，历史以 run-report 为准。
 - **UI 断连/关闭不停止运行**；需要停止时由客户端显式调用 stop。
 
 ## 4. 通信规范
 
-**传输**：HTTP/1.1，默认 `http://127.0.0.1:19391`，前缀 `/api/v1`；MCP 同端口 `/mcp`。JSON camelCase、UTF-8；时间 ISO-8601 UTC；id 为不透明字符串（runId 用 GUID N 风格）。
+**传输**：HTTP/1.1，默认 `http://127.0.0.1:19391`（端口由既有 CLI 参数 `serve --port` 决定，默认写死 19391，不读环境变量），前缀 `/api/v1`；MCP 同端口 `/mcp`。JSON camelCase、UTF-8；时间 ISO-8601 UTC；id 为不透明字符串（runId 用 GUID N 风格）。
 
-**安全（v1）**：只绑定 loopback；拒绝非 loopback `Host` 头；重构/非 loopback 监听需 token+TLS 后再开（与现有 Flow/MCP loopback 无鉴权约定一致）。
+**安全（v1）**：只绑定 loopback；拒绝非 loopback `Host` 头；`/api/v1` 全部接口（含 SSE 与 WebSocket 握手）统一要求请求头 `Authorization: Bearer <token>`，缺失或 token 不匹配返回 `401`（错误码 `unauthorized`），校验点在请求进入路由之前（`src/EasyCon.Server/ApiHost.cs`:128-136）。token 当前是固定值 `easycon-token-test`（`src/EasyCon.Protocol/ApiAuth.cs`:19，写死在代码里、不读环境变量），属临时方案，鉴权模型后续再研究；`/mcp` 与 API 同端口，本轮不校验。
 
 **错误信封**：
 
@@ -132,7 +132,7 @@
 { "error": { "code": "run-busy", "message": "脚本已在运行中", "details": { "currentRunId": "…" } } }
 ```
 
-状态码：400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
+状态码：401 未鉴权（`unauthorized`）；400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
 
 ### 4.1 端点（v1）
 
@@ -155,8 +155,8 @@
 | `GET /api/v1/runs/current` | 当前运行简要 | 与快照 `script` 相同 |
 | `GET /api/v1/runs/{runId}` | 运行记录 | `RunRecordDto`；未知 404 |
 | `GET /api/v1/runs?limit=20` | 最近运行 | `{runs:[…]}`（内存记录 + 落盘 report） |
-| `GET /api/v1/options` | 服务端运行选项 | `{highResolutionTiming, ocrProfile}`（来自 server 持久化/Snapshot） |
-| `PATCH /api/v1/options` | 修改服务端运行选项 | `{highResolutionTiming?, ocrProfile?}`；未知字段 400；服务端持久化 |
+| `GET /api/v1/options` | 服务端运行选项 | `{ocrProfile}`（来自 server 持久化/Snapshot） |
+| `PATCH /api/v1/options` | 修改服务端运行选项 | `{ocrProfile?}`；未知字段 400；服务端持久化 |
 | `GET /api/v1/alerts/config` | 读取告警配置 | `AlertConfigDto`（`schema_version`/`timeout`/`alerts:[AlertChannelDto]`）；敏感字段不回传明文 |
 | `PUT /api/v1/alerts/config` | 保存告警配置 | 整体替换并写入 server `alert.json`，重建 `AlertDispatcher`；校验失败 400 |
 | `POST /api/v1/alerts/test` | 测试发送 | `AlertTestRequest` → `AlertTestResultDto`（逐通道结果摘要，不泄露密钥）；可带 `channelConfig` 草稿配置测试单通道而不落盘 |
@@ -198,7 +198,7 @@
       "cleanup": "NotRequired", "diagnosticPath": null
     }
   },
-  "options": { "highResolutionTiming": false, "ocrProfile": null }
+  "options": { "ocrProfile": null }
 }
 ```
 
@@ -272,7 +272,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 
 | 配置 | 所有者 | 位置/接口 |
 |---|---|---|
-| 服务端运行选项（`highResolutionTiming`、`ocrProfile`） | server | `GET/PATCH /api/v1/options`；server 持久化并在启动时恢复 |
+| 服务端运行选项（`ocrProfile`） | server | `GET/PATCH /api/v1/options`；server 持久化并在启动时恢复 |
 | 告警配置 `alert.json`（QQ/Webhook 通道） | server | `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`；server 保存并驱动 `AlertDispatcher` 分发，UI 只编辑/展示 |
 | `models.json`、`mcp.json`、`keymapping.json`、UI 偏好（`config.json`） | UI（本地配置） | `EasyCon.Configuration` 读写用户配置目录；不随 server 迁移 |
 | 运行报告 `run-reports/`、运行日志 | server | server 独占写入 |
@@ -287,7 +287,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - `CaptureSession` 把归一化结果写入快照 `capture.normalization`；`/capture/stream` 输出的 `RawCaptureFrame` 已按服务端归一化 BGR8 排列。
 - `ezcon run` 保持独立本地运行（不要求 server）；`ezcon --mcp` stdio 不受影响。
 - `McpServerHost` 新增同端口 HTTP 处理入口（stateless `StreamableHttpServerTransport`），由 `ApiHost` 在 `/mcp` 调用；server 侧 MCP 工具：`run_script`、`stop_script`、`get_device_status`、`get_logs`、`get_frame`、`atomicruntime` 等（通过 server 端口实现）。GUI 不再监听 19390。
-- 自动拉起：UI 查找同级 `ezcon`（或 `EASYCON_SERVER_EXE` / PATH），以 `serve --port N --parent-pid <UI pid>` 启动；UI 退出时 `shutdown` 并等待；`--parent-pid` 监测父进程消失后自动退出，避免孤儿进程。已存在健康 server 时直接附着（不拥有）。
+- 自动拉起：UI 查找同级 `ezcon`（或 PATH），以 `serve --port N --parent-pid <UI pid>` 启动；UI 退出时 `shutdown` 并等待；`--parent-pid` 监测父进程消失后自动退出，避免孤儿进程。已存在健康 server 时直接附着（不拥有）。
 
 ## 6. 前台 UI 改造
 
@@ -311,7 +311,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 | 运行/停止、日志、运行状态 | ✅ server | — |
 | MCU 连接/断开/自动连接/状态、采集连接/断开/状态 | ✅ server | — |
 | 按键输入（键盘/手柄/VPad/画板） | ✅ pad 会话（Client `PadSessionHandle`） | — |
-| 运行选项（HighResolutionTiming、OCR profile） | ✅ `GET/PATCH /options`（server 持久化） | — |
+| 运行选项（OCR profile） | ✅ `GET/PATCH /options`（server 持久化） | — |
 | 图像识别（标签模板匹配/OCR/区域裁剪） | ✅ `/api/v1/recognize`（纯远程，无本地回退） | — |
 | 远程运行/停止、版本查询、Flash 固件、Reset、UnPair、ESP 配置、录制 | ✅ 经 `/devices/mcu/command`（兼容） | 阶段 2 拆专用端点/二进制 body |
 | 音频采集、AudioLabels | ✅ `EasyCon.Audio`（UI 本地音频 UI + server 音频采集端口） | 阶段 2 扩展远端音频 |

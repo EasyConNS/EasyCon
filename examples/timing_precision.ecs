@@ -1,0 +1,49 @@
+# 计时精度自检：WAIT / 按键保持时长的时间窗（毫秒）
+#
+# 桌面端的等待按单调时钟的截止时刻实现：内部按 10ms 粒度推进，尾巴补齐，
+# 所以用户侧可以写任意毫秒值（这里取 10/15/50/100/200，含不是 10 倍数的 15）。
+# 按键保持时长用两次 ≥50ms 的按键（A 50 / A 100）：两次时间窗相减即抵消"按下/释放"的
+# 设备 I/O 开销，剩下的差值就是纯保持时长。
+# 用法：GUI 里直接运行本脚本，或用 CLI 运行。
+
+$d1 = TIME()
+WAIT 10
+$d2 = TIME()
+$w10 = $d2 - $d1
+PRINT "wait_10=" & $w10
+
+$d3 = TIME()
+WAIT 15
+$d4 = TIME()
+$w15 = $d4 - $d3
+PRINT "wait_15=" & $w15
+
+$d7 = TIME()
+WAIT 50
+$d8 = TIME()
+$w50 = $d8 - $d7
+PRINT "wait_50=" & $w50
+
+$d9 = TIME()
+WAIT 100
+$d10 = TIME()
+$w100 = $d10 - $d9
+PRINT "wait_100=" & $w100
+
+$d11 = TIME()
+WAIT 200
+$d12 = TIME()
+$w200 = $d12 - $d11
+PRINT "wait_200=" & $w200
+
+$k1 = TIME()
+A 50
+$k2 = TIME()
+$wKey50 = $k2 - $k1
+PRINT "key_50=" & $wKey50
+
+$k3 = TIME()
+A 100
+$k4 = TIME()
+$wKey100 = $k4 - $k3
+PRINT "key_100=" & $wKey100

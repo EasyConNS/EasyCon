@@ -1,65 +1,131 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
+/// <summary>
+/// 跨平台毫秒级精确等待原语（全局命名空间，供 Core / 脚本宿主共用）。
+///
+/// 语义：以单调时钟（<see cref="Stopwatch"/>）的截止时刻为准，而不是"睡够了就算"。
+/// 粗粒度部分按 10ms 为内部推进粒度交给平台睡眠（Windows: timeBeginPeriod(1)+Sleep；macOS/Linux: nanosleep），
+/// 末尾不足一步的尾巴与预算内的余量用短自旋收敛：平台睡眠提前收口（预算大于平台睡眠的典型超调），
+/// 因此任意毫秒值（含小于 10ms 的值）都能按声明时长执行，误差落在亚毫秒级，
+/// 同时自旋预算有上限，长时间等待不会把 CPU 烧满。
+/// </summary>
 public sealed class CustomDelay
 {
-    private static int CurrTimestamp => (int)(DateTime.Now.Ticks / 10_000);
+    /// <summary>尾部自旋预算下限（毫秒）。</summary>
+    private const double MinSpinBudgetMs = 1.0;
 
+    /// <summary>尾部自旋预算上限（毫秒）：预算再大也没有意义，反而空转。</summary>
+    private const double MaxSpinBudgetMs = 8.0;
+
+    /// <summary>
+    /// 粗睡步长（毫秒）：实现内部按 10ms 为最小分割粒度推进，
+    /// 用户侧可以写任意毫秒值，剩余不足一步的尾巴由尾部自旋补齐（不取整、不丢弃）。
+    /// </summary>
+    private const int MaxCoarseSleepMs = 10;
+
+    /// <summary>自旋多少次后主动让出一次 CPU，避免独占影响同进程其他线程。</summary>
+    private const int SpinYieldInterval = 256;
+
+    /// <summary>首次使用时的校准睡眠时长（毫秒）。</summary>
+    private const int CalibrationSleepMs = 2;
+
+    /// <summary>平台睡眠超调估计（毫秒，指数滑动平均）：用于动态决定尾部自旋预算。</summary>
+    private static double _sleepOvershootMs;
+
+    /// <summary>
+    /// 首次使用时的校准：平台睡眠路径（JIT、P/Invoke 绑定、系统计时器）有一次性的额外开销，
+    /// 先做一次短校准睡眠把这份开销吸收在这里，否则进程内第一个等待会明显超时。
+    /// </summary>
+    static CustomDelay()
+    {
+        CoarseSleep(CalibrationSleepMs, out double overshootMs);
+        ObserveOvershoot(overshootMs);
+    }
+
+    /// <summary>尾部自旋预算（毫秒）：覆盖平台睡眠的典型超调，收口时不再晚于截止时刻。</summary>
+    private static double SpinBudgetMs
+        => Math.Min(MaxSpinBudgetMs, Math.Max(MinSpinBudgetMs, _sleepOvershootMs + 1.5));
+
+    /// <summary>精确等待：至少等待 <paramref name="millisecondsTimeout"/> 毫秒（单调时钟判定）。</summary>
     public static void Delay(int millisecondsTimeout, CancellationToken token)
+        => WaitUntil(DeadlineFromNow(millisecondsTimeout), token, spinTail: true);
+
+    /// <summary>跨平台精确毫秒级延迟（误差通常 &lt; 1ms）。</summary>
+    public static void AISleep(int milliseconds)
+        => WaitUntil(DeadlineFromNow(milliseconds), CancellationToken.None, spinTail: false);
+
+    /// <summary>
+    /// 等待到指定的单调时钟截止时刻（<see cref="Stopwatch"/> 时间戳）。
+    /// </summary>
+    /// <param name="deadlineTicks">截止时刻（Stopwatch.GetTimestamp 口径）。</param>
+    /// <param name="token">取消令牌：取消时立即抛出 <see cref="OperationCanceledException"/>。</param>
+    /// <param name="spinTail">true = 尾部自旋（精确收口）；false = 尾部让出（低 CPU）。</param>
+    public static void WaitUntil(long deadlineTicks, CancellationToken token, bool spinTail = true)
     {
         token.ThrowIfCancellationRequested();
-        var curtime = CurrTimestamp;
-        if (millisecondsTimeout >= 40) Task.Delay(millisecondsTimeout - 20, token).Wait(token);
-        while (!token.IsCancellationRequested)
+        int spins = 0;
+        while (true)
         {
-            if (CurrTimestamp - curtime >= millisecondsTimeout) break;
-            Thread.Yield();
-        }
-    }
-    /// <summary>
-    /// 跨平台精确毫秒级延迟（误差通常 < 2ms）
-    /// </summary>
-    /// <param name="milliseconds">要延迟的毫秒数</param>
-    public static void AISleep(int milliseconds)
-    {
-        if (milliseconds <= 0) return;
-
-        var sw = Stopwatch.StartNew();
-        long targetTicks = (long)(milliseconds * (double)Stopwatch.Frequency / 1000.0);
-        long remainingTicks = targetTicks;
-
-        // 如果剩余时间 > 5ms，先使用平台特定高精度睡眠
-        if (remainingTicks > Stopwatch.Frequency / 200) // 5ms
-        {
-            // 预留 2-3ms 给最后自旋
-            double remainingMilliseconds = remainingTicks * 1000.0 / Stopwatch.Frequency;
-            int sleepMs = Math.Max(1, (int)(remainingMilliseconds - 3));
-
-            // 调用平台特定的高精度睡眠
-            HighResolutionSleep(sleepMs);
-
-            // 重新计算剩余时间
-            remainingTicks = targetTicks - sw.ElapsedTicks;
-        }
-
-        // 最后自旋微调（精度关键阶段）
-        while (remainingTicks > 0)
-        {
-            if (remainingTicks <= Stopwatch.Frequency / 5000) // 剩余 < 0.2ms，极短自旋
+            long remaining = deadlineTicks - Stopwatch.GetTimestamp();
+            if (remaining <= 0) return;
+            double remainingMs = remaining * 1000.0 / Stopwatch.Frequency;
+            double budget = SpinBudgetMs;
+            if (remainingMs > budget + 1.0)
             {
-                Thread.SpinWait(1);
+                int sleepMs = (int)Math.Floor(remainingMs - budget);
+                if (sleepMs > MaxCoarseSleepMs) sleepMs = MaxCoarseSleepMs;
+                CoarseSleep(sleepMs, out double overshootMs);
+                ObserveOvershoot(overshootMs);
+                continue;
+            }
+            if (spinTail)
+            {
+                Thread.SpinWait(32);
+                if (++spins % SpinYieldInterval == 0) Thread.Yield();
             }
             else
             {
-                Thread.Yield(); // 主动让出CPU，但保持就绪状态
+                Thread.Yield();
             }
-            remainingTicks = targetTicks - sw.ElapsedTicks;
         }
     }
+
     /// <summary>
-    /// 平台特定的高精度睡眠实现
+    /// 预热：触发一次性校准睡眠。
+    /// 校准必须在计时窗口开始之前完成，否则首个等待会被冷启动开销拖慢。
     /// </summary>
-    private static void HighResolutionSleep(int milliseconds)
+    public static void WarmUp()
+    {
+    }
+
+    /// <summary>从当前时刻起 deadline 毫秒后的单调时钟截止时刻。</summary>
+    public static long DeadlineFromNow(int milliseconds)
+    {
+        if (milliseconds <= 0) return Stopwatch.GetTimestamp();
+        return Stopwatch.GetTimestamp() + (long)Math.Round(milliseconds * (double)Stopwatch.Frequency / 1000.0);
+    }
+
+    /// <summary>平台睡眠，并回报本次睡眠的超调量（实际时长 - 请求时长，毫秒）。</summary>
+    private static void CoarseSleep(int milliseconds, out double overshootMs)
+    {
+        long start = Stopwatch.GetTimestamp();
+        PlatformSleep(milliseconds);
+        long elapsed = Stopwatch.GetTimestamp() - start;
+        overshootMs = elapsed * 1000.0 / Stopwatch.Frequency - milliseconds;
+    }
+
+    /// <summary>滑动更新睡眠超调估计（只统计超调，欠调交给尾部自旋收敛）。</summary>
+    private static void ObserveOvershoot(double overshootMs)
+    {
+        if (overshootMs <= 0) return;
+        _sleepOvershootMs = _sleepOvershootMs <= 0
+            ? overshootMs
+            : 0.7 * _sleepOvershootMs + 0.3 * overshootMs;
+    }
+
+    /// <summary>平台特定的睡眠实现。</summary>
+    private static void PlatformSleep(int milliseconds)
     {
         if (milliseconds <= 0) return;
 
@@ -82,6 +148,10 @@ public sealed class CustomDelay
             // Linux/macOS: 使用 nanosleep 实现微秒级精度
             Nanosleep(milliseconds * 1_000_000L);
         }
+        else
+        {
+            Thread.Sleep(milliseconds);
+        }
     }
 
     [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
@@ -102,24 +172,12 @@ public sealed class CustomDelay
         };
         var rem = new Timespec();
 
-        // nanosleep 可能被信号中断，需要循环处理
-        while (nanosleep(req.tv_sec, req.tv_nsec))
+        // nanosleep 可能被信号中断，用剩余时间继续睡
+        while (Nanosleep(ref req, ref rem) != 0)
         {
+            if (rem.tv_sec == 0 && rem.tv_nsec == 0) break;
             req = rem;
         }
-    }
-
-    private static bool nanosleep(long sec, long nsec)
-    {
-        var req = new Timespec { tv_sec = sec, tv_nsec = nsec };
-        var rem = new Timespec();
-        int result = Nanosleep(ref req, ref rem);
-
-        if (result == 0) return false; // 成功完成
-
-        // 被信号中断，继续睡眠剩余时间
-        req = rem;
-        return true;
     }
 
     [StructLayout(LayoutKind.Sequential)]

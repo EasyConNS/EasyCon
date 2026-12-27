@@ -11,9 +11,10 @@ public sealed class GamePadAdapter : ICGamePad
     private readonly IPadInput _pad;
     public DelayType DelayMethod { get; }
 
-    public GamePadAdapter(IControllerSession session, bool highResolution = false, ControllerRunLease? run = null)
+    public GamePadAdapter(IControllerSession session, ControllerRunLease? run = null)
     {
-        DelayMethod = highResolution ? DelayType.HighResolution : DelayType.LowCPU;
+        // 脚本运行的按键节奏统一走精确等待（DelayType.HighResolution）。
+        DelayMethod = DelayType.HighResolution;
         _pad = session.CreatePad(DelayMethod, run);
     }
 

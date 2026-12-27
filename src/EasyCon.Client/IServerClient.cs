@@ -1,6 +1,7 @@
 #nullable enable
 
 using EasyCon.Protocol;
+using System.Net.WebSockets;
 
 namespace EasyCon.Client;
 
@@ -39,6 +40,7 @@ public interface IServerClient : IAsyncDisposable
     Task<HealthResponse> GetHealthAsync(CancellationToken ct = default);
     Task<ServerSnapshotDto> GetSnapshotAsync(CancellationToken ct = default);
     Uri ResolveWebSocketUri(string wsUrl);
+    Task ConnectWebSocketAsync(ClientWebSocket socket, Uri uri, CancellationToken ct = default);
     Task ShutdownAsync();
 }
 

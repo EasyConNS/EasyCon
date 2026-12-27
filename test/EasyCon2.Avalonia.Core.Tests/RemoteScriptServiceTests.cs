@@ -22,7 +22,7 @@ public class RemoteScriptServiceTests
 
     private sealed class FakeOptionsClient : IServerOptionsClient
     {
-        public ServerOptionsDto Options { get; set; } = new(false, null);
+        public ServerOptionsDto Options { get; set; } = new(null);
         public int GetCalls;
         public int PatchCalls;
         public List<OptionsPatch> Patches { get; } = [];
@@ -37,9 +37,7 @@ public class RemoteScriptServiceTests
         {
             Interlocked.Increment(ref PatchCalls);
             Patches.Add(patch);
-            Options = new ServerOptionsDto(
-                patch.HighResolutionTiming ?? Options.HighResolutionTiming,
-                patch.OcrProfile ?? Options.OcrProfile);
+            Options = new ServerOptionsDto(patch.OcrProfile ?? Options.OcrProfile);
             return Task.FromResult(Options);
         }
     }
@@ -76,6 +74,7 @@ public class RemoteScriptServiceTests
         public Task<HealthResponse> GetHealthAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ServerSnapshotDto> GetSnapshotAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Uri ResolveWebSocketUri(string wsUrl) => throw new NotSupportedException();
+        public Task ConnectWebSocketAsync(System.Net.WebSockets.ClientWebSocket socket, Uri uri, CancellationToken ct = default) => throw new NotSupportedException();
         public Task ShutdownAsync() => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
@@ -92,117 +91,41 @@ public class RemoteScriptServiceTests
         }
     }
 
-    private static ServerSnapshotDto Snapshot(bool highResolutionTiming) => new(
+    private static ServerSnapshotDto Snapshot() => new(
         new ServerInfoDto("id", "1.0.0", 1, DateTimeOffset.UtcNow),
         new McuStateDto(false, null, null, null, null, true, 0, null),
         new CaptureStateDto(false, null, null, null, 1920, 1080, 0, null, null),
         new PadStateDto(false, null, 0),
         new ScriptStateDto("idle", null, null, null, false, null),
-        new ServerOptionsDto(highResolutionTiming, null));
-
-    private static void WaitUntil(Func<bool> condition, string message, int timeoutMs = 3000)
-    {
-        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
-        while (DateTime.UtcNow < deadline)
-        {
-            if (condition())
-                return;
-            Thread.Sleep(10);
-        }
-        Assert.That(condition(), Is.True, message);
-    }
+        new ServerOptionsDto(null));
 
     [Test]
-    public async Task Constructor_UsesSnapshotOptions_WithoutGetOrPatch()
+    public void Constructor_DoesNotReadOrPatchServerOptions()
     {
+        // UI 侧不读取也不回写服务端运行选项
         FakeServerClient server = new();
         server.SetState(ServerConnectionState.Connected);
-        server.SetSnapshot(Snapshot(highResolutionTiming: true));
+        server.SetSnapshot(Snapshot());
 
         using RemoteScriptService service = new(server, new FakeLogService());
-        await service.WaitForPendingOptionsAsync();
 
         Assert.Multiple(() =>
         {
-            Assert.That(service.HighResolutionTiming, Is.True);
             Assert.That(server.FakeOptions.GetCalls, Is.EqualTo(0));
             Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(0));
         });
     }
 
     [Test]
-    public void Constructor_ConnectedWithoutSnapshot_LoadsOptionsViaGet_WithoutPatching()
+    public void SnapshotUpdate_DoesNotPatchServerOptions()
     {
         FakeServerClient server = new();
         server.SetState(ServerConnectionState.Connected);
-        server.FakeOptions.Options = new ServerOptionsDto(HighResolutionTiming: true, OcrProfile: null);
-
+        server.SetSnapshot(Snapshot());
         using RemoteScriptService service = new(server, new FakeLogService());
 
-        WaitUntil(() => server.FakeOptions.GetCalls > 0 && service.HighResolutionTiming,
-            "连接后应通过 GET /options 初始化选项");
+        server.SetSnapshot(Snapshot());
+
         Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(0));
-    }
-
-    [Test]
-    public void StateChangedToConnected_LoadsOptionsWithoutPatching()
-    {
-        FakeServerClient server = new();
-        using RemoteScriptService service = new(server, new FakeLogService());
-        server.FakeOptions.Options = new ServerOptionsDto(HighResolutionTiming: true, OcrProfile: null);
-
-        server.SetState(ServerConnectionState.Connected);
-
-        WaitUntil(() => server.FakeOptions.GetCalls > 0 && service.HighResolutionTiming,
-            "状态切到 Connected 后应读取服务端选项");
-        Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(0));
-    }
-
-    [Test]
-    public async Task ExplicitSetterChange_PatchesOptions_AndSameValueDoesNot()
-    {
-        FakeServerClient server = new();
-        server.SetState(ServerConnectionState.Connected);
-        server.SetSnapshot(Snapshot(highResolutionTiming: false));
-        using RemoteScriptService service = new(server, new FakeLogService());
-
-        service.HighResolutionTiming = true;
-        await service.WaitForPendingOptionsAsync();
-        Assert.Multiple(() =>
-        {
-            Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(1), "显式修改应 PATCH /options");
-            Assert.That(server.FakeOptions.Patches[0].HighResolutionTiming, Is.True);
-            Assert.That(server.FakeOptions.Patches[0].OcrProfile, Is.Null);
-        });
-
-        service.HighResolutionTiming = true;
-        await service.WaitForPendingOptionsAsync();
-        Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(1), "值未变化不应重复 PATCH");
-
-        service.HighResolutionTiming = false;
-        await service.WaitForPendingOptionsAsync();
-        Assert.Multiple(() =>
-        {
-            Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(2), "再次修改应再次 PATCH");
-            Assert.That(server.FakeOptions.Patches[1].HighResolutionTiming, Is.False);
-        });
-    }
-
-    [Test]
-    public async Task SnapshotOptionUpdate_DoesNotPatchOptions()
-    {
-        FakeServerClient server = new();
-        server.SetState(ServerConnectionState.Connected);
-        server.SetSnapshot(Snapshot(highResolutionTiming: false));
-        using RemoteScriptService service = new(server, new FakeLogService());
-
-        server.SetSnapshot(Snapshot(highResolutionTiming: true));
-        await service.WaitForPendingOptionsAsync();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(service.HighResolutionTiming, Is.True);
-            Assert.That(server.FakeOptions.PatchCalls, Is.EqualTo(0));
-        });
     }
 }

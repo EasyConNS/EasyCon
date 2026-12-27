@@ -31,23 +31,30 @@ public static class ServeCommand
         };
         var ocrOption = new Option<string?>("--ocr-profile")
         {
-            Description = "OCR 配置档（等同于环境变量 EASYCON_MAA_OCR_PROFILE）",
+            Description = "OCR 配置档（Maa OCR 参数映射 JSON 路径）",
+        };
+        var pythonDllOption = new Option<string?>("--python-dll")
+        {
+            Description = "CPython 共享库路径（server 运行 .py 脚本时使用）",
         };
         command.Options.Add(portOption);
         command.Options.Add(mcpOption);
         command.Options.Add(parentOption);
         command.Options.Add(ocrOption);
+        command.Options.Add(pythonDllOption);
         command.SetAction((parseResult, cancellationToken) =>
             RunAsync(
                 parseResult.GetValue(portOption),
                 parseResult.GetValue(mcpOption),
                 parseResult.GetValue(parentOption),
                 parseResult.GetValue(ocrOption),
+                parseResult.GetValue(pythonDllOption),
                 cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, int? parentPid, string? ocrProfile, CancellationToken ct)
+    private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, int? parentPid, string? ocrProfile,
+        string? pythonDllPath, CancellationToken ct)
     {
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ConsoleCancelEventHandler onCancel = (_, e) =>
@@ -61,7 +68,7 @@ public static class ServeCommand
             _ = WatchParentAsync(parentPid.Value, cts);
         }
 
-        ServerRuntime runtime = new(ocrProfile);
+        ServerRuntime runtime = new(ocrProfile, pythonDllPath: pythonDllPath);
         int actualPort = port;
         try
         {
@@ -90,12 +97,14 @@ public static class ServeCommand
             Console.WriteLine("  GET  /api/v1/runs?limit=20         最近运行记录");
             Console.WriteLine("  GET  /api/v1/runs/{runId}          单次运行记录");
             Console.WriteLine("  POST /api/v1/runs/{runId}/stop     停止运行");
-            Console.WriteLine("  PATCH /api/v1/options              {highResolutionTiming, ocrProfile}");
+            Console.WriteLine("  PATCH /api/v1/options              {ocrProfile}");
             Console.WriteLine("  POST /api/v1/pad/sessions          创建手动输入会话");
             Console.WriteLine("  DELETE /api/v1/pad/sessions/{id}   结束手动输入会话");
             Console.WriteLine("  GET  /api/v1/pad/sessions/{id}/ws  手动输入 WebSocket");
             Console.WriteLine("  POST /api/v1/shutdown              优雅关闭");
             Console.WriteLine("  POST /mcp                          MCP（Streamable HTTP，与 API 同端口）");
+            Console.WriteLine("  鉴权：/api/v1 下的接口（含 SSE 与 WebSocket 握手）要求请求头 Authorization: Bearer <token>");
+            Console.WriteLine("        token 用协议内置的固定 token（ApiAuth.DefaultToken）；/mcp 本轮不校验");
             Console.WriteLine("按 Ctrl+C 退出。");
 
             try

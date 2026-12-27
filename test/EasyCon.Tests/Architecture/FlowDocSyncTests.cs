@@ -389,11 +389,11 @@ public class FlowDocSyncTests
             "docs/Flow.md §4 的历史默认端口与 ServeCommand --port 默认值不一致");
 
         string api = File.ReadAllText(Path.Combine(RepoRoot(), "frontend", "src", "easycon_flow", "api.py"));
-        Match apiMatch = Regex.Match(api, @"EC_FLOW_URL"",\s*""http://127\.0\.0\.1:(?<port>\d+)""");
-        Assert.That(apiMatch.Success, Is.True, "frontend/src/easycon_flow/api.py 里找不到 EC_FLOW_URL 的默认地址");
+        Match apiMatch = Regex.Match(api, @"DEFAULT_BASE_URL\s*=\s*""http://127\.0\.0\.1:(?<port>\d+)""");
+        Assert.That(apiMatch.Success, Is.True, "frontend/src/easycon_flow/api.py 里找不到 DEFAULT_BASE_URL 的默认地址");
         int frontendPort = int.Parse(apiMatch.Groups["port"].Value, CultureInfo.InvariantCulture);
         Assert.That(frontendPort, Is.EqualTo(documentedPort),
-            "docs/Flow.md §4 的历史默认端口与前端 EC_FLOW_URL 默认地址不一致");
+            "docs/Flow.md §4 的历史默认端口与前端 DEFAULT_BASE_URL 默认地址不一致");
 
         foreach (Match match in Regex.Matches(text, @"127\.0\.0\.1:(?<port>\d+)"))
         {
@@ -401,8 +401,8 @@ public class FlowDocSyncTests
                 $"docs/Flow.md 里出现的 127.0.0.1:{match.Groups["port"].Value} 与前端默认端口不一致");
         }
 
-        Assert.That(Section(text, "## 4. HTTP API", "### 4.1"), Does.Contain("EC_FLOW_URL"),
-            "docs/Flow.md §4 应说明前端用 EC_FLOW_URL 指定后端地址");
+        Assert.That(Section(text, "## 4. HTTP API", "### 4.1"), Does.Contain("--backend"),
+            "docs/Flow.md §4 应说明前端用 --backend 指定后端地址");
     }
 
     // ---- 暂停开发的事实（入口已停用，文档必须继续这么写） ----

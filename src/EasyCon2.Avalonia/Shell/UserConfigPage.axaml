@@ -318,17 +318,6 @@
                                       OffContent=""
                                       IsChecked="{Binding ShowFolding}"/>
                     </Grid>
-
-                    <Grid Classes="settings-row"
-                          ColumnDefinitions="*,Auto">
-                        <TextBlock Text="{loc:Translate Text.Config.HighPrecisionMode}"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center"/>
-                        <ToggleSwitch Grid.Column="1"
-                                      OnContent=""
-                                      OffContent=""
-                                      IsChecked="{Binding IsHighResolutionTimingEnabled}"/>
-                    </Grid>
                 </StackPanel>
             </Border>
 

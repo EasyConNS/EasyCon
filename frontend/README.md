@@ -28,7 +28,7 @@ uv run easycon-flow        # 打开界面（等价于 ./run.sh）
 显式指定后端：
 
 ```bash
-uv run easycon-flow --backend http://127.0.0.1:19391   # 也可用环境变量 EC_FLOW_URL
+uv run easycon-flow --backend http://127.0.0.1:19391   # 后端地址由 --backend 指定
 ./run.sh --backend http://127.0.0.1:19391              # 同一个东西的便捷包装
 ```
 

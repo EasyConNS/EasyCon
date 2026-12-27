@@ -47,7 +47,7 @@ public sealed record ScriptStateDto(
     bool StopRequested,
     ScriptLastResultDto? LastResult);
 
-public sealed record ServerOptionsDto(bool HighResolutionTiming, string? OcrProfile);
+public sealed record ServerOptionsDto(string? OcrProfile);
 
 public sealed record ServerSnapshotDto(
     ServerInfoDto Server,
@@ -172,7 +172,7 @@ public sealed record RecognizeResultDto(
     long? SourceEpoch = null,
     string? Backend = null);
 
-public sealed record OptionsPatch(bool? HighResolutionTiming, string? OcrProfile);
+public sealed record OptionsPatch(string? OcrProfile);
 
 public sealed record PadReportDto(int Button, int Hat, int Lx, int Ly, int Rx, int Ry);
 

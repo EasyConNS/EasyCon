@@ -7,18 +7,14 @@ namespace EasyCon2.Avalonia.Services;
 
 /// <summary>
 /// 前台 UI 的脚本服务：编辑器里的编译/格式化/ECX 导出仍在 UI 进程完成（<see cref="ScriptService"/>）；
-/// 运行/停止交给后台 server，运行状态与运行选项来自 server 快照/选项 API。
+/// 运行/停止交给后台 server，运行状态来自 server 快照。
 /// </summary>
 public sealed class RemoteScriptService : IScriptService, IDisposable
 {
     private readonly IServerClient _server;
     private readonly ILogService _log;
     private readonly ScriptService _compileService;
-    private readonly object _optionsGate = new();
-    private readonly object _pendingGate = new();
-    private readonly HashSet<Task> _pendingOptions = [];
     private bool _running;
-    private bool _highResolutionTiming;
 
     public RemoteScriptService(IServerClient server, ILogService logService)
     {
@@ -26,40 +22,12 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
         _log = logService;
         _compileService = new ScriptService(logService);
         _server.SnapshotChanged += OnSnapshot;
-        _server.StateChanged += OnStateChanged;
         if (_server.Snapshot is { } snapshot)
             ApplySnapshot(snapshot);
-        if (_server.IsConnected)
-        {
-            if (_server.Snapshot?.Options is { } options)
-                ApplyServerOptions(options);
-            else
-                TrackOptionsTask(Task.Run(LoadOptionsAsync));
-        }
     }
 
     public bool IsRunning => _running;
     public bool HasKeyAction => _compileService.HasKeyAction;
-
-    /// <summary>
-    /// 高分辨率时序选项。读取来自 server 快照/GET /options；
-    /// 仅当用户在 UI 显式修改时才 PATCH /options（初始化/应用本地配置不推送）。
-    /// </summary>
-    public bool HighResolutionTiming
-    {
-        get { lock (_optionsGate) return _highResolutionTiming; }
-        set
-        {
-            bool changed;
-            lock (_optionsGate)
-            {
-                changed = _highResolutionTiming != value;
-                _highResolutionTiming = value;
-            }
-            if (changed)
-                TrackOptionsTask(Task.Run(() => PatchOptionsAsync(value)));
-        }
-    }
 
     public event Action<bool> IsRunningChanged;
 
@@ -161,82 +129,10 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     private void ApplySnapshot(ServerSnapshotDto snapshot)
     {
         SetRunning(snapshot.Script.State == "running");
-        ApplyServerOptions(snapshot.Options);
-    }
-
-    private void ApplyServerOptions(ServerOptionsDto? options)
-    {
-        if (options == null) return;
-        lock (_optionsGate)
-        {
-            _highResolutionTiming = options.HighResolutionTiming;
-        }
-    }
-
-    private void OnStateChanged(ServerConnectionState state)
-    {
-        if (state == ServerConnectionState.Connected)
-            TrackOptionsTask(Task.Run(LoadOptionsAsync));
-    }
-
-    private void TrackOptionsTask(Task task)
-    {
-        lock (_pendingGate)
-        {
-            _pendingOptions.RemoveWhere(completed => completed.IsCompleted);
-            _pendingOptions.Add(task);
-        }
-        _ = task.ContinueWith(completed =>
-        {
-            lock (_pendingGate)
-                _pendingOptions.Remove(completed);
-        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-    }
-
-    internal async Task WaitForPendingOptionsAsync()
-    {
-        while (true)
-        {
-            Task[] pending;
-            lock (_pendingGate)
-                pending = [.. _pendingOptions];
-            if (pending.Length == 0)
-                return;
-            await Task.WhenAll(pending).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>连接后仅读取 server 选项进行初始化，不回写（server 是选项所有者）。</summary>
-    private async Task LoadOptionsAsync()
-    {
-        if (!_server.IsConnected) return;
-        try
-        {
-            ServerOptionsDto options = await _server.OptionsClient.GetAsync().ConfigureAwait(false);
-            ApplyServerOptions(options);
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private async Task PatchOptionsAsync(bool highResolutionTiming)
-    {
-        if (!_server.IsConnected) return;
-        try
-        {
-            await _server.OptionsClient.PatchAsync(new OptionsPatch(HighResolutionTiming: highResolutionTiming, OcrProfile: null))
-                .ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _log.AddLog($"更新运行选项失败: {ex.Message}");
-        }
     }
 
     public void Dispose()
     {
         _server.SnapshotChanged -= OnSnapshot;
-        _server.StateChanged -= OnStateChanged;
     }
 }

@@ -72,7 +72,7 @@ public sealed class PadSessionHandle : IPadInputSink, IAsyncDisposable
         ClientWebSocket socket = new();
         try
         {
-            await socket.ConnectAsync(_server.ResolveWebSocketUri(session.WsUrl), ct).ConfigureAwait(false);
+            await _server.ConnectWebSocketAsync(socket, _server.ResolveWebSocketUri(session.WsUrl), ct).ConfigureAwait(false);
         }
         catch (Exception)
         {

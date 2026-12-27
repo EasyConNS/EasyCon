@@ -8,6 +8,7 @@ using EasyCon.Core.Maa;
 using EasyCon.Core.Notifications;
 using EasyCon.Core.Scripting;
 using EasyCon.Protocol;
+using EasyCon.Python;
 using System.Text.Json;
 
 namespace EasyCon.Server;
@@ -42,14 +43,13 @@ public sealed class ServerRuntime : IAsyncDisposable
     private sealed record RunMeta(string Name, string? Source, string SourceKind, DateTimeOffset StartedAt);
 
     public ServerRuntime(string? ocrProfilePath = null, string? optionsPath = null, string? alertConfigPath = null,
-        HttpClient? alertHttp = null)
+        HttpClient? alertHttp = null, string? pythonDllPath = null)
     {
         string version = typeof(ServerRuntime).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
         Info = new ServerInfoDto(Guid.NewGuid().ToString("N"), version, 1, DateTimeOffset.UtcNow);
         Log = new ServerLogService();
         _optionsPath = optionsPath ?? AppPaths.ServerOptionsConfig;
         PersistedOptions? persisted = LoadOptions();
-        bool highResolutionTiming = persisted?.HighResolutionTiming ?? false;
         string? storedOcrProfile = persisted?.OcrProfile;
         _host = new MaaHostSession();
         _frameSource = new FrameHubCaptureSource(_host.Frames);
@@ -61,9 +61,11 @@ public sealed class ServerRuntime : IAsyncDisposable
         Recognition = new RecognitionService(_host.Frames, () => Scripts.OcrProfilePath);
         _audio = CreateAudio();
         Scripts = new ScriptRunService(_host.Controller, _host.Frames, Log, Alerts, _audio, AutoConnectCore,
-            LegacyCompatibilityProfile.LegacyGui, highResolutionTiming: highResolutionTiming,
+            LegacyCompatibilityProfile.LegacyGui,
             ocrProfilePath: ocrProfilePath ?? storedOcrProfile,
             isMockMcu: () => Mcu.IsMockConnected);
+        if (!string.IsNullOrWhiteSpace(pythonDllPath))
+            Scripts.PythonOptions = new PythonSessionOptions { PythonDllPath = pythonDllPath };
         Events = new EventHub(Log, () => Scripts.Snapshot.RunId);
 
         Mcu.Changed += PublishSnapshot;
@@ -89,14 +91,12 @@ public sealed class ServerRuntime : IAsyncDisposable
         ScriptState(),
         Options());
 
-    public ServerOptionsDto Options() => new(Scripts.HighResolutionTiming, Scripts.OcrProfilePath);
+    public ServerOptionsDto Options() => new(Scripts.OcrProfilePath);
 
     public ServerOptionsDto PatchOptions(OptionsPatch patch)
     {
         lock (_optionsGate)
         {
-            if (patch.HighResolutionTiming is bool timing)
-                Scripts.HighResolutionTiming = timing;
             if (patch.OcrProfile != null)
                 Scripts.OcrProfilePath = string.IsNullOrWhiteSpace(patch.OcrProfile) ? null : patch.OcrProfile;
             SaveOptions();
@@ -105,7 +105,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         return Options();
     }
 
-    private sealed record PersistedOptions(bool HighResolutionTiming, string? OcrProfile);
+    private sealed record PersistedOptions(string? OcrProfile);
 
     private static readonly JsonSerializerOptions _optionsJson = new(JsonSerializerDefaults.Web)
     {
@@ -137,7 +137,7 @@ public sealed class ServerRuntime : IAsyncDisposable
             string? directory = Path.GetDirectoryName(_optionsPath);
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
-            PersistedOptions value = new(Scripts.HighResolutionTiming, Scripts.OcrProfilePath);
+            PersistedOptions value = new(Scripts.OcrProfilePath);
             string json = JsonSerializer.Serialize(value, _optionsJson);
             string temp = _optionsPath + ".tmp";
             File.WriteAllText(temp, json);

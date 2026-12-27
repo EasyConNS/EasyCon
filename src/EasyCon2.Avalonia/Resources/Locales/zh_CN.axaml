@@ -235,7 +235,6 @@
     <x:String x:Key="Text.Config.CaptureType">采集卡类型</x:String>
     <x:String x:Key="Text.Config.SetEnvVariable">设置环境变量</x:String>
     <x:String x:Key="Text.Config.OpenConfig">打开配置</x:String>
-    <x:String x:Key="Text.Config.HighPrecisionMode">高精度模式</x:String>
     <x:String x:Key="Text.Config.Reset">重置</x:String>
     <x:String x:Key="Text.Config.Style">风格</x:String>
     <x:String x:Key="Text.Config.RestoreDefault">恢复默认</x:String>

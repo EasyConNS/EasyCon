@@ -8,8 +8,6 @@ namespace EasyCon.Python;
 /// <summary>定位可供 Python.NET 加载的 CPython 动态库（优先 python3.13，回退 3.12/3.11）。</summary>
 public static class PythonDllLocator
 {
-    public const string EnvironmentVariable = "EZCON_PYTHON_DLL";
-
     private static readonly string[] SupportedVersions = ["3.13", "3.12", "3.11"];
 
     public static string Resolve(string? explicitPath = null)
@@ -17,12 +15,6 @@ public static class PythonDllLocator
         if (!string.IsNullOrWhiteSpace(explicitPath))
         {
             return RequireFile(explicitPath, "--python-dll");
-        }
-
-        string? fromEnv = Environment.GetEnvironmentVariable(EnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(fromEnv))
-        {
-            return RequireFile(fromEnv, EnvironmentVariable);
         }
 
         foreach (string version in SupportedVersions)
@@ -52,7 +44,7 @@ public static class PythonDllLocator
 
         throw new FileNotFoundException(
             "未找到 CPython 3.11–3.13 共享库（libpython3.13.dylib / libpython3.13.so / python313.dll）。" +
-            $"请安装 Python 3.13 并通过 {EnvironmentVariable} 环境变量或 --python-dll 指定共享库路径。");
+            "请安装 Python 3.13 并通过 --python-dll 指定共享库路径。");
     }
 
     public static bool TryResolve(out string? dllPath, out string? error)
