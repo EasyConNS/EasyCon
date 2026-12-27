@@ -503,13 +503,12 @@ modulesCommand.Arguments.Add(scriptOption);
 modulesCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     string file = parseResult.GetValue(scriptOption)!;
-    // 模块清单命令保留 obj/ 缓存，以便观察独立编译命中情况。
     var (label, _, _) = ECCore.LoadImgLabels(
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
-    CompileOptions options = ScriptCompileProfiles.Interactive(label.Select(il => il.name), useDiskCache: true);
+    CompileOptions options = ScriptCompileProfiles.Interactive(label.Select(il => il.name));
     var project = EasyCon.Script.Modules.ProjectCompiler.CompileProject(file, options);
 
-    Console.WriteLine($"独立编译：{(project.Success ? "成功" : "失败")}  缓存命中 {project.CacheHits} / 未命中 {project.CacheMisses} / 错误重放 {project.ErrorHits} / GC 清理 {project.GarbageCollected}");
+    Console.WriteLine($"独立编译：{(project.Success ? "成功" : "失败")}");
     Console.WriteLine();
     Console.WriteLine($"{"#",4}  {"模块",-12} {"函数",4} {"导出",4} {"导入",4} {"init",-5} 槽位");
     for (int i = 0; i < project.Artifacts.Count; i++)

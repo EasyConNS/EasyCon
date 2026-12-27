@@ -22,7 +22,7 @@ public class StdUtilityTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError).ToList(), Is.Empty,
             "编译诊断：" + string.Join("; ", session.Info.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));
@@ -61,7 +61,7 @@ public class StdUtilityTests
             $b = APPEND(APPEND([], 228), 184)
             $s = ENCODE($b)
             PRINT $s
-            """, new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false } });
+            """, new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty } });
         Assert.That(string.Join(";", session.Info.Diagnostics.Where(d => d.IsError).Select(d => d.Message)),
             Does.Contain("ENCODE"), "int[] 实参 → ENCODE 应绑定期拒绝（严格 byte[] 语义）");
     }

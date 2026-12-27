@@ -81,7 +81,6 @@ public sealed class EcxExportServiceTests
     }
 
     [TestCase("RETURN __APP__", EcsSyscall.App)]
-    [TestCase("RETURN __TIME__", EcsSyscall.Time)]
     [TestCase("RETURN TIME()", EcsSyscall.Time)]
     public void Export_AllowsRuntimeValueSyscalls(string source, int syscall)
     {
@@ -109,7 +108,6 @@ public sealed class EcxExportServiceTests
     public void ProjectCompiler_ErrorGateLeavesImageNullAndDeduplicatesDiagnostics()
     {
         CompileOptions options = ScriptCompileProfiles.Interactive();
-        options.UseProcessCache = false;
         var project = EasyCon.Script.Modules.ProjectCompiler.CompileProject(
             EasyCon.Script.Syntax.SyntaxTree.Parse("BREAK\n"), options);
 

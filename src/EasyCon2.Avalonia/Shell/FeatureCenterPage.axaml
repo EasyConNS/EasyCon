@@ -2,8 +2,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="using:EasyCon2.Avalonia.Markup"
              xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             xmlns:conn="using:EasyCon2.Avalonia.Connection"
              x:Class="EasyCon2.Avalonia.Shell.FeatureCenterPage"
              x:DataType="vm:MainWindowViewModel">
+    <Grid>
     <ScrollViewer Classes="settings-scroll"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto"
@@ -103,4 +105,6 @@
             </Border>
         </StackPanel>
     </ScrollViewer>
+        <conn:ExportFormatDialogView DataContext="{Binding Firmware}"/>
+    </Grid>
 </UserControl>

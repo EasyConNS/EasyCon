@@ -208,13 +208,14 @@ public class EcxBytecodeExportTests
             FUNC f():INT
                 RETURN 1
             ENDFUNC
+            $r = f()
             """);
         Assert.That(r.Success, Is.False);
         Assert.That(r.Bytes, Is.Null);
         Assert.That(r.Diagnostics.Any(d => d.IsError && d.Message.Contains("返回值")), Is.True);
     }
 
-    [TestCase("FOR $i = 1 TO 2\nNEXT\nFUNC g()\nFOR $j = 1 TO 2\nA 5\nNEXT\nENDFUNC\n", "局部变量")]
+    [TestCase("FOR $i = 1 TO 2\nNEXT\nFUNC g()\nFOR $j = 1 TO 2\nA 5\nNEXT\nENDFUNC\nCALL g\n", "局部变量")]
     [TestCase("FUNC g()\n$x = 5\nA $x\nENDFUNC\nCALL g\n", "局部变量")]
     public void Limits_LocalVariablesInFunctions_AreRejected(string src, string expectedKeyword)
     {
@@ -222,6 +223,25 @@ public class EcxBytecodeExportTests
         Assert.That(r.Success, Is.False);
         Assert.That(r.Diagnostics.Any(d => d.IsError && d.Message.Contains(expectedKeyword)), Is.True,
             string.Join("\n", r.Diagnostics.Select(d => d.Message)));
+    }
+
+    [Test]
+    public void Limits_UnreachableFunctionViolations_AreIgnored()
+    {
+        // 不可达函数不生成字节码，其参数/返回值/局部变量违规不再阻断导出（检查范围 = 发射范围）
+        EcxBytecodeExportResult r = EcxBytecodeExportService.Export("""
+            FUNC unused($x:INT):INT
+                $local = $x
+                RETURN $local
+            ENDFUNC
+            A 10
+            """);
+        Assert.That(r.Success, Is.True, string.Join("\n", r.Diagnostics.Select(d => d.Message)));
+        Assert.That(Decode(r.Bytes!), Is.EqualTo(new[]
+        {
+            ((byte)0, (byte)4, 10u, 0u), // A 10
+            ((byte)4, (byte)55, 0u, 0u), // STOP
+        }), "不可达函数不得发射任何字节码");
     }
 
     [Test]

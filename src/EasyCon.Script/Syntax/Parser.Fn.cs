@@ -96,9 +96,21 @@ internal partial class Parser
         }
 
         MatchEOF();
-        var libSrc = Path.GetFullPath(Path.Combine(_importBase, mod.STRTrimQ()));
-        if (!File.Exists(libSrc))
-            _diagnostics.ReportInvalidImport(mod.Location, mod);
+        var lib = mod.STRTrimQ();
+        _ = ImportPath.Resolve(_importBase, lib, out var importError);
+        switch (importError)
+        {
+            case ImportError.NotRelative:
+                _diagnostics.ReportImportNotRelative(mod.Location, lib);
+                break;
+            case ImportError.OutsideLib:
+                _diagnostics.ReportImportOutsideLib(mod.Location, lib);
+                break;
+            case ImportError.NoBase:
+            case ImportError.NotFound:
+                _diagnostics.ReportInvalidImport(mod.Location, mod);
+                break;
+        }
 
         // 使用对象初始化器设置Alias属性
         return new ImportStmt(keyword, mod, _importBase)
@@ -603,7 +615,7 @@ internal partial class Parser
                 return new LiteralExpr(boolToken, boolToken.Type == TokenType.TRUE);
             case TokenType.CONST:
                 var constToken = Advance();
-                // __TIME__/__APP__ 是运行时取值，不属于编译期常量
+                // __APP__ 是运行时取值，不属于编译期常量
                 if (Formatter.IsSpecialConst(constToken.Value))
                 {
                     _diagnostics.ReportArrayConstantRequired(constToken.Location, constToken);

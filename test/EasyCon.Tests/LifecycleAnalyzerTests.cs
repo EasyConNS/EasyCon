@@ -12,7 +12,7 @@ public class LifecycleAnalyzerTests
 {
     private static (bool Success, List<string> Errors) Compile(string code)
     {
-        var result = Compilation.CompileSource(code, new CompileOptions { UseDiskCache = false });
+        var result = Compilation.CompileSource(code, new CompileOptions { });
         var errors = result.Diagnostics.Where(d => d.IsError).Select(d => d.Message).ToList();
         return (errors.Count == 0, errors);
     }

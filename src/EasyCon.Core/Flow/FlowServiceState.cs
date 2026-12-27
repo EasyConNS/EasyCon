@@ -80,9 +80,17 @@ public sealed class FlowServiceState : IDisposable
             if (_bridge is not null)
                 return _bridge.ConnectVideo(index);
 
-            if (!_localHost!.Frames.Connect(index, (OpenCvSharp.VideoCaptureAPIs)api))
-                return $"视频源打开失败: [{index}]";
-            return null;
+            try
+            {
+                if (!_localHost!.Frames.Connect(index, (OpenCvSharp.VideoCaptureAPIs)api))
+                    return $"视频源打开失败: [{index}]";
+                return null;
+            }
+            catch (Exception ex)
+            {
+                // 摄像头权限未授权等打开异常：按契约返回可读错误，不向调用方抛出
+                return $"视频源打开失败: [{index}] {ex.Message}";
+            }
         }
     }
 

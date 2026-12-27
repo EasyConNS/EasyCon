@@ -320,25 +320,14 @@ public class ScriptHostAssemblerTests
 public class ScriptCompileProfilesTests
 {
     [Test]
-    public void Interactive_SkipsDiskCache()
+    public void Interactive_ProfileDefaults()
     {
         CompileOptions options = ScriptCompileProfiles.Interactive(["lbl"], optimize: false);
 
         Assert.Multiple(() =>
         {
-            Assert.That(options.UseDiskCache, Is.False, "现编档不落盘（run/编辑器高频重编）");
-            Assert.That(options.UseProcessCache, Is.True, "进程缓存兜底");
             Assert.That(options.Optimize, Is.False);
             Assert.That(options.ExtVars, Is.EquivalentTo(new[] { "lbl" }));
         });
-    }
-
-    [Test]
-    public void CacheLocation_DoesNotChangeProductFingerprint()
-    {
-        CompileOptions options = ScriptCompileProfiles.Interactive(["lbl"]);
-        string fingerprint = options.ProductFingerprint();
-        options.UseDiskCache = true;
-        Assert.That(options.ProductFingerprint(), Is.EqualTo(fingerprint));
     }
 }

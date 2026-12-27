@@ -1,10 +1,9 @@
 # VM2 — ECS 字节码虚拟机规范
 
-> **定位**：ECS 指令及双端执行规范。PC 的 `EcxInterpreter` 直接执行编译后的内存指令。
-> 单片机的 C `ecs_vm` 执行通过能力与容量检查后导出的 ECX。
+> **定位**：ECS 指令及 MCU 执行规范。PC 侧由抽象级 SSA 执行器 `SsaInterpreter`（`SsaVm` 装配）
+> 直接解释 SSA IR，不再执行 ECX1 寄存器字节码；ECX1 仅供单片机 C `ecs_vm` 执行（经能力与容量检查后导出）。
 > 权威源：`EcsOpcode.cs` / `EcsFormat.cs`（C# 侧）与 `ecs_vm.h`（C 侧）逐项对齐；
-> 双端语义一致性由 corpus/FullChain/ABI 对拍测试锁定（`test/EasyCon.Tests/Bytecode/`）；编译链路见 `docs/Pipeline.md`；
-> 模块系统见 `docs/ModuleSystem.md`。冲突时以代码为准并修本文。
+> 编译链路见 `docs/Pipeline.md`；模块系统见 `docs/ModuleSystem.md`。冲突时以代码为准并修本文。
 
 ## 1. 分层架构
 
@@ -30,7 +29,7 @@
 | `src/EasyCon.Script/Bytecode/EcxLinker.cs` | 模块合并、死函数/死存储/死元素消除、特征掩码、入口合成 |
 | `src/EasyCon.Script/Bytecode/DeadStoreSweep.cs` | 链接期死存储清扫（反向活跃性，防线 3） |
 | `src/EasyCon.Script/Bytecode/EcsContainerFormat.cs` | ECX 序列化（stripDebug 产 MCU 发布版） |
-| `src/EasyCon.Script/Bytecode/EcxInterpreter.cs` | C# 解释器 + `EcxHost`（桌面参考宿主） |
+| `src/EasyCon.Core/Runner/SsaInterpreter.cs` | PC 抽象级 SSA 执行器（`SsaVm` 装配整程序 SSA；内建/syscall 经 `ICallable`+`CapabilitySet`） |
 | `src/EasyCon.Script/Modules/*` | 模块图/独立编译/接口缓存（`docs/ModuleSystem.md`） |
 | `src/EasyCon.Vm/native/ecs_vm.h|.c` | C 虚拟机公共 API + 实现（加载器/堆/解释器，纯调度） |
 | `src/EasyCon.Vm/native/ecs_main.c` | CLI harness = MCU 参考宿主（L2 参考桩 + L1 回调） |
@@ -603,12 +602,11 @@ EASYCON_REGEN_SYSCALL_HEADER=1 dotnet test test/EasyCon.Tests --filter FullyQual
 
 | 宿主 | 文件 | 覆盖 |
 |------|------|------|
-| 桌面参考 | C# `EcxHost.Syscall`（默认装配）+ `EcxVm`（CapabilitySet 能力装配：BuiltinMap/FFI/采集洞） | 全 L2 语义（行断 + Caps 门控 + 文件转发） |
+| 桌面参考 | C# `SsaInterpreter`（syscall callable + `BuiltinCallable` 采集洞，CapabilitySet 能力装配） | 全 L2 语义（行断 + 文件转发） |
 | MCU 参考 | C `ecs_main.c` 桩（`h_syscall` + `feats = FEAT_FILE`） | 文件族静默/默认值；TIME=0；ALERT/BEEP/REBOOT no-op；AMIIBO 槽 0–19 trace（越界静默）；ENV=getenv；ARG=harness args |
-| 桌面全量 | C `EcxInterpreter` ↔ `EcxVm`；`ecs-vm --print` 通道 | corpus / FullChain 双端对拍锁定 |
 
-一致性责任面：仓库内两端由 corpus/FullChain 逐字锁定；第三方宿主对照 §7.3 表 + 参考桩 +
-`EcxInterpreter.cs`（C# 语义参考实现）自行验证。
+一致性责任面：PC 抽象执行器与 MCU C VM 的语义对齐由编译链路共享 SSA 保证；第三方宿主对照
+§7.3 表 + 参考桩自行验证。
 
 ---
 
@@ -629,15 +627,11 @@ EASYCON_REGEN_SYSCALL_HEADER=1 dotnet test test/EasyCon.Tests --filter FullyQual
 
 | 层 | 载体 |
 |----|------|
-| 语料对拍 | `CorpusCrossValidationTests` + `Bytecode/corpus/`（.ecs/.expected/.events 数据驱动，解释器 → C VM 逐行/逐事件） |
-| 全链路 | `FullChainVerificationTests`（光速过帧/BDSP/nqueens 真实例程 + 嵌套模块项目双端对拍） |
-| ABI 契约 | `AbiContractTests`（编号稳定、L2 编号化名表为空、特征掩码、C VM 加载期拒跑） |
-| 语义协议 | `InterpreterProtocolTests`（YIELD/取消/错误现场）、`InterpreterHeapRefcountTests`（RC 自洽）、`CowSemanticsTests`（COW 双态） |
-| 链接优化 | `LinkOptimizationTests`（死函数/死存储/死元素）、`BytecodeSizeAnalysisTests`（体积剖析） |
-| 门禁 | 每次语义/结构改动：全量测试双态 + `dotnet format --verify-no-changes` + corpus 双端对拍 |
+| 导入规则 | `LibTests`（R1–R5/R7 导入语义、隔离绑定、重复导入忽略） |
+| 导出契约 | `EcxExportServiceTests`（ECX1 离线能力门）、`EcxBytecodeExportTests`（10B ECX 限制）、`EcxExamplesCompileTests`（真实例程导出） |
+| 门禁 | 每次语义/结构改动：全量测试 + `dotnet format --verify-no-changes` |
 
-双端不一致时先判定哪端错：修实现而非改期望（corpus 期望即规格）。RC 槽写协议权威实现见
-`EcxInterpreter.cs`（MoveToSlot/StoreFresh/OverwriteItem）与 `ecs_vm.c`（move_to/store_fresh）。
+双端不一致时先判定哪端错：修实现而非改期望。RC 槽写协议权威实现见 `ecs_vm.c`（move_to/store_fresh）。
 
 ---
 

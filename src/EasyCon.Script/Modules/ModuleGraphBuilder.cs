@@ -16,7 +16,7 @@ internal sealed class ModuleNode
     /// 接口区（图构建经 Lexer 令牌扫描 IMPORT，不对依赖全量 parse；接口预提取走 .eci）。</summary>
     public SyntaxTree? Tree;
     public required string Path;
-    /// <summary>IMPORT 解析基准 = 本文件所在目录（R2；内嵌模块为 null）。</summary>
+    /// <summary>IMPORT 解析基准 = 项目 lib/ 目录（R2；内嵌模块为 null）。</summary>
     public string? ImportBase;
     /// <summary>显式 IMPORT 依赖（环检测作用域；编译层级/别名解析的唯一来源）。</summary>
     public readonly List<string> Dependencies = new();
@@ -43,8 +43,8 @@ internal static class ModuleLocations
 /// <summary>
 /// 模块依赖图构建（docs/ModuleImportRules.md）：
 /// R1 同目录互见（目录即包，mutual 自动边）；R7 入口所在目录豁免（并列主脚本互不打扰）；
-/// R2 显式 IMPORT 基准 = 导入文件所在目录；
-/// R3 main 隐式导入 lib/*.ecs（不传递）；R4 跨目录必须显式导入；R5 模块名 = 相对主脚本目录的
+/// R2 显式 IMPORT 基准 = 项目 lib/ 目录（只允许相对路径；与 R3 自动导入重复的显式导入忽略）；
+/// R3 main 隐式导入 lib/*.ecs（不传递）；R4 lib/ 子目录需显式导入；R5 模块名 = 相对主脚本目录的
 /// 规范化路径（POSIX 分隔符、去扩展名）。显式 IMPORT 闭包 DFS + 环检测；自动边定点收敛
 /// （新注册节点再扫目录与其显式导入，直至闭包稳定）。自动/显式边分列表维护：
 /// 合成器注册序 = std → vision → 自动（名序，同包遮蔽导入）→ 显式（语句序）。
@@ -95,7 +95,7 @@ internal static class ModuleGraphBuilder
             Text = mainTree.Text,
             Tree = mainTree,
             Path = mainPath,
-            ImportBase = scriptDir,
+            ImportBase = ImportPath.LibBase(scriptDir),
         };
         nodes[ProjectCompiler.MainModule] = mainNode;
         if (mainPath.Length > 0)
@@ -108,14 +108,34 @@ internal static class ModuleGraphBuilder
 
         void CollectExplicit(ModuleNode node)
         {
-            foreach (var (importPath, importLocation) in ScannedImports(node))
+            foreach (var (lib, importLocation) in ScannedImports(node))
             {
-                if (!File.Exists(importPath))
+                var importPath = ImportPath.Resolve(node.ImportBase, lib, out var importError);
+                if (importPath == null)
                 {
-                    diagnostics.ReportImportFileNotFound(importLocation, importPath);
+                    switch (importError)
+                    {
+                        case ImportError.NotRelative:
+                            diagnostics.ReportImportNotRelative(importLocation, lib);
+                            break;
+                        case ImportError.OutsideLib:
+                            diagnostics.ReportImportOutsideLib(importLocation, lib);
+                            break;
+                        default:
+                            diagnostics.ReportImportFileNotFound(importLocation, lib);
+                            break;
+                    }
                     continue;
                 }
-                if (!byPath.TryGetValue(importPath, out string? depName))
+                if (byPath.TryGetValue(importPath, out string? depName))
+                {
+                    // 重复导入：main 显式 IMPORT 已经 R3 自动导入的 lib/ 顶层模块 → 不建显式边，
+                    // 以显式导入为准：有 AS → ImportedList 按路径回查语句取别名（别名限定访问，
+                    // 覆盖隐式的全局注入）；无 AS → 与隐式导入无异（全局可见）
+                    if (node == mainNode && mainNode.AutoDependencies.Contains(depName))
+                        continue;
+                }
+                else
                 {
                     ModuleNode? depNode = RegisterFileNode(importPath, scriptDir, nodes, byPath, importLocation, diagnostics);
                     if (depNode == null)
@@ -142,8 +162,8 @@ internal static class ModuleGraphBuilder
             var node = expandQueue.Dequeue();
             if (node.Path.Length > 0 && !dirScanned.Add(node.Path))
                 continue;
-            CollectExplicit(node);
 
+            // 自动注册先于显式收集：重复导入判定依赖 AutoDependencies 已就绪。
             // R3：main 隐式导入 lib/*.ecs（不传递；lib 内互见由同目录规则自然成立）
             if (node == mainNode && scriptDir != null)
                 RegisterDirAutos(Path.Combine(scriptDir, "lib"), scriptDir, nodes, byPath,
@@ -157,6 +177,8 @@ internal static class ModuleGraphBuilder
                     RegisterDirAutos(dir, scriptDir, nodes, byPath,
                         node, node.AutoDependencies, expandQueue, diagnostics);
             }
+
+            CollectExplicit(node);
         }
 
         // 自动发现的节点也可能含显式环；必须在自动边合入 Dependencies 前检查所有节点。
@@ -254,7 +276,7 @@ internal static class ModuleGraphBuilder
             Text = SourceText.From(File.ReadAllText(importPath), importPath),
             Tree = null,
             Path = importPath,
-            ImportBase = Path.GetDirectoryName(importPath),
+            ImportBase = ImportPath.LibBase(scriptDir),
         };
         nodes[moduleName] = depNode;
         byPath[importPath] = moduleName;
@@ -303,18 +325,17 @@ internal static class ModuleGraphBuilder
 
     // ---- 轻量导入扫描 ----
 
-    /// <summary>节点的导入引用列表：已 parse 走 AST；未 parse 走 Lexer 令牌扫描
-    /// （IMPORT + STRING 令牌对，跳过换行/空白/注释 trivia——杜绝裸正则对注释/字符串的误判）。
-    /// 解析基准 = 节点 ImportBase（R2 = 导入文件所在目录）。</summary>
-    static List<(string FullPath, TextLocation Location)> ScannedImports(ModuleNode node)
+    /// <summary>节点的导入引用列表（原始 lib 相对路径 + 位置）：已 parse 走 AST；未 parse 走
+    /// Lexer 令牌扫描（IMPORT + STRING 令牌对，跳过换行/空白/注释 trivia——杜绝裸正则对注释/字符串的误判）。
+    /// 路径解析统一在 CollectExplicit 经 ImportPath.Resolve（R2 = 项目 lib/ 目录）。</summary>
+    static List<(string Lib, TextLocation Location)> ScannedImports(ModuleNode node)
     {
         if (node.Tree is { } tree)
             return tree.Root.Members.OfType<ImportStmt>()
-                .Select(i => (Path.GetFullPath(i.FullFileName), i.Location))
+                .Select(i => (i.Lib, i.Location))
                 .ToList();
 
         var tokens = SyntaxTree.ParseTokens(node.Text, node.ImportBase);
-        var initPath = node.ImportBase;
         var result = new List<(string, TextLocation)>();
         for (int i = 0; i < tokens.Length; i++)
         {
@@ -325,11 +346,7 @@ internal static class ModuleGraphBuilder
                 j++;
             if (j >= tokens.Length || tokens[j].Type != TokenType.STRING)
                 continue;   // 残缺 import：全量 parse 时由 Parser 报错（缓存命中路径此前也必然合法）
-            var lib = tokens[j].STRTrimQ();
-            var fullPath = initPath != null
-                ? Path.GetFullPath(Path.Combine(initPath, lib))
-                : lib;
-            result.Add((fullPath, tokens[j].Location));
+            result.Add((tokens[j].STRTrimQ(), tokens[j].Location));
         }
         return result;
     }

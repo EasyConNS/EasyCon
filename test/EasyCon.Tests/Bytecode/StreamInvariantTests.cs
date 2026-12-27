@@ -18,7 +18,7 @@ public class StreamInvariantTests
         var checkedFuncs = 0;
         foreach (var path in BytecodeSizeAnalysisTests.CorpusSources())
         {
-            var result = Compilation.CompileFile(path, new CompileOptions { UseDiskCache = false });
+            var result = Compilation.CompileFile(path, new CompileOptions { });
             Assert.That(result.Diagnostics.Where(d => d.IsError), Is.Empty,
                 string.Join("\n", result.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));
             foreach (var f in result.Image!.Functions)

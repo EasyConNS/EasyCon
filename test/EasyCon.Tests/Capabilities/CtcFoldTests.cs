@@ -65,7 +65,6 @@ public class CtcFoldTests
                 Compile = new CompileOptions
                 {
                     ExtVars = ImmutableHashSet<string>.Empty,
-                    UseDiskCache = false,
                 },
             });
         var io = new RecordingIo();

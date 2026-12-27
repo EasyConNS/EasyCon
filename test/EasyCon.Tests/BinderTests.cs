@@ -13,7 +13,7 @@ public class BinderTests
 {
     private static (bool Success, List<string> Errors) Compile(string code, ImmutableHashSet<string>? exvar = null)
     {
-        var result = Compilation.CompileSource(code, new CompileOptions { ExtVars = exvar, UseDiskCache = false });
+        var result = Compilation.CompileSource(code, new CompileOptions { ExtVars = exvar });
         var errors = result.Diagnostics.Where(d => d.IsError).Select(d => d.Message).ToList();
         return (errors.Count == 0, errors);
     }

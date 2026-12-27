@@ -26,7 +26,7 @@ public static class EvalEcsRuntime
                 Compile = ScriptCompileProfiles.Interactive([])
             });
 
-            if (session.Info.Image is not { } image)
+            if (session.Info.Image is null)
             {
                 var diags = string.Join("\n", session.Info.Diagnostics
                     .Where(d => d.IsError)
@@ -48,7 +48,7 @@ public static class EvalEcsRuntime
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
             try
             {
-                EcxVm.Run(image, lease.Capabilities, timeoutCts.Token, null, session.Info.NativeSymbols);
+                SsaVm.Run(session.Info, lease.Capabilities, timeoutCts.Token, null);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {

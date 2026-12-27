@@ -13,8 +13,6 @@ public class DiagnosticStructuredTests
         => Compilation.CompileSource(source, new CompileOptions
         {
             ExtVars = System.Collections.Immutable.ImmutableHashSet<string>.Empty,
-            UseDiskCache = false,
-            UseProcessCache = false,
         });
 
     [Test]

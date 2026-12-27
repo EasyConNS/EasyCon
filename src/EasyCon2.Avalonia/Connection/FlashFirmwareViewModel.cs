@@ -43,6 +43,25 @@ public partial class FlashFirmwareViewModel : ObservableObject
     public ICommand CompileFlashCommand { get; }
     public ICommand ClearFlashCommand { get; }
     public ICommand GenerateFirmwareCommand { get; }
+    public ICommand ConfirmExportCommand { get; }
+    public ICommand CancelExportCommand { get; }
+
+    // ── 双格式导出选择弹框（灰色蒙版模态）──
+    [ObservableProperty]
+    private bool _isExportDialogOpen;
+    [ObservableProperty]
+    private bool _can10B;
+    [ObservableProperty]
+    private bool _canEcx1;
+    [ObservableProperty]
+    private string? _reason10B;
+    [ObservableProperty]
+    private string? _reasonEcx1;
+    [ObservableProperty]
+    private EcxFormat _selectedFormat;
+
+    private enum ExportAction { Burn, Firmware }
+    private ExportAction _pendingExport;
 
     public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, IUiDispatcher uiDispatcher, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null)
     {
@@ -58,6 +77,39 @@ public partial class FlashFirmwareViewModel : ObservableObject
         CompileFlashCommand = new AsyncRelayCommand(CompileFlashAsync);
         ClearFlashCommand = new AsyncRelayCommand(ClearFlashAsync);
         GenerateFirmwareCommand = new AsyncRelayCommand(GenerateFirmwareAsync);
+        ConfirmExportCommand = new AsyncRelayCommand(ConfirmExportAsync);
+        CancelExportCommand = new RelayCommand(CancelExport);
+    }
+
+    /// <summary>探测两种格式可行性并打开选择弹框；均不可生成时记录错误不弹框。</summary>
+    private async Task OpenExportDialogAsync(ExportAction action)
+    {
+        var editorText = _getEditorText();
+        ExportFormatProbe probe = await _scriptService.ProbeFormatsAsync(editorText!, _getScriptPath());
+        if (!probe.Can10B && !probe.CanEcx1)
+        {
+            _logService.AddLog($"无法导出 MCU 字节码: {probe.Reason10B ?? probe.ReasonEcx1}");
+            return;
+        }
+        Can10B = probe.Can10B;
+        CanEcx1 = probe.CanEcx1;
+        Reason10B = probe.Reason10B;
+        ReasonEcx1 = probe.ReasonEcx1;
+        SelectedFormat = probe.Can10B ? EcxFormat.Ecx10B : EcxFormat.Ecx1;
+        _pendingExport = action;
+        IsExportDialogOpen = true;
+    }
+
+    private void CancelExport() => IsExportDialogOpen = false;
+
+    private async Task ConfirmExportAsync()
+    {
+        IsExportDialogOpen = false;
+        EcxFormat format = SelectedFormat;
+        if (_pendingExport == ExportAction.Burn)
+            await DoFlashAsync(format);
+        else
+            await DoFirmwareAsync(format);
     }
 
     private Task LogAsync(string key, params object[] args) => _ui.InvokeAsync(() =>
@@ -88,16 +140,20 @@ public partial class FlashFirmwareViewModel : ObservableObject
         }
 
         if (IsFlashing)
-        {
             return;
-        }
 
+        await OpenExportDialogAsync(ExportAction.Burn);
+    }
+
+    private async Task DoFlashAsync(EcxFormat format)
+    {
+        var editorText = _getEditorText();
         IsFlashing = true;
         try
         {
             _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
 
-            var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), stripDebug: true);
+            var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
             if (!compiled)
             {
                 await LogAsync("Text.Msg.CompileFailFlash");
@@ -154,7 +210,8 @@ public partial class FlashFirmwareViewModel : ObservableObject
 
     private async Task SubmitFlashAsync(DeviceCommandRequest request, string successKey, string failureKey)
     {
-        DeviceCommandResultDto result = await _deviceService.CommandAsync(request);
+        // 经手柄控制抽象下发串口命令（与画板经 IPadInput 同构），不直连设备服务命令通道
+        DeviceCommandResultDto result = await _deviceService.GetDevice().CommandAsync(request);
         if (result.Value is int version && version != McuProtocol.FlashVersion)
             await LogAsync("Text.Msg.VersionMismatch", version, McuProtocol.FlashVersion);
         else
@@ -170,10 +227,16 @@ public partial class FlashFirmwareViewModel : ObservableObject
             return;
         }
 
+        await OpenExportDialogAsync(ExportAction.Firmware);
+    }
+
+    private async Task DoFirmwareAsync(EcxFormat format)
+    {
+        var editorText = _getEditorText();
         _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
 
         string firmware = SelectedFirmware;
-        var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), stripDebug: true);
+        var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
         if (!compiled)
         {
             await LogAsync("Text.Msg.CompileFailFirmware");

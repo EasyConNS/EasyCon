@@ -105,6 +105,8 @@ public partial class ScriptServiceTests
         public bool CanAcceptManualInput => InputConnected;
 
         public IPadInput CreatePad() => throw new NotSupportedException();
+        public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
+            => Task.FromResult(new DeviceCommandResultDto(true, null, null));
         public SwitchReport GetReport() { lock (_gate) return (SwitchReport)_report.Clone(); }
         public void Down(ECKey key) { }
         public void Up(ECKey key) { }

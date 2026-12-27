@@ -84,7 +84,7 @@ public class NetYoloRealModelTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
 
@@ -174,7 +174,7 @@ public class NetYoloRealModelTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
 

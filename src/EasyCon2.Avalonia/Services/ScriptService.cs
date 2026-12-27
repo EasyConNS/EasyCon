@@ -114,6 +114,50 @@ public class ScriptService : IScriptCompilerService
         return (true, await ExportAsync((scriptText, fileName), stripDebug));
     }
 
+    public async Task<ExportFormatProbe> ProbeFormatsAsync(string scriptText, string? fileName)
+    {
+        IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
+        EcxBytecodeExportResult probe10B = await Task.Run(() => EcxBytecodeExportService.Export(scriptText, fileName, labels));
+        EcxExportResult probeEcx1 = await Task.Run(() => EcxExportService.Export(scriptText, fileName, labels));
+        return new ExportFormatProbe(
+            probe10B.Success, FirstError(probe10B.Diagnostics),
+            probeEcx1.Success, FirstError(probeEcx1.Diagnostics));
+    }
+
+    public async Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format)
+    {
+        CompileResult? compilation = await CompileSessionAsync(scriptText, fileName);
+        if (compilation is null)
+            return (false, []);
+        byte[] bytes = format == EcxFormat.Ecx1
+            ? await ExportEcx1Async(scriptText, fileName)
+            : await ExportAsync((scriptText, fileName), stripDebug: true);
+        return (true, bytes);
+    }
+
+    private static string? FirstError(IEnumerable<Diagnostic> diagnostics)
+        => diagnostics.FirstOrDefault(d => d.IsError)?.Message;
+
+    private async Task<byte[]> ExportEcx1Async(string source, string? fileName)
+    {
+        try
+        {
+            IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
+            EcxExportResult export = await Task.Run(() => EcxExportService.Export(source, fileName, labels));
+            foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
+                _logService.AddLog($"ECX1 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
+            if (!export.Success)
+                return [];
+            _logService.AddLog($"ECX1 导出完成: {export.Bytes!.Length} 字节");
+            return export.Bytes;
+        }
+        catch (Exception ex)
+        {
+            _logService.AddLog($"ECX1 导出失败: {ex.Message}");
+            return [];
+        }
+    }
+
     private async Task<byte[]> ExportAsync((string Source, string? FileName)? snapshot, bool stripDebug)
     {
         _ = stripDebug;

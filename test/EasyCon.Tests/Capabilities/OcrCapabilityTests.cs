@@ -69,7 +69,7 @@ public class OcrCapabilityTests
     {
         var engine = new EasyScriptEngine();
         return engine.FromSource(script,
-            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false } });
+            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty } });
     }
 
     [Test]

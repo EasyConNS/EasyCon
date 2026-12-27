@@ -33,7 +33,7 @@ public class StaticExtremesTests
             PRINT $s
             """;
 
-        var result = Compilation.CompileSource(source, new CompileOptions { UseDiskCache = false, UseProcessCache = false });
+        var result = Compilation.CompileSource(source, new CompileOptions { });
         Assert.That(result.Diagnostics.Where(d => d.IsError), Is.Empty,
             string.Join("\n", result.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));
         var image = result.Image!;
@@ -55,7 +55,7 @@ public class StaticExtremesTests
     [Test]
     public void Extremes_PresentInImageKind_Too()
     {
-        var result = Compilation.CompileSource("$x = \"hello\"\nPRINT $x\n", new CompileOptions { UseDiskCache = false, UseProcessCache = false });
+        var result = Compilation.CompileSource("$x = \"hello\"\nPRINT $x\n", new CompileOptions { });
         var bytes = EcsContainer.WriteImage(result.Image!);
         var (maxStr, _, _) = ReadImageHeaderExtremes(bytes);
         Assert.That(maxStr, Is.GreaterThanOrEqualTo(5), "镜像平铺头同样携带静态极值");

@@ -66,28 +66,4 @@ internal static class EcsTestHost
             Ocr = ocr != null || ocrInit != null || ocrConf != null ? new DelegateOcrService(ocr, ocrInit, ocrConf) : null,
         };
 
-    /// <summary>录制型 EcxHost（EnableRecording 装配，输出行与事件日志供对拍）。</summary>
-    public static EcxHost CreateRecording()
-    {
-        var host = new EcxHost();
-        host.EnableRecording();
-        return host;
-    }
-
-    /// <summary>宿主事件日志按标签分组拼接（与 .events 存储序一致）。</summary>
-    public static List<string> AllEvents(EcxHost host)
-    {
-        var all = new List<string>();
-        foreach (var group in EventLogGroups(host))
-            all.AddRange(group);
-        return all;
-    }
-
-    /// <summary>七组事件日志（序 = AllEvents 的组序；供与 CvmRunner.ParseEventLogs 逐组对拍）。</summary>
-    public static List<List<string>> EventLogGroups(EcxHost host)
-        => new()
-        {
-            host.KeyLog, host.KeyStateLog, host.StickSetLog, host.StickClickLog,
-            host.WaitLog, host.AmiiboLog, host.BeepLog,
-        };
 }

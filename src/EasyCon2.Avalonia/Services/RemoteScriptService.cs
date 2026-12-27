@@ -45,6 +45,12 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
     public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug) =>
         _compileService.CompileAndBuildAsync(scriptText, fileName, stripDebug);
 
+    public Task<ExportFormatProbe> ProbeFormatsAsync(string scriptText, string? fileName) =>
+        _compileService.ProbeFormatsAsync(scriptText, fileName);
+
+    public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format) =>
+        _compileService.CompileAndBuildAsync(scriptText, fileName, format);
+
     public void Run(string scriptPath, string[]? args = null)
     {
         string fullPath = Path.GetFullPath(scriptPath);

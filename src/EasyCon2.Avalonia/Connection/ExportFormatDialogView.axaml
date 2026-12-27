@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:EasyCon2.Avalonia.Connection"
+             x:Class="EasyCon2.Avalonia.Connection.ExportFormatDialogView"
+             x:DataType="vm:FlashFirmwareViewModel"
+             IsVisible="{Binding IsExportDialogOpen}">
+
+    <Grid>
+        <!-- 半透明遮罩：点击空白处取消 -->
+        <Border Background="#66000000"
+                PointerPressed="OnScrimPointerPressed"/>
+
+        <Border Width="520"
+                MaxWidth="520"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Margin="24"
+                Padding="20"
+                Background="{DynamicResource WorkbenchPanelBrush}"
+                BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource WorkbenchControlRadius}"
+                BoxShadow="0 14 40 -10 #66000000">
+            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="16">
+                <TextBlock Classes="card-header-title" Text="选择导出格式"/>
+
+                <!-- 水平并排的自绘圆角选择卡片 -->
+                <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <Border x:Name="Card10B"
+                            Grid.Column="0"
+                            Padding="14"
+                            BorderThickness="2"
+                            CornerRadius="{DynamicResource WorkbenchControlRadius}"
+                            Background="{DynamicResource WorkbenchInputBrush}"
+                            Cursor="Hand"
+                            PointerPressed="OnCard10BPressed">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="SCS" FontSize="15" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WorkbenchTextBrush}"/>
+                            <TextBlock Text="供PSC固件烧录" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource WorkbenchMutedTextBrush}"/>
+                            <TextBlock Text="{Binding Reason10B}" FontSize="12" TextWrapping="Wrap"
+                                       IsVisible="{Binding !Can10B}"
+                                       Foreground="{DynamicResource WorkbenchDangerBrush}"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border x:Name="CardEcx1"
+                            Grid.Column="1"
+                            Padding="14"
+                            BorderThickness="2"
+                            CornerRadius="{DynamicResource WorkbenchControlRadius}"
+                            Background="{DynamicResource WorkbenchInputBrush}"
+                            Cursor="Hand"
+                            PointerPressed="OnCardEcx1Pressed">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="ECX1" FontSize="15" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WorkbenchTextBrush}"/>
+                            <TextBlock Text="寄存器计划容器(开发中)" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource WorkbenchMutedTextBrush}"/>
+                            <TextBlock Text="{Binding ReasonEcx1}" FontSize="12" TextWrapping="Wrap"
+                                       IsVisible="{Binding !CanEcx1}"
+                                       Foreground="{DynamicResource WorkbenchDangerBrush}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <StackPanel Grid.Row="2"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            Spacing="8">
+                    <Button x:Name="CancelButton" Content="取消"
+                            Command="{Binding CancelExportCommand}" MinWidth="96"/>
+                    <Button Content="导出"
+                            Command="{Binding ConfirmExportCommand}" MinWidth="128"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

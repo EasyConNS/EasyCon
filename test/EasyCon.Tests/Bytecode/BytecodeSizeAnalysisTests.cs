@@ -24,7 +24,7 @@ public class BytecodeSizeAnalysisTests
         var source = File.ReadAllText(examplePath);
         var sourceBytes = Encoding.UTF8.GetByteCount(source);
 
-        var result = Compilation.CompileFile(examplePath, new CompileOptions { UseDiskCache = false });
+        var result = Compilation.CompileFile(examplePath, new CompileOptions { });
         Assert.That(result.Diagnostics.Where(d => d.IsError), Is.Empty,
             string.Join("\n", result.Diagnostics.Where(d => d.IsError).Select(d => d.Message)));
         var image = result.Image!;
@@ -82,7 +82,7 @@ public class BytecodeSizeAnalysisTests
             "..", "..", "..", "..", "..", "examples", "光速过帧v1.4精准版.txt");
         if (!File.Exists(examplePath))
             Assert.Ignore("例程文件不存在");
-        var result = Compilation.CompileFile(examplePath, new CompileOptions { UseDiskCache = false });
+        var result = Compilation.CompileFile(examplePath, new CompileOptions { });
         Assert.That(result.Diagnostics.Where(d => d.IsError), Is.Empty);
         var image = result.Image!;
 
@@ -111,7 +111,7 @@ public class BytecodeSizeAnalysisTests
         int fourByte = 0, eightByte = 0, instructions = 0, totalBytes = 0;
         foreach (var path in CorpusSources())
         {
-            var result = Compilation.CompileFile(path, new CompileOptions { UseDiskCache = false });
+            var result = Compilation.CompileFile(path, new CompileOptions { });
             if (result.Image == null)
                 continue;
             foreach (var f in result.Image.Functions)

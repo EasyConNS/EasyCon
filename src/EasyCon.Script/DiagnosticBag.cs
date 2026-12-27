@@ -78,6 +78,16 @@ internal sealed class DiagnosticBag : IEnumerable<Diagnostic>
         ReportError(location, $"导入库不存在 ：{modToken.Value}", DiagnosticCodes.InvalidImport);
     }
 
+    public void ReportImportNotRelative(TextLocation location, string lib)
+    {
+        ReportError(location, $"IMPORT 必须是相对 lib/ 的相对路径：{lib}", DiagnosticCodes.InvalidImport);
+    }
+
+    public void ReportImportOutsideLib(TextLocation location, string lib)
+    {
+        ReportError(location, $"IMPORT 只能引用 lib/ 目录内的脚本：{lib}", DiagnosticCodes.InvalidImport);
+    }
+
     public void ReportInvalidExpressionStatement(TextLocation location)
     {
         ReportError(location, "无效的表达式语句", DiagnosticCodes.InvalidExpressionStatement);

@@ -9,17 +9,12 @@ namespace EasyCon.Core.Hosting;
 /// </summary>
 public static class ScriptCompileProfiles
 {
-    /// <summary>
-    /// 编译计划保留在进程内，模块产物可使用进程或磁盘缓存。
-    /// </summary>
+    /// <summary>GUI 和 CLI 共用的编译选项（编译恒现编，无缓存）。</summary>
     /// <param name="extVars">外部变量名集合（识图标签名等），null = 无。</param>
     /// <param name="optimize">false 时跳过 SSA 优化（IR 观测用）。</param>
-    /// <param name="useDiskCache">是否启用磁盘模块缓存，缺省使用进程缓存。</param>
-    public static CompileOptions Interactive(IEnumerable<string>? extVars = null, bool optimize = true, bool useDiskCache = false) => new()
+    public static CompileOptions Interactive(IEnumerable<string>? extVars = null, bool optimize = true) => new()
     {
         ExtVars = ToSet(extVars),
-        UseDiskCache = useDiskCache,
-        UseProcessCache = true,
         Optimize = optimize,
     };
 

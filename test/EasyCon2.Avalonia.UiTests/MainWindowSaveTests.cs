@@ -7,6 +7,7 @@ using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using EasyCon.Client;
+using EasyCon.Core.Capabilities;
 using EasyCon.Core.Config;
 using EasyCon.Core.Services;
 using EasyCon.Protocol;
@@ -17,6 +18,7 @@ using EasyCon2.Avalonia.Models;
 using EasyCon2.Avalonia.Services;
 using EasyCon2.Avalonia.Shell;
 using EasyDevice;
+using EasyScript;
 
 namespace EasyCon2.Avalonia.UiTests;
 
@@ -1316,7 +1318,7 @@ public partial class MainWindowSaveTests
         public bool TryConnect(string sourceName) => false;
         public string? AutoConnect() => null;
         public void Disconnect() { }
-        public IControllerDevice GetDevice() => null!;
+        public IControllerDevice GetDevice() => new FakeController(this);
         public void Reset() { }
         public async Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
         {
@@ -1332,6 +1334,10 @@ public partial class MainWindowSaveTests
         public Task<byte[]> BuildAsync(bool stripDebug) => Task.FromResult(Array.Empty<byte>());
         public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug) =>
             Task.FromResult((false, Array.Empty<byte>()));
+        public Task<ExportFormatProbe> ProbeFormatsAsync(string scriptText, string? fileName) =>
+            Task.FromResult(new ExportFormatProbe(true, null, true, null));
+        public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format) =>
+            Task.FromResult((true, new byte[] { 1 }));
         public void Run(string scriptPath, string[]? args = null) { }
         public void RunFromContent(string content, string[]? args = null, string? fileName = null) { }
         public void Stop() { }
@@ -1354,6 +1360,38 @@ public partial class MainWindowSaveTests
         public Window? Owner { get; set; }
         public void Register(string key, Func<Window> factory) { }
         public bool Show(string key) => false;
+
+        private sealed class FakeController(TestServices owner) : IControllerDevice
+        {
+            public bool InputConnected => owner.InputConnected;
+            public bool SupportsLegacyCommands => true;
+            public string? FirmwareName => null;
+            public string? FirmwareVersion => null;
+            public bool? ConsoleConnected => owner.InputConnected;
+            public string? LastConnectionError => null;
+            public string? InputEndpoint => null;
+            public long InputEpoch { get; set; }
+            public long ConnectionEpoch => InputEpoch;
+            public bool ControllerConnected => owner.InputConnected;
+            public bool IsConnected() => owner.InputConnected;
+            public bool CanAcceptManualInput => owner.InputConnected;
+            public IPadInput CreatePad() => throw new NotSupportedException();
+            public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
+                => owner.CommandAsync(request, token);
+            public SwitchReport GetReport() => new();
+            public void Down(ECKey key) { }
+            public void Up(ECKey key) { }
+            public void LeftDirection(DirectionKey key, bool down) { }
+            public void RightDirection(DirectionKey key, bool down) { }
+            public void HatDirection(DirectionKey key, bool down) { }
+            public void ApplyReport(SwitchReport report) { }
+            public void Reset() { }
+            public bool UnPair() => false;
+            public bool ChangeAmiiboIndex(byte index) => false;
+            public bool ChangeControllerMode(byte mode) => false;
+            public bool ChangeControllerColor(byte[] color) => false;
+            public bool SaveAmiibo(byte index, byte[] data) => false;
+        }
     }
 
     private sealed class FakeServerClient : IServerClient

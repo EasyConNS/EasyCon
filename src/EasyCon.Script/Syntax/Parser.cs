@@ -19,9 +19,9 @@ internal sealed partial class Parser
         _diagnostics.AddRange(lexer.Diagnostics);
     }
 
-    /// <summary>IMPORT 解析基准：语法树携带的目录（R2 = 导入文件所在目录，
-    /// docs/ModuleImportRules.md）；缺省 = 本文件同目录（单文件场景）。</summary>
-    string _importBase => _syntaxTree.ImportBase ?? _filePath;
+    /// <summary>IMPORT 解析基准：语法树携带的 lib/ 目录（R2 = 项目 lib/ 目录，
+    /// docs/ModuleImportRules.md）；缺省 = 本文件同目录的 lib/（单文件场景）。</summary>
+    string _importBase => _syntaxTree.ImportBase ?? Path.Combine(_filePath, "lib");
 
     public DiagnosticBag Diagnostics => _diagnostics;
 

@@ -226,9 +226,7 @@ public static partial class BytecodeEncoder
                 case SsaOp.RuntimeValue:
                     {
                         var name = ((RuntimeValueNameSymbol)v.Aux!).Name;
-                        if (name == Syntax.RuntimeValues.Time)
-                            EmitStagedCall(EcsOpcode.CallN, unchecked((int)(EcsSyscall.CallFlag | (uint)EcsSyscall.Time)), Array.Empty<SsaValue>(), Slot(v));
-                        else if (name == Syntax.RuntimeValues.App)
+                        if (name == Syntax.RuntimeValues.App)
                             EmitStagedCall(EcsOpcode.CallN, unchecked((int)(EcsSyscall.CallFlag | (uint)EcsSyscall.App)), Array.Empty<SsaValue>(), Slot(v));
                         else
                             throw Fail($"不支持的运行时值 {name}");

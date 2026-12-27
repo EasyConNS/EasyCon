@@ -123,8 +123,10 @@ public sealed class EcxBytecodeGenerator
             return Fail();
         }
 
-        ValidateEcxLimits(program, mainBody);
-        PrepareFunctions(program);
+        // 可达性先行：不可达函数不生成字节码，限制检查也只覆盖可达函数（与发射范围一致）
+        HashSet<FunctionSymbol> reachable = ReachableFunctions(program);
+        ValidateEcxLimits(program, mainBody, reachable);
+        PrepareFunctions(program, reachable);
         PrepareVariables(mainBody, program);
         if (_diagnostics.Count > 0)
             return Fail();
@@ -219,7 +221,8 @@ public sealed class EcxBytecodeGenerator
 
     #region Planning
 
-    private void PrepareFunctions(BoundProgram program)
+    /// <summary>从 main 出发按调用边 BFS 收集可达用户函数（含 main）；不可达函数不发射、不检查限制。</summary>
+    private static HashSet<FunctionSymbol> ReachableFunctions(BoundProgram program)
     {
         var reachable = new HashSet<FunctionSymbol> { program.MainFunction };
         var queue = new Queue<FunctionSymbol>();
@@ -236,7 +239,11 @@ public sealed class EcxBytecodeGenerator
                     queue.Enqueue(call.Function);
             }
         }
+        return reachable;
+    }
 
+    private void PrepareFunctions(BoundProgram program, HashSet<FunctionSymbol> reachable)
+    {
         List<FunctionSymbol> funcs = reachable
             .Where(f => f != program.MainFunction)
             .OrderBy(f => f.Name, StringComparer.Ordinal)
@@ -265,8 +272,9 @@ public sealed class EcxBytecodeGenerator
     /// 1. 函数不能有参数和返回值；
     /// 2. 所有变量必须都是全局变量（函数体内不得声明局部变量或局部循环变量）；
     /// 3. 不能有识图、OCR 等命令（标签引用与非白名单内置函数一律拒绝）。
+    /// 只检查可达函数（不可达函数不生成字节码，与 PrepareFunctions 的发射范围一致）。
     /// </summary>
-    private void ValidateEcxLimits(BoundProgram program, BoundBlockStatement mainBody)
+    private void ValidateEcxLimits(BoundProgram program, BoundBlockStatement mainBody, HashSet<FunctionSymbol> reachable)
     {
         if (program.ILNames.Length > 0)
         {
@@ -275,7 +283,7 @@ public sealed class EcxBytecodeGenerator
 
         foreach ((FunctionSymbol fn, BoundBlockStatement body) in program.Functions)
         {
-            if (fn == program.MainFunction || BuiltinFunctions.IsBuiltin(fn) || fn.LibraryName != "internal")
+            if (fn == program.MainFunction || !reachable.Contains(fn) || BuiltinFunctions.IsBuiltin(fn) || fn.LibraryName != "internal")
                 continue;
 
             if (fn.Parameters.Length > 0)
@@ -318,7 +326,8 @@ public sealed class EcxBytecodeGenerator
 
         IEnumerable<BoundBlockStatement> allBodies = new[] { mainBody }
             .Concat(program.Functions
-                .Where(kv => kv.Key != program.MainFunction && !BuiltinFunctions.IsBuiltin(kv.Key) && kv.Key.LibraryName == "internal")
+                .Where(kv => kv.Key != program.MainFunction && reachable.Contains(kv.Key)
+                    && !BuiltinFunctions.IsBuiltin(kv.Key) && kv.Key.LibraryName == "internal")
                 .Select(kv => kv.Value));
         foreach (BoundNode n in allBodies.SelectMany(Walk))
         {

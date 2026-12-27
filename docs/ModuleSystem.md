@@ -19,8 +19,9 @@ ModuleCompilePipeline（逐模块）：接口先行预提取（.eci 缓存）→
 EcxPipeline.Link ─► EcxImage（桌面 EcxInterpreter 与 MCU C VM 共用同一产物）
 ```
 
-- **导入规则**：R1 模块同目录互见（目录即包）、R2 导入基准 = 导入文件所在目录、R3 main 隐式导入
-  lib/、R4 跨目录显式导入、R5 模块名 = 相对主脚本目录的规范化路径、R7 主脚本并列互不打扰
+- **导入规则**：R1 模块同目录互见（目录即包）、R2 导入基准 = 项目 lib/ 目录（只允许相对路径，
+  与 R3 重复的显式导入以显式为准：AS 别名优先）、R3 main 隐式导入 lib/、R4 lib/ 子目录显式导入、
+  R5 模块名 = 相对主脚本目录的规范化路径、R7 主脚本并列互不打扰
   （入口所在目录豁免同目录互见）——完整规则与可见环的编译序论证见 `docs/ModuleImportRules.md`；
   `ezcon init` 生成的骨架是该规则的参考布局。
 - **无源码级合并**：任何编译只 parse 自己那份源码；stdlib（std/vision）内嵌源码随编译器发布，

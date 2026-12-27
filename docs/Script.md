@@ -1034,16 +1034,18 @@ REBOOT
   主脚本只默认导入 std/vision/lib，不与同目录其他脚本互见。
 - **模块同目录互相可见**：同一目录内的模块互见函数/结构体/常量，无需 IMPORT；扫描不递归，
   lib/ 的各级子目录各自适用该规则。
-- **lib/ 目录自动导入**：主脚本同目录 `lib/*.ecs` 自动对主脚本可见（lib 内文件互见同上）。
-- **跨目录必须显式导入**：导入路径相对**当前脚本所在目录**解析。
+- **lib/ 目录自动导入**：主脚本同目录 `lib/*.ecs` 自动对主脚本可见（lib 内文件互见同上）；
+  显式 `IMPORT` 与自动导入重复时以显式导入为准：有 `AS` 用别名限定访问，无 `AS` 与隐式导入无异。
+- **lib/ 子目录必须显式导入**：导入路径相对**项目 lib/ 目录**解析，只允许相对路径；
+  lib/ 之外的脚本不可导入。
 
 完整规则与编译序见 [ModuleImportRules.md](ModuleImportRules.md)；脚手架可通过
 `ezcon init` 生成（见 §11.4）。
 
 ```ecs
-# 显式导入（跨目录时必须；须放在脚本开头）
-IMPORT "net/http.ecs"          # → 当前目录 net/http.ecs，模块名 "net/http"
-IMPORT "lib/tools.ecs" AS t    # AS 别名：只能 t.func() 限定访问
+# 显式导入（lib/ 子目录必须；须放在脚本开头；路径相对 lib/）
+IMPORT "net/http.ecs"          # → lib/net/http.ecs，模块名 "lib/net/http"
+IMPORT "tools.ecs" AS t        # lib/tools.ecs（顶层已自动导入；重复导入以显式为准）；AS 别名：只能 t.func() 限定访问
 
 # 同目录 / lib/ 内的函数直接调用，无需 IMPORT
 $r = twice(21)

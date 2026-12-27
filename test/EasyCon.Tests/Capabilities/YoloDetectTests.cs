@@ -77,7 +77,7 @@ public class YoloDetectTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
 
@@ -99,7 +99,7 @@ public class YoloDetectTests
             """,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(warmup.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "清场脚本必须编译通过");
         warmup.Run(new CancellationTokenSource().Token, new CapabilitySet

@@ -61,6 +61,20 @@ public sealed class RemoteControllerSession : IControllerDevice
 
     public IPadInput CreatePad() => new RemotePadInput(this);
 
+    /// <summary>手柄控制抽象的串口命令通道：经 server 的 MCU 命令端点下发（异步，失败记录日志）。</summary>
+    public async Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
+    {
+        try
+        {
+            return await _server.McuCommandAsync(request, token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.AddLog($"设备操作失败: {ex.Message}");
+            return new DeviceCommandResultDto(false, null, null);
+        }
+    }
+
     public void Down(ECKey key)
     {
         lock (_reportGate) key.Down(_report);

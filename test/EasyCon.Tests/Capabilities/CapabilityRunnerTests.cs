@@ -38,7 +38,7 @@ public class CapabilityRunnerTests
     {
         var engine = new EasyScriptEngine();
         var session = engine.FromSource(Script,
-            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet.Create("lbl"), UseDiskCache = false } });
+            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet.Create("lbl") } });
 
         var io = new RecordingIo();
         var pad = new RecordingPad();

@@ -16,9 +16,7 @@ public sealed class SyntaxTree
     private SyntaxTree(SourceText text, ParseHandler handler, string? importBase)
     {
         Text = text;
-        ImportBase = importBase ?? (Text.FileName != ""
-            ? Path.GetDirectoryName(Path.GetFullPath(Text.FileName))!
-            : null);
+        ImportBase = importBase ?? ImportPath.DeriveLibBase(Text.FileName);
 
         handler(this, out var root, out var diagnostics);
 
@@ -26,7 +24,7 @@ public sealed class SyntaxTree
         Root = root;
     }
 
-    /// <summary>IMPORT 解析基准（导入基准 = 导入文件所在目录（docs/ModuleImportRules.md R2））。
+    /// <summary>IMPORT 解析基准 = 项目 lib/ 目录（docs/ModuleImportRules.md R2：只允许相对路径）。
     /// null = 单文件无路径场景（IMPORT 一律报不存在）。</summary>
     public string? ImportBase { get; }
 

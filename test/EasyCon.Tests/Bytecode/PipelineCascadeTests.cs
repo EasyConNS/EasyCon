@@ -18,7 +18,7 @@ public class PipelineCascadeTests
         try
         {
             // bad（lib/ 顶层，R3 自动导入）：绑定错误；
-            // ok（lib/sub/ 子目录，R4 需显式导入 "lib/sub/ok.ecs"；
+            // ok（lib/sub/ 子目录，R4 需显式导入 "sub/ok.ecs"（路径相对 lib/）；
             // 所在目录无同目录兄弟，与 bad 无依赖边）；main 显式导入 ok
             File.WriteAllText(Path.Combine(dir, "lib", "bad.ecs"),
                 "FUNC bad():INT\n    RETURN $nope\nENDFUNC\n");
@@ -26,10 +26,10 @@ public class PipelineCascadeTests
             File.WriteAllText(Path.Combine(dir, "lib", "sub", "ok.ecs"),
                 "FUNC ok():INT\n    RETURN 1\nENDFUNC\n");
             File.WriteAllText(Path.Combine(dir, "main.ecs"),
-                "IMPORT \"lib/sub/ok.ecs\"\n$v = ok()\n");
+                "IMPORT \"sub/ok.ecs\"\n$v = ok()\n");
 
             var project = ProjectCompiler.CompileProject(Path.Combine(dir, "main.ecs"),
-                new CompileOptions { UseDiskCache = false, UseProcessCache = false });
+                new CompileOptions { });
 
             Assert.That(project.Success, Is.False, "bad 失败 → 项目整体失败");
             var codes = project.Diagnostics.Where(d => d.IsError).Select(d => d.Code).ToList();
@@ -61,7 +61,7 @@ public class PipelineCascadeTests
                 "$v = alpha() + beta()\n");
 
             var project = ProjectCompiler.CompileProject(Path.Combine(dir, "main.ecs"),
-                new CompileOptions { UseDiskCache = false, UseProcessCache = false });
+                new CompileOptions { });
 
             Assert.That(project.Success, Is.True, string.Join("; ", project.Diagnostics));
             Assert.That(project.Image!.Functions.Select(f => f.Name), Does.Contain("$eval").Or.Contain("<main>"));

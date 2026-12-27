@@ -85,43 +85,14 @@ public sealed class CompileOptions
 {
     /// <summary>外部变量名集合（识图标签等）。</summary>
     public ImmutableHashSet<string>? ExtVars { get; set; }
-    /// <summary>启用 obj/ 磁盘模块缓存（默认 true；需要纯内存编译的宿主可置 false，
-    /// 由进程级 <see cref="UseProcessCache"/> 兜底，ModuleSystem.md §7）。</summary>
-    public bool UseDiskCache { get; set; } = true;
-    /// <summary>启用仅含消息的磁盘错误缓存。需要完整诊断的宿主可关闭。</summary>
-    public bool UseDiskErrorCache { get; set; } = true;
     /// <summary>false 时跳过 SSA 优化（DumpIr --raw 用）。</summary>
     public bool Optimize { get; set; } = true;
-    /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa（对拍/诊断用；不进 .ecm）。</summary>
-    public bool KeepSsa { get; set; }
-    /// <summary>obj/ 缓存目录覆盖（缺省 = 脚本同目录 obj/）。</summary>
-    public string? ObjDir { get; set; }
-    /// <summary>缓存 GC 文件超龄阈值（缺省 30 天）。</summary>
-    public TimeSpan? GcMaxAge { get; set; }
-    /// <summary>
-    /// 进程级产物缓存（仅 UseDiskCache=false 的现编路径生效）：同源码⊕依赖接口⊕选项的模块
-    /// 免重编，命中反序列化出新实例（无别名共享）。与磁盘缓存正交；统计见
-    /// ModuleProjectResult.ProcessCacheHits/Misses/StoreSkips。
-    /// </summary>
-    public bool UseProcessCache { get; set; } = true;
+    /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa。PC 抽象执行器（SsaVm）直接消费 SSA，默认开启。</summary>
+    public bool KeepSsa { get; set; } = true;
 
-    /// <summary>
-    /// 影响编译产物的选项指纹（缓存键成分，docs/ModuleSystem.md §7.2）。
-    /// 新增产物影响型选项时只需在此列出；KeepSsa（不写入序列化产物）与
-    /// UseDiskCache/UseDiskErrorCache/UseProcessCache/ObjDir/GcMaxAge（与产物内容无关）恒不进键。
-    /// </summary>
+    /// <summary>影响编译产物的选项指纹（编译恒现编，无缓存；指纹供产物代数标记）。</summary>
     public string ProductFingerprint()
-    {
-        // M = 产物代数：凡「同源码会编出不同产物/语义」的编译器变更（作用域/路径/指令集等）
-        // 必须 +1，使全部旧缓存按未命中重编，不写迁移。2026-10-06 自 7 重置为 1
-        // （无旧版缓存、仅开发测试；旧履历 M4–M7 删除）。M2：参数/出站窗口按函数需求分配。
-        // M5：声音接口改为 AUDIO_LOAD/AUDIO_SCORE/AUDIO_UNLOAD。M6：AUDIO_SCORE 返回 INT。
-        // M7：合入 SSA 全局提升修复，使旧音频分支的编译缓存失效。
-        // M9：统一为完整操作数的执行计划，旧寄存器上限错误缓存失效。
-        // M10：ECM1 类型表字段大小不再截断，失效此前可写入但有损的缓存。
-        // M11：统一函数调用；输出按文本分段；调用点填充 ECS 默认参数。
-        return $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=11";
-    }
+        => $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=11";
 }
 
 public sealed class Compilation
@@ -154,7 +125,7 @@ public sealed class Compilation
 
     /// <summary>
     /// 统一链路编译（脚本文件）：Parser → ProjectCompiler（模块图 + lib/ 自动加载）
-    /// → 逐模块独立编译（obj/ 缓存按 options.UseDiskCache）→ EcxPipeline.Link → EcxImage。
+    /// → 逐模块独立编译（恒现编）→ EcxPipeline.Link → EcxImage。
     /// </summary>
     public static CompileResult CompileFile(string path, CompileOptions? options = null)
     {

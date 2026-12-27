@@ -327,7 +327,7 @@ public class QQNotificationTests
             settings: ReadySettings(attachImage: false));
         RecordingIo io = new();
         IScriptSession session = new EasyScriptEngine().FromSource("ALERT \"完成\"\nPRINT \"继续执行\"",
-            new ScriptHostOptions { Compile = new EasyCon.Script.CompileOptions { UseDiskCache = false } });
+            new ScriptHostOptions { Compile = new EasyCon.Script.CompileOptions { } });
         Task script = Task.Run(() => session.Run(CancellationToken.None,
             new CapabilitySet { Console = new ConsoleIoAdapter(io, service) }));
         try

@@ -19,17 +19,6 @@ public sealed class ModuleProjectResult
     public List<Diagnostic> Diagnostics = new();
     /// <summary>警告（不阻断编译；MD_AMBIGUOUS_EXPORT 等，§6）。</summary>
     public List<string> Warnings = new();
-    public int CacheHits;
-    public int CacheMisses;
-    /// <summary>错误缓存命中次数（§7.3 重放）。</summary>
-    public int ErrorHits;
-    /// <summary>进程级产物缓存命中/未命中次数（仅 UseDiskCache=false 时计数）。</summary>
-    public int ProcessCacheHits;
-    public int ProcessCacheMisses;
-    /// <summary>本次编译中因接口超出缓存格式而跳过进程缓存写入的模块数。</summary>
-    public int ProcessCacheStoreSkips;
-    /// <summary>缓存 GC 删除的过期文件数（§7.3）。</summary>
-    public int GarbageCollected;
     /// <summary>全项目编译耗时聚合（逐模块累加）。</summary>
     public CompilationTiming Timing { get; } = new();
     /// <summary>主脚本语法树（format/ToCode 用）。</summary>
@@ -74,17 +63,15 @@ public static class ProjectCompiler
         var mainTree = SyntaxTree.Load(mainPath);
         result.Timing.FileLoad += sw.Elapsed;
 
-        return CompileCore(mainTree, scriptDir,
-            options.ObjDir ?? Path.Combine(scriptDir, "obj"), options, result);
+        return CompileCore(mainTree, scriptDir, options, result);
     }
 
-    /// <summary>从内存源码编译（单文件场景：磁盘缓存仅显式提供 objDir 时启用）。</summary>
+    /// <summary>从内存源码编译（单文件场景）。</summary>
     public static ModuleProjectResult CompileProject(SyntaxTree mainTree, CompileOptions? options = null)
     {
         options ??= new CompileOptions();
         var result = new ModuleProjectResult();
-        return CompileCore(mainTree, scriptDir: null,
-            objDir: options.ObjDir ?? "", options, result);
+        return CompileCore(mainTree, scriptDir: null, options, result);
     }
 
     /// <summary>从带源文件路径的内存源码编译（保留编辑器未保存内容，IMPORT 解析含同目录 lib/）。</summary>
@@ -95,19 +82,13 @@ public static class ProjectCompiler
         options ??= new CompileOptions();
         var result = new ModuleProjectResult();
         scriptDir = Path.GetFullPath(scriptDir);
-        return CompileCore(mainTree, scriptDir,
-            options.ObjDir ?? (options.UseDiskCache ? Path.Combine(scriptDir, "obj") : ""),
-            options, result);
+        return CompileCore(mainTree, scriptDir, options, result);
     }
 
-    static ModuleProjectResult CompileCore(SyntaxTree mainTree, string? scriptDir, string objDir,
+    static ModuleProjectResult CompileCore(SyntaxTree mainTree, string? scriptDir,
         CompileOptions options, ModuleProjectResult result)
     {
-        ModuleCache? cache = null;
-        if (options.UseDiskCache && objDir.Length > 0)
-            cache = ModuleCache.TryCreate(objDir);
-
-        // 主树语法错误：编译前短路（不建图、不触碰缓存统计）
+        // 主树语法错误：编译前短路（不建图）
         if (mainTree.Diagnostics.Where(d => d.IsError).ToList() is { Count: > 0 } mainTreeErrors)
         {
             result.Diagnostics.AddRange(mainTreeErrors);
@@ -123,7 +104,7 @@ public static class ProjectCompiler
         }
         result.Diagnostics.AddRange(diagnostics.Where(d => !d.IsError));   // 非致命提示透传
 
-        var pipeline = new ModuleCompilePipeline(graph.Nodes, cache, options, result);
+        var pipeline = new ModuleCompilePipeline(graph.Nodes, options, result);
         if (!pipeline.CompileAll(graph.CompileOrder))
         {
             result.MainTree = mainTree;
@@ -146,16 +127,6 @@ public static class ProjectCompiler
                 else
                     seenExports[(e.Name, e.NParams)] = art.Name;
             }
-        }
-
-        // 缓存 GC（§7.3）：引用闭包之外且 mtime 超龄的产物/错误文件
-        if (cache != null)
-        {
-            var keepFileNames = graph.CompileOrder
-                .Where(n => pipeline.CacheKeys.ContainsKey(n.Name))
-                .Select(n => ModuleCacheKeys.FileName(n.Name, pipeline.CacheKeys[n.Name]))
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            result.GarbageCollected = cache.GarbageCollect(keepFileNames, options.GcMaxAge ?? TimeSpan.FromDays(30));
         }
 
         result.NativeSymbols = pipeline.NativeSymbols.ToImmutableArray();

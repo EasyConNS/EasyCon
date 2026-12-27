@@ -11,8 +11,8 @@ namespace EasyCon.Tests;
 
 /// <summary>
 /// 测试 lib 导入语义（docs/ModuleImportRules.md：R1 同目录互见、
-/// R2 导入基准 = 导入文件所在目录、R3 main 隐式导入 lib/——用例不再显式 import lib、
-/// R4 跨目录必须显式导入）、隔离绑定、解析限制。
+/// R2 导入基准 = 项目 lib/ 目录（只允许相对路径）、R3 main 隐式导入 lib/（重复显式导入忽略）、
+/// R4 lib/ 子目录必须显式导入）、隔离绑定、解析限制。
 /// </summary>
 [TestFixture]
 public class LibTests
@@ -52,7 +52,7 @@ public class LibTests
 
     private string WriteOuter(string fileName, string code)
     {
-        // lib/ 之外、main 同目录之外的目录（R4：跨目录必须显式导入）
+        // lib/ 之外的目录：不自动导入，也不可显式导入（R2/R4）
         var path = Path.Combine(_tempDir, "other", fileName);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, code);
@@ -63,13 +63,13 @@ public class LibTests
     {
         if (compileResult.Image == null)
             throw new Exception($"编译错误: {string.Join("; ", compileResult.Diagnostics.Where(d => d.IsError).Select(d => d.Message))}");
-        return EcxVm.Run(compileResult.Image!, EcsTestHost.Capabilities(new MockOutputAdapter()),
-            new CancellationTokenSource().Token, [], compileResult.NativeSymbols);
+        return SsaVm.Run(compileResult, EcsTestHost.Capabilities(new RecordingIo()),
+            new CancellationTokenSource().Token, []);
     }
 
     private static (CompileResult Result, bool Success, List<string> Errors) CompileFile(string filePath)
     {
-        var result = Compilation.CompileFile(filePath, new CompileOptions { UseDiskCache = false });
+        var result = Compilation.CompileFile(filePath, new CompileOptions { });
         var errors = result.Diagnostics.Where(d => d.IsError).Select(d => d.Message).ToList();
         return (result, errors.Count == 0, errors);
     }
@@ -502,18 +502,18 @@ ENDFUNC
 
     #endregion
 
-    #region import 语句显式导入（R4：跨目录必须显式导入）
+    #region import 语句显式导入（R2：相对 lib/；R4：子目录必须显式导入）
 
     [Test]
-    public void Import_LoadsLibFile()
+    public void Import_LoadsLibSubdirFile()
     {
-        // R4：显式导入外部目录模块（相对导入文件目录解析）
-        WriteOuter("math.ecs", @"
+        // R4：显式导入 lib/ 子目录模块（路径相对 lib/ 解析）
+        WriteLib("sub/math.ecs", @"
 FUNC triple($x) : int
     RETURN $x * 3
 ENDFUNC
 ");
-        var mainPath = WriteMain(@"IMPORT ""other/math.ecs""
+        var mainPath = WriteMain(@"IMPORT ""sub/math.ecs""
 $r = triple(7)
 RETURN $r");
         var (compilation, success, errors) = CompileFile(mainPath);
@@ -527,18 +527,18 @@ RETURN $r");
     [Test]
     public void Import_MultipleImports()
     {
-        WriteOuter("a.ecs", @"
+        WriteLib("sub/a.ecs", @"
 FUNC add($a, $b) : int
     RETURN $a + $b
 ENDFUNC
 ");
-        WriteOuter("b.ecs", @"
+        WriteLib("sub/b.ecs", @"
 FUNC mul($a, $b) : int
     RETURN $a * $b
 ENDFUNC
 ");
-        var mainPath = WriteMain(@"IMPORT ""other/a.ecs""
-IMPORT ""other/b.ecs""
+        var mainPath = WriteMain(@"IMPORT ""sub/a.ecs""
+IMPORT ""sub/b.ecs""
 $r = add(mul(3, 4), 5)
 RETURN $r");
         var (compilation, success, errors) = CompileFile(mainPath);
@@ -547,6 +547,134 @@ RETURN $r");
 
         var result = EvalResult(compilation);
         Assert.That(result.AsInt(), Is.EqualTo(17));
+    }
+
+    [Test]
+    public void Import_DuplicateAutoImport_Ignored()
+    {
+        // R3 重复导入：lib/ 顶层已自动导入，显式 IMPORT 同名模块直接忽略（不报错、不重复编译）
+        WriteLib("math.ecs", @"
+FUNC add($a, $b) : int
+    RETURN $a + $b
+ENDFUNC
+");
+        var mainPath = WriteMain(@"IMPORT ""math.ecs""
+IMPORT ""math.ecs""
+$r = add(10, 20)
+RETURN $r");
+        var (compilation, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.True, string.Join("; ", errors));
+        Assert.That(compilation.Artifacts.Count(a => a.Name == "lib/math"), Is.EqualTo(1));
+        Assert.That(EvalResult(compilation).AsInt(), Is.EqualTo(30));
+    }
+
+    [Test]
+    public void Import_DuplicateAutoImport_AliasTakesPrecedence()
+    {
+        // 重复导入以显式导入为准：有 AS → 按别名限定访问（覆盖隐式导入的全局可见）
+        WriteLib("math.ecs", @"
+FUNC add($a, $b) : int
+    RETURN $a + $b
+ENDFUNC
+");
+        var mainPath = WriteMain(@"IMPORT ""math.ecs"" AS m
+$r = m.add(10, 20)
+RETURN $r");
+        var (compilation, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.True, string.Join("; ", errors));
+        Assert.That(EvalResult(compilation).AsInt(), Is.EqualTo(30));
+
+        // 无限定名不可达：显式 AS 名字取代隐式导入的全局注入
+        WriteMain(@"IMPORT ""math.ecs"" AS m
+$r = add(10, 20)
+RETURN $r");
+        var (_, unqualifiedSuccess, unqualifiedErrors) = CompileFile(mainPath);
+        Assert.That(unqualifiedSuccess, Is.False, "有 AS 的重复导入应以别名为准，无限定名不可达");
+        Assert.That(unqualifiedErrors, Has.Some.Contains("add"));
+    }
+
+    [Test]
+    public void Import_DuplicateAutoImport_WithoutAlias_SameAsImplicit()
+    {
+        // 重复导入无 AS → 与隐式导入没有区别（全局可见）
+        WriteLib("math.ecs", @"
+FUNC add($a, $b) : int
+    RETURN $a + $b
+ENDFUNC
+");
+        var mainPath = WriteMain(@"IMPORT ""math.ecs""
+$r = add(10, 20)
+RETURN $r");
+        var (compilation, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.True, string.Join("; ", errors));
+        Assert.That(EvalResult(compilation).AsInt(), Is.EqualTo(30));
+    }
+
+    [Test]
+    public void Import_AbsolutePath_Rejected()
+    {
+        // R2：IMPORT 必须是相对路径
+        var abs = Path.Combine(_libDir, "math.ecs").Replace('\\', '/');
+        var mainPath = WriteMain($"IMPORT \"{abs}\"\n$x = 1\n");
+        var (_, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.False);
+        Assert.That(errors, Has.Some.Contains("相对路径"));
+    }
+
+    [Test]
+    public void Import_OutsideLib_Rejected()
+    {
+        // R2：逃出 lib/ 的相对路径（../）不可导入
+        WriteOuter("math.ecs", "FUNC triple($x) : int\n    RETURN $x * 3\nENDFUNC\n");
+        var mainPath = WriteMain("IMPORT \"../other/math.ecs\"\n$x = 1\n");
+        var (_, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.False);
+        Assert.That(errors, Has.Some.Contains("lib/"));
+    }
+
+    [Test]
+    public void Import_LibSubdirNotAutoImported()
+    {
+        // R3 不传递：lib/ 子目录模块未显式导入 → 不可见
+        WriteLib("sub/math.ecs", @"
+FUNC triple($x) : int
+    RETURN $x * 3
+ENDFUNC
+");
+        var mainPath = WriteMain("$r = triple(7)");
+        var (_, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.False);
+        Assert.That(errors, Has.Some.Contains("找不到"));
+    }
+
+    [Test]
+    public void Import_LibModuleImportsTopLevelLib()
+    {
+        // lib/ 子目录模块显式导入 lib/ 顶层模块（路径相对 lib/；R3 不传递到子目录模块）
+        WriteLib("math.ecs", @"
+FUNC add($a, $b) : int
+    RETURN $a + $b
+ENDFUNC
+");
+        WriteLib("sub/wrap.ecs", @"
+IMPORT ""math.ecs""
+FUNC addTen($x) : int
+    RETURN add($x, 10)
+ENDFUNC
+");
+        var mainPath = WriteMain(@"IMPORT ""sub/wrap.ecs""
+$r = addTen(5)
+RETURN $r");
+        var (compilation, success, errors) = CompileFile(mainPath);
+
+        Assert.That(success, Is.True, string.Join("; ", errors));
+        Assert.That(EvalResult(compilation).AsInt(), Is.EqualTo(15));
     }
 
     [Test]

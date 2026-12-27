@@ -66,7 +66,7 @@ public class NetHandleTests
     {
         var engine = new EasyScriptEngine();
         var session = engine.FromSource(source,
-            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false } });
+            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty } });
         return (session, new RecordingIo());
     }
 
@@ -130,7 +130,7 @@ public class NetHandleTests
     public void NewNetFunctions_CarryVisionFeatureBit_AndDegradeOnCvm()
     {
         var result = Compilation.CompileSource(Script,
-            new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false });
+            new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty });
         Assert.That(result.Diagnostics.Where(d => d.IsError).ToList(), Is.Empty, "编译失败");
         Assert.That(result.Image!.Features & EcsImageFeatures.Vision, Is.Not.Zero, "NET 句柄族 → VISION");
     }
@@ -190,7 +190,7 @@ public class NetPpocrRealModelTests
 
         var engine = new EasyScriptEngine();
         var session = engine.FromSource(source,
-            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false } });
+            new ScriptHostOptions { Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty } });
         var io = new RecordingIo();
         using var inference = new DnnInference();
         var caps = new CapabilitySet
@@ -298,7 +298,7 @@ public class NetPpocrRealModelTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
 
@@ -370,7 +370,7 @@ public class NetPpocrRealModelTests
         var session = engine.FromSource(source,
             new ScriptHostOptions
             {
-                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
             });
         Assert.That(session.Info.Diagnostics.Where(d => d.IsError), Is.Empty, "脚本必须编译通过");
 

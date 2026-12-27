@@ -35,14 +35,11 @@ public static class EcxExportService
         string source,
         string? sourcePath,
         IEnumerable<string>? externalLabels = null,
-        bool stripDebug = true,
-        bool useDiskCache = false)
+        bool stripDebug = true)
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels, useDiskCache: useDiskCache);
-        // .err 只保存消息，重放会丢失原始诊断的位置和错误码。
-        options.UseDiskErrorCache = false;
+        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels);
         CompileResult compilation = string.IsNullOrWhiteSpace(sourcePath)
             ? Compilation.CompileSource(source, options)
             : Compilation.CompileSource(source, Path.GetFullPath(sourcePath), options);

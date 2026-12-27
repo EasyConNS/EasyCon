@@ -66,7 +66,7 @@ public class PokemonBoxIdentifyTests
                 // fileName 传真实路径：lib/ 自动加载与导入基准 = 源文件所在目录
                 var session = engine.FromSource(source, scriptPath, new ScriptHostOptions
                 {
-                    Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty, UseDiskCache = false },
+                    Compile = new CompileOptions { ExtVars = ImmutableHashSet<string>.Empty },
                 });
                 Assert.That(session.Info.Diagnostics.Where(d => d.IsError).ToList(), Is.Empty,
                     $"{Path.GetFileName(imagePath)} 脚本编译失败");

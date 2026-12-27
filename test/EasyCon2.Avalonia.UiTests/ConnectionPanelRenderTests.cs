@@ -36,7 +36,12 @@ public partial class MainWindowSaveTests
             FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, AvaloniaUiDispatcher.Instance);
             List<bool> notifications = [];
             vm.PropertyChanged += (_, _) => notifications.Add(Dispatcher.UIThread.CheckAccess());
-            foreach (IAsyncRelayCommand command in new[] { vm.CompileFlashCommand, vm.ClearFlashCommand })
+            Task compile = ((IAsyncRelayCommand)vm.CompileFlashCommand).ExecuteAsync(null);
+            WaitUntil(() => compile.IsCompleted, TimeSpan.FromSeconds(5), "烧录命令未完成");
+            compile.GetAwaiter().GetResult();
+            Assert.That(vm.IsExportDialogOpen, Is.True, "烧录前应弹出格式选择框");
+            notifications.Clear();
+            foreach (IAsyncRelayCommand command in new[] { vm.ConfirmExportCommand, vm.ClearFlashCommand })
             {
                 Task work = command.ExecuteAsync(null);
                 WaitUntil(() => work.IsCompleted, TimeSpan.FromSeconds(5), "烧录命令未完成");
@@ -44,7 +49,7 @@ public partial class MainWindowSaveTests
             }
             Assert.That(services.Messages, Does.Contain("烧录成功"));
             Assert.That(services.Messages, Does.Contain("清除烧录成功"));
-            Assert.That(notifications, Is.EqualTo(new[] { true, true, true, true }));
+            Assert.That(notifications, Is.EqualTo(new[] { true, true, true, true, true }));
         }
         finally
         {

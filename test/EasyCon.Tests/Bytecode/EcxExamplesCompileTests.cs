@@ -88,15 +88,28 @@ public class EcxExamplesCompileTests
     }
 
     [Test]
-    public void Example_LimitViolations_ReportClearDiagnostics()
+    public void Example_BdspSpeedFrame_ExportsAfterGlobalFix()
     {
+        // BDSP 示例的 $5 已提升为全局变量（顶层 $5 = 0），不再违反 ECX 全全局变量限制
         string repo = FindRepoRoot();
         string bdspPath = Path.Combine(repo, "examples", "BDSP图鉴过帧v2.1光速过帧版.txt");
         EcxBytecodeExportResult bdsp = EcxBytecodeExportService.Export(File.ReadAllText(bdspPath), bdspPath);
+        Assert.That(bdsp.Success, Is.True, string.Join("; ", bdsp.Diagnostics.Select(d => d.Message)));
+        Assert.That(bdsp.Bytes!.Length % 10, Is.Zero);
+    }
+
+    [Test]
+    public void Example_LimitViolations_ReportClearDiagnostics()
+    {
+        // 函数内局部变量违反 ECX 限制（BDSP 示例修复前的构造，内联保留作诊断契约）
+        const string localViolation = "FUNC GUO\n    $5 = 3\nENDFUNC\nCALL GUO\n";
+        EcxBytecodeExportResult bdsp = EcxBytecodeExportService.Export(localViolation, "local-violation.ecs");
         Assert.That(bdsp.Success, Is.False);
         List<string> bdspErrors = bdsp.Diagnostics.Where(d => d.IsError).Select(d => d.Message).ToList();
         Assert.That(bdspErrors, Has.Count.EqualTo(1));
         Assert.That(bdspErrors[0], Does.Contain("$5").And.Contain("局部变量"));
+
+        string repo = FindRepoRoot();
 
         string ocrPath = Path.Combine(repo, "examples", "ppocr-det-find.ecs");
         EcxBytecodeExportResult ocr = EcxBytecodeExportService.Export(File.ReadAllText(ocrPath), ocrPath);

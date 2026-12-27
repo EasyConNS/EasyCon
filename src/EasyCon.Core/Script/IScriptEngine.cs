@@ -10,7 +10,7 @@ public sealed class ScriptHostOptions
 {
     public CapabilitySet Capabilities { get; init; } = new();
 
-    public CompileOptions Compile { get; init; } = new() { UseDiskCache = false };
+    public CompileOptions Compile { get; init; } = new();
 
     /// <summary>ARG(i) 脚本参数。</summary>
     public string[] Args { get; init; } = [];

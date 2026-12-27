@@ -1,9 +1,12 @@
 using CommunityToolkit.Mvvm.Input;
+using EasyCon.Core.Capabilities;
 using EasyCon.Core.Services;
 using EasyCon.Protocol;
 using EasyCon2.Avalonia.Connection;
 using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Services;
+using EasyDevice;
+using EasyScript;
 using System.Collections.Concurrent;
 
 namespace EasyCon2.Avalonia.Core.Tests;
@@ -73,7 +76,7 @@ public class FlashFirmwareViewModelTests
         public bool TryConnect(string port) => false;
         public string? AutoConnect() => null;
         public void Disconnect() { }
-        public IControllerDevice GetDevice() => null!;
+        public IControllerDevice GetDevice() => new FakeController(this);
         public void Reset() { }
         public async Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
         {
@@ -83,6 +86,39 @@ public class FlashFirmwareViewModelTests
         }
 
         public bool UnPair() => false;
+
+        /// <summary>假手柄设备：串口命令转发回 FakeDeviceService 记录，其余成员测试不涉及。</summary>
+        private sealed class FakeController(FakeDeviceService owner) : IControllerDevice
+        {
+            public bool InputConnected => owner.IsConnected;
+            public bool SupportsLegacyCommands => true;
+            public string? FirmwareName => null;
+            public string? FirmwareVersion => null;
+            public bool? ConsoleConnected => owner.IsConnected;
+            public string? LastConnectionError => null;
+            public string? InputEndpoint => null;
+            public long InputEpoch { get; set; }
+            public long ConnectionEpoch => InputEpoch;
+            public bool ControllerConnected => owner.IsConnected;
+            public bool IsConnected() => owner.IsConnected;
+            public bool CanAcceptManualInput => owner.IsConnected;
+            public IPadInput CreatePad() => throw new NotSupportedException();
+            public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
+                => owner.CommandAsync(request, token);
+            public SwitchReport GetReport() => new();
+            public void Down(ECKey key) { }
+            public void Up(ECKey key) { }
+            public void LeftDirection(DirectionKey key, bool down) { }
+            public void RightDirection(DirectionKey key, bool down) { }
+            public void HatDirection(DirectionKey key, bool down) { }
+            public void ApplyReport(SwitchReport report) { }
+            public void Reset() { }
+            public bool UnPair() => false;
+            public bool ChangeAmiiboIndex(byte index) => false;
+            public bool ChangeControllerMode(byte mode) => false;
+            public bool ChangeControllerColor(byte[] color) => false;
+            public bool SaveAmiibo(byte index, byte[] data) => false;
+        }
     }
 
     private sealed class FakeScriptService(byte[] bytes) : IScriptService
@@ -99,6 +135,10 @@ public class FlashFirmwareViewModelTests
         public string GetFormattedCode() => "";
         public Task<byte[]> BuildAsync(bool stripDebug) => Task.FromResult(bytes);
         public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, bool stripDebug) =>
+            Task.FromResult((true, bytes));
+        public Task<ExportFormatProbe> ProbeFormatsAsync(string scriptText, string? fileName) =>
+            Task.FromResult(new ExportFormatProbe(true, null, true, null));
+        public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format) =>
             Task.FromResult((true, bytes));
         public ScriptRequirements GetRequirements() => new(false, false, true, false);
         public void Run(string scriptPath, string[]? args = null) { }
@@ -157,6 +197,9 @@ public class FlashFirmwareViewModelTests
             () => "PRINT 1", () => null, SynchronousUiDispatcher.Instance);
         Task command = ((IAsyncRelayCommand)viewModel.CompileFlashCommand).ExecuteAsync(null);
         context.Run(command);
+        // 烧录先弹格式选择框，确认导出后才真正烧录
+        Task confirm = ((IAsyncRelayCommand)viewModel.ConfirmExportCommand).ExecuteAsync(null);
+        context.Run(confirm);
         return (log, offThreadKeys);
     }
 

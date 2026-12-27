@@ -1,5 +1,8 @@
 using EasyCon.Core.Capabilities;
+using EasyCon.Protocol;
 using EasyDevice;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace EasyCon2.Avalonia.Services;
 
@@ -22,6 +25,12 @@ public interface IControllerDevice : IManualInputSink, IReporter
     bool IsConnected();
 
     IPadInput CreatePad();
+
+    /// <summary>
+    /// 经手柄控制抽象下发单片机串口命令（烧录/清除/配对等）。实现层负责串口通讯；
+    /// 与画板经 <see cref="IPadInput"/> 下发输入同构——功能侧只依赖本抽象，不直连设备服务。
+    /// </summary>
+    Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default);
 
     bool UnPair();
     bool ChangeAmiiboIndex(byte index);
