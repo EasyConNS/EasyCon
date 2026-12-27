@@ -70,6 +70,14 @@ if exist "%ROOT_DIR%\assets\更新说明.txt" copy /y "%ROOT_DIR%\assets\更新�
 :: 删除调试文件
 if exist "%PUBLISH_DIR%\*.pdb" del /q "%PUBLISH_DIR%\*.pdb"
 
+:: 在全新的暂存目录验证，避免旧 dist 中的 DLL 掩盖漏包。
+if not exist "%PUBLISH_DIR%\MaaFramework.dll" exit /b 1
+"%PUBLISH_DIR%\ezcon.exe" maa doctor
+if errorlevel 1 (
+    echo 错误: Maa 运行时自检失败
+    exit /b 1
+)
+
 :: ========== 移动到dist目录 ==========
 echo 正在移动到dist文件夹...
 

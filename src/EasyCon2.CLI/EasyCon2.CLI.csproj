@@ -19,4 +19,17 @@
     <ProjectReference Include="..\EasyCon.Server\EasyCon.Server.csproj" />
   </ItemGroup>
 
+  <!-- Maa 的 buildTransitive 目标将原生库当作 Content；单文件发布时改为与宿主并列，排除示例插件。 -->
+  <Target Name="PublishMaaWindowsRuntime" AfterTargets="ComputeResolvedFilesToPublishList"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <Error Condition="'@(_MaaFrameworkRuntime)' == ''" Text="Maa win-x64 runtime files were not resolved." />
+    <ItemGroup>
+      <!-- 项目引用传递的路径已规范化，包内原始路径则含有 ..，按完整路径去重。 -->
+      <ResolvedFileToPublish Remove="@(_MaaFrameworkRuntime);@(_MaaFrameworkPlugins)"
+                             MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <ResolvedFileToPublish Include="@(_MaaFrameworkRuntime)"
+                             RelativePath="%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 </Project>
