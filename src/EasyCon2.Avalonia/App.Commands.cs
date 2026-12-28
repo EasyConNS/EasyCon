@@ -63,11 +63,11 @@ public partial class App
         }
     });
 
-    // 切换到主窗口“用户配置”标签页（EasyCon 的偏好设置入口）；仅切换标签，不滚动到顶部。
+    // 打开配置模态框的“用户配置”页（EasyCon 的偏好设置入口）。
     public static readonly Command OpenPreferencesCommand = new(_ =>
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow.DataContext: MainWindowViewModel vm })
-            vm.SelectEditorTabCommand.Execute("2");
+            vm.OpenConfigCommand.Execute("user");
     });
 
     // 复用 MainWindowViewModel.CheckUpdateCommand，与“用户配置”页检查更新完全一致。

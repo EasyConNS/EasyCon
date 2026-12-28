@@ -2,19 +2,16 @@
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 
-:: 设置项目根目录
+:: 设置项目根目录与输出目录
 set "ROOT_DIR=%~dp0.."
 set "PUBLISH_DIR=%ROOT_DIR%\publish"
 set "DIST_DIR=%ROOT_DIR%\dist"
-
-:: 从 Directory.Build.props 自动探测目标框架版本
 set "TFM=net10.0"
-echo 检测到目标框架: %TFM%
 
-:: 创建输出目录
+echo 目标框架: %TFM%
+
+:: 准备干净的输出目录
 if not exist "%DIST_DIR%" mkdir "%DIST_DIR%"
-
-:: 清理发布目录
 if exist "%PUBLISH_DIR%" rmdir /s /q "%PUBLISH_DIR%"
 mkdir "%PUBLISH_DIR%"
 
@@ -57,15 +54,23 @@ for /f %%i in ('git -C "%ROOT_DIR%" rev-parse --short HEAD') do set "COMMIT_ID=%
 if exist "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" ren "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" "EasyCon2.Avalonia.!COMMIT_ID!.exe"
 if exist "%PUBLISH_DIR%\EasyCon2.CLI.exe" ren "%PUBLISH_DIR%\EasyCon2.CLI.exe" "ezcon.exe"
 
-:: ========== 复制额外文件 ==========
-echo 正在复制额外文件...
+:: ========== 复制额外资源 ==========
+echo 正在复制额外资源...
 
-:: 复制固件文件（从 assets/fw）
-if exist "%ROOT_DIR%\assets\fw" xcopy /e /y /q "%ROOT_DIR%\assets\fw\*" "%PUBLISH_DIR%\Firmware\"
+:: 固件目录（assets/fw -> Firmware）
 if not exist "%PUBLISH_DIR%\Firmware" mkdir "%PUBLISH_DIR%\Firmware"
+if exist "%ROOT_DIR%\assets\fw" xcopy /e /y /q "%ROOT_DIR%\assets\fw\*" "%PUBLISH_DIR%\Firmware\"
 
-:: 复制更新说明
-if exist "%ROOT_DIR%\assets\更新说明.txt" copy /y "%ROOT_DIR%\assets\更新说明.txt" "%PUBLISH_DIR%\更新说明.txt"
+:: 更新说明
+if exist "%ROOT_DIR%\assets\更新说明.txt" copy /y "%ROOT_DIR%\assets\更新说明.txt" "%PUBLISH_DIR%\更新说明.txt" >nul
+
+:: assets 下的 zip 资源文件（放到程序同目录，供 AppContext.BaseDirectory 读取）
+for %%f in ("%ROOT_DIR%\assets\*.zip") do (
+    if exist "%%~ff" (
+        echo   复制: %%~nxf
+        copy /y "%%~ff" "%PUBLISH_DIR%\%%~nxf" >nul
+    )
+)
 
 :: 删除调试文件
 if exist "%PUBLISH_DIR%\*.pdb" del /q "%PUBLISH_DIR%\*.pdb"
@@ -81,6 +86,7 @@ if errorlevel 1 (
 :: ========== 移动到dist目录 ==========
 echo 正在移动到dist文件夹...
 
+if exist "%DIST_DIR%\publish" rmdir /s /q "%DIST_DIR%\publish"
 robocopy "%PUBLISH_DIR%" "%DIST_DIR%\publish" /move /e
 set "ROBOCOPY_EXIT_CODE=!ERRORLEVEL!"
 if !ROBOCOPY_EXIT_CODE! GEQ 8 (

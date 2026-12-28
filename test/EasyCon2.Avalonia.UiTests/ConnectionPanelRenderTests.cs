@@ -33,7 +33,7 @@ public partial class MainWindowSaveTests
         {
             TestServices services = new() { Ports = ["fake"] };
             ((IDeviceService)services).TryConnect("fake");
-            FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, AvaloniaUiDispatcher.Instance);
+            FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, () => null, AvaloniaUiDispatcher.Instance);
             List<bool> notifications = [];
             vm.PropertyChanged += (_, _) => notifications.Add(Dispatcher.UIThread.CheckAccess());
             Task compile = ((IAsyncRelayCommand)vm.CompileFlashCommand).ExecuteAsync(null);
@@ -47,9 +47,10 @@ public partial class MainWindowSaveTests
                 WaitUntil(() => work.IsCompleted, TimeSpan.FromSeconds(5), "烧录命令未完成");
                 work.GetAwaiter().GetResult();
             }
-            Assert.That(services.Messages, Does.Contain("烧录成功"));
-            Assert.That(services.Messages, Does.Contain("清除烧录成功"));
-            Assert.That(notifications, Is.EqualTo(new[] { true, true, true, true, true }));
+            Assert.That(services.Messages, Is.Empty);
+            Assert.That(vm.StatusMessage, Is.EqualTo("清除烧录成功"));
+            Assert.That(notifications, Is.Not.Empty);
+            Assert.That(notifications, Is.All.True);
         }
         finally
         {

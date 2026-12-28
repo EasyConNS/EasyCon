@@ -380,6 +380,11 @@ public partial class MainWindow : ChromelessWindow
             vm.Palette.Close();
             e.Handled = true;
         }
+        else if (vm.IsConfigModalOpen)
+        {
+            vm.CloseConfigModalCommand.Execute(null);
+            e.Handled = true;
+        }
         else if (vm.IsDevicePanelOpen)
         {
             vm.ToggleDevicePanelCommand.Execute(null);

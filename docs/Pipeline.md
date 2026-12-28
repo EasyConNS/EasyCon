@@ -77,15 +77,7 @@ CLI `compile` 使用同一套编译选项。
 | 模块诊断构造 | `DiagnosticBag.FromMessage` |
 | 测试基建 | `test/EasyCon.Tests/Support/`（CvmRunner/EcsTestHost/CorpusAssert） |
 
-## 5. 后续项（未实施）
+## 5. 后续项
 
-- **设备容量预检**：`docs/McuBytecodeDelivery.md` 记录固件能力查询与资源预算方案。
-  GUI 烧录与 CLI `compile` 已共用 `EcxExportService`。
-- ~~运行错误位置映射~~（✅ ECM v4 起产物带行号表，桌面路径 `EcxVm` 已实现 pc→源行；
-  行号调试块保留，MCU 发布镜像省略）。
-- EcxInterpreter 性能：常量串 pinned（✅ S-20 已落地）/ 帧池复用（C VM ✅ ZeroAlloc P2）/ 取消检查三分点
-  （入口 + 预算边界 + 宿主调用后）已落地；剩余方向：C VM 同型收益（加载期驻留 + 帧池）、
-  运行错误位置映射（需 pc→源行表）。
-- 格式 v2 窗口四项中，镜像 CRC 已落地：容器默认 `withCrc=true` 写入并校验全量 CRC
-  （落点 `EcsContainer`）；其余三项（调用约定寄存器化 / Link 三遍合一 / 模块并行编译）
-  未实施，需双端协商升版本。
+- **设备容量预检**：`docs/McuBytecodeDelivery.md` 记录固件能力查询与资源预算方案，尚未实施。
+- **格式 v2**：调用约定寄存器化、Link 三遍合一、模块并行编译未实施，需双端协商升版本。

@@ -5,8 +5,9 @@
              xmlns:conn="using:EasyCon2.Avalonia.Connection"
              x:Class="EasyCon2.Avalonia.Shell.FeatureCenterPage"
              x:DataType="vm:MainWindowViewModel">
-    <Grid>
-    <ScrollViewer Classes="settings-scroll"
+    <Grid RowDefinitions="*,Auto">
+    <ScrollViewer Grid.Row="0"
+                  Classes="settings-scroll"
                   HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto"
                   MinWidth="340">
@@ -105,6 +106,18 @@
             </Border>
         </StackPanel>
     </ScrollViewer>
-        <conn:ExportFormatDialogView DataContext="{Binding Firmware}"/>
+        <Border Grid.Row="1"
+                Background="{DynamicResource WorkbenchPanelBrush}"
+                BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="14,8">
+            <TextBlock x:Name="FeatureStatusText"
+                       Text="{Binding FeatureStatusText}"
+                       MinHeight="18"
+                       FontSize="12"
+                       Foreground="{DynamicResource WorkbenchMutedTextBrush}"
+                       TextWrapping="Wrap"/>
+        </Border>
+        <conn:ExportFormatDialogView Grid.RowSpan="2" DataContext="{Binding Firmware}"/>
     </Grid>
 </UserControl>

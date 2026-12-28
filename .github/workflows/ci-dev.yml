@@ -168,6 +168,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item .ci-maa-ocr dist/p2-win-x64/maa-ocr-pilot -Recurse
           if (Test-Path assets/fw) { Copy-Item assets/fw dist/p2-win-x64/Firmware -Recurse }
+          Get-ChildItem assets/*.zip | Copy-Item -Destination dist/p2-win-x64/
           & dist/p2-win-x64/EasyCon2.CLI.exe maa doctor --ocr-profile dist/p2-win-x64/maa-ocr-pilot/ocr-profile.json | Tee-Object dist/p2-win-x64/maa-runtime.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git rev-parse HEAD | Set-Content dist/p2-win-x64/COMMIT.txt

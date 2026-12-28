@@ -85,6 +85,13 @@ public partial class SwitchConnectionViewModel : ObservableObject
     public ICommand RemoteRunCommand { get; }
     public ICommand RemoteStopCommand { get; }
 
+    /// <summary>功能中心页面左下角显示的操作状态。</summary>
+    [ObservableProperty]
+    private string _statusMessage = string.Empty;
+
+    /// <summary>每次操作完成后显式通知状态文本（相同文案重复执行也会刷新）。</summary>
+    public event Action<string>? StatusReported;
+
     public SwitchConnectionViewModel(IDeviceService deviceService, ILogService logService, IUiDispatcher uiDispatcher)
     {
         _deviceService = deviceService;
@@ -263,22 +270,29 @@ public partial class SwitchConnectionViewModel : ObservableObject
         OnSelectedSerialPortChanged(SelectedSerialPort);
     }
 
+    private Task ShowStatusAsync(string key, params object[] args) => _ui.InvokeAsync(() =>
+    {
+        string text = L10nBridge.T(key);
+        StatusMessage = args.Length == 0 ? text : string.Format(text, args);
+        StatusReported?.Invoke(StatusMessage);
+    });
+
     private async Task RemoteRunAsync()
     {
         if (!IsNintendoSwitchConnected)
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.ConnectFirst"));
+            await ShowStatusAsync("Text.Msg.ConnectFirst");
             return;
         }
 
         try
         {
             bool ok = (await _deviceService.CommandAsync(new("remote-start"))).Ok;
-            await _ui.InvokeAsync(() => _logService.AddLog(L10nBridge.T(ok ? "Text.Msg.RemoteRunOk" : "Text.Msg.RemoteRunFail")));
+            await ShowStatusAsync(ok ? "Text.Msg.RemoteRunOk" : "Text.Msg.RemoteRunFail");
         }
         catch (Exception ex)
         {
-            await _ui.InvokeAsync(() => _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteRunError"), ex.Message)));
+            await ShowStatusAsync("Text.Msg.RemoteRunError", ex.Message);
         }
     }
 
@@ -286,18 +300,18 @@ public partial class SwitchConnectionViewModel : ObservableObject
     {
         if (!IsNintendoSwitchConnected)
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.ConnectFirst"));
+            await ShowStatusAsync("Text.Msg.ConnectFirst");
             return;
         }
 
         try
         {
             bool ok = (await _deviceService.CommandAsync(new("remote-stop"))).Ok;
-            await _ui.InvokeAsync(() => _logService.AddLog(L10nBridge.T(ok ? "Text.Msg.RemoteStopOk" : "Text.Msg.RemoteStopFail")));
+            await ShowStatusAsync(ok ? "Text.Msg.RemoteStopOk" : "Text.Msg.RemoteStopFail");
         }
         catch (Exception ex)
         {
-            await _ui.InvokeAsync(() => _logService.AddLog(string.Format(L10nBridge.T("Text.Msg.RemoteStopError"), ex.Message)));
+            await ShowStatusAsync("Text.Msg.RemoteStopError", ex.Message);
         }
     }
 }

@@ -1,6 +1,6 @@
 # 前台 UI + 后台 Server 架构（分层与职责收敛）
 
-> 状态：✅ 阶段 0+1 已实施（2026-12-23）；✅ 阶段 A~E 分层优化已完成（2026-12-25）。本文件是当前实现的契约，改协议或装配前先改这里。
+> 状态：✅ 已实施。本文件是当前实现的契约，改协议或装配前先改这里。
 > 相关：[Framework.md](Framework.md)、[Flow.md](Flow.md)。
 
 ## 1. 目标与边界
@@ -324,34 +324,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 | 告警通知 | ✅ server：`GET/PUT /alerts/config`、`POST /alerts/test`、`AlertDispatcher` 分发、SSE `alert` | — |
 | MCP | ✅ 同端口 `/mcp`（默认 fail-closed） | 阶段 2 工具面扩展 |
 
-## 7. 实施与验收
+## 7. 后续
 
-**阶段 0**（已完成）：新增 Protocol/Server/Client 工程、更新分层矩阵与 RepoContractTests、注册 `serve`、`/health`、`/snapshot`、`/events`；`ezcon serve` 打印 URL。
-
-**阶段 1**（已完成）：server 实现 MCU/采集/运行/停止/日志/pad/options/帧流/MCP/关闭；UI 改走 `ConnectedServer` 与远程服务，自动拉起并同步生命周期；移除 GUI 的 `MaaHostSession` 与 19390 MCP 监听、关闭不停止脚本。
-
-**阶段 A（纯契约层）**：新增 `EasyCon.Schema`、`EasyCon.Configuration`；迁移纯模型（帧元数据/标签/手柄报告/配置 POCO/能力端口）与配置存储；Protocol 引用 Schema；Client 拆 `IServerClient`/子客户端接口/`FrameLease`；同步分层矩阵与 `RepoContractTests`。
-
-**阶段 B（能力库拆分）**：新增 `EasyCon.Audio`、`EasyCon.Ai`；`ScriptCompileProfiles`/`EcxExportService`/`ScriptHardwareRequirements` 迁入 `EasyCon.Script`；`EasyCon.SDLInput` 仅依赖 Schema；`EasyCon.Device` 纯模型上移；`EasyCon.Capture` 移除 NAudio 依赖。
-
-**阶段 C（UI 切换）**：UI csproj 去掉 Core/Capture/Device/UI.Common/Serilog/MCP 直接包；改 `App.axaml.cs`、Remote* 服务、Monitor/TagEditor/ToolCallService/ScriptService；删除本地回退、UI 本地运行栈、告警分发、`DeviceService`、`DrawingRunner` 及 UI 对 `IControllerSession` 的依赖。
-
-**阶段 D（Server 所有权）**：实现 `GET /options`、`GET/PUT /alerts/config`、`POST /alerts/test` 与持久化；`ServerAlertService` 接管 QQ/Webhook 分发与 SSE `alert` 结果；`CaptureStateDto.Normalization` 回传；确认 server 独占采集归一化/识别/脚本/日志。
-
-**阶段 E（门禁与文档收尾，已完成）**：`RepoContractTests` 增加 UI 传递依赖闭包检查（禁止 Maa/FlashCap/Tesseract/OpenCV/串口及其项目、禁止直接依赖 Serilog/MCP 包）、UI 源码禁用命名空间/宿主类型检查、当前构建输出的 `deps.json`/原生库检查；`RemoteScriptService` 选项初始化/仅用户修改 PATCH 测试与 `/api/v1/eval`、QQ verify/bind/cancel 端点集成测试；更新文档与验收测试。
-
-**验收**
-
-1. `ezcon serve` → UI 显示已连接，状态与 curl 快照一致；`GET /options` 反映 UI 选项，重启 server 后保持。
-2. UI（或 curl）连接 mock MCU/采集、断开，第二客户端通过 SSE 看到相同状态；采集快照带 `normalization`。
-3. 运行已保存脚本路径：日志流完整、结束状态正确；运行中再次启动返回 `409 run-busy`；停止后 `idle` 且结果 `cancelled`。
-4. 运行未保存文本 + projectPath：诊断行号基于 `entryName`，标签从 projectPath 解析。
-5. 运行中关闭 UI：server 继续运行；重新打开 UI 看到进行中/已完成状态。
-6. 按键脚本：server 自己按键；UI 建立 pad 会话后手动按键生效，关闭会话按键释放。
-7. 连接失败/路径不存在/请求过大均返回结构化错误，UI 展示 message。
-8. UI 自身退出时停止只由它拉起的 server；外部 `ezcon serve` 不受影响。
-9. 标签测试/OCR 断开 server 后明确失败，不回落本地识别；标签预览/裁剪经 `/recognize` 正常返回 ROI PNG。
-10. 告警配置在 UI 编辑保存后落到 server `alert.json`，重启 server 保留；测试发送与运行告警经 SSE `alert` 展示，UI 进程不存在时仍由 server 分发。
-11. UI 构建产物不依赖 Maa/FlashCap/Tesseract/OpenCV/串口/`EasyCon.Core`/`EasyCon.Capture`/`EasyCon.Device`/`EasyCon.Server`，门禁测试通过。
-
-**后续**：阶段 2（专用 MCU/音频端点、pad 安全细化）；阶段 3（Flow 统一、MCP 多运行/队列）。
+- **阶段 2**：专用 MCU/音频端点、pad 安全细化、MCP 工具面扩展。
+- **阶段 3**：Flow 统一接入 server、MCP 多运行/队列。

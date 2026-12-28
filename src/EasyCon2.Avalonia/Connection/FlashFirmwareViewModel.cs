@@ -6,6 +6,7 @@ using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Services;
 using System;
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
@@ -22,12 +23,12 @@ public partial class FlashFirmwareViewModel : ObservableObject
 
     private readonly IDeviceService _deviceService;
     private readonly IScriptCompilerService _scriptService;
-    private readonly ILogService _logService;
     private readonly IUiDispatcher _ui;
     private readonly IFileStorage _fileStorage;
     private readonly IFileSystem _fileSystem;
     private readonly Func<string?> _getEditorText;
     private readonly Func<string?> _getScriptPath;
+    private readonly Func<string?> _getProjectDirectory;
 
     /// <summary>正在执行烧录/清除烧录等长耗时串口操作，期间禁止其它设备命令。</summary>
     [ObservableProperty]
@@ -46,6 +47,13 @@ public partial class FlashFirmwareViewModel : ObservableObject
     public ICommand ConfirmExportCommand { get; }
     public ICommand CancelExportCommand { get; }
 
+    /// <summary>功能中心页面左下角显示的操作状态。</summary>
+    [ObservableProperty]
+    private string _statusMessage = string.Empty;
+
+    /// <summary>每次操作完成后显式通知状态文本（相同文案重复执行也会刷新）。</summary>
+    public event Action<string>? StatusReported;
+
     // ── 双格式导出选择弹框（灰色蒙版模态）──
     [ObservableProperty]
     private bool _isExportDialogOpen;
@@ -63,16 +71,17 @@ public partial class FlashFirmwareViewModel : ObservableObject
     private enum ExportAction { Burn, Firmware }
     private ExportAction _pendingExport;
 
-    public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, IUiDispatcher uiDispatcher, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null)
+    public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, Func<string?> getProjectDirectory, IUiDispatcher uiDispatcher, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null)
     {
         _deviceService = deviceService;
         _scriptService = scriptService;
-        _logService = logService;
+        _ = logService; // 保留构造签名兼容；功能中心操作日志改由页面状态文本展示
         _ui = uiDispatcher;
         _fileStorage = fileStorage ?? new LocalFileStorage();
         _fileSystem = fileSystem ?? LocalFileSystem.Instance;
         _getEditorText = getEditorText;
         _getScriptPath = getScriptPath;
+        _getProjectDirectory = getProjectDirectory;
 
         CompileFlashCommand = new AsyncRelayCommand(CompileFlashAsync);
         ClearFlashCommand = new AsyncRelayCommand(ClearFlashAsync);
@@ -88,7 +97,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
         ExportFormatProbe probe = await _scriptService.ProbeFormatsAsync(editorText!, _getScriptPath());
         if (!probe.Can10B && !probe.CanEcx1)
         {
-            _logService.AddLog($"无法导出 MCU 字节码: {probe.Reason10B ?? probe.ReasonEcx1}");
+            await ShowStatusAsync($"无法导出 MCU 字节码: {probe.Reason10B ?? probe.ReasonEcx1}");
             return;
         }
         Can10B = probe.Can10B;
@@ -112,30 +121,37 @@ public partial class FlashFirmwareViewModel : ObservableObject
             await DoFirmwareAsync(format);
     }
 
-    private Task LogAsync(string key, params object[] args) => _ui.InvokeAsync(() =>
+    private Task ShowStatusAsync(string message) => _ui.InvokeAsync(() =>
+    {
+        StatusMessage = message;
+        StatusReported?.Invoke(message);
+    });
+
+    private Task ShowLocalizedStatusAsync(string key, params object[] args) => _ui.InvokeAsync(() =>
     {
         string text = L10nBridge.T(key);
-        _logService.AddLog(args.Length == 0 ? text : string.Format(text, args));
+        StatusMessage = args.Length == 0 ? text : string.Format(text, args);
+        StatusReported?.Invoke(StatusMessage);
     });
 
     private async Task CompileFlashAsync()
     {
         if (!_deviceService.IsConnected)
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.ConnectFirst"));
+            await ShowLocalizedStatusAsync("Text.Msg.ConnectFirst");
             return;
         }
 
         if (!_deviceService.SupportsLegacyCommands)
         {
-            _logService.AddLog("当前连接不支持伊机控离线脚本烧录，请使用电脑端运行脚本。");
+            await ShowStatusAsync("当前连接不支持伊机控离线脚本烧录，请使用电脑端运行脚本。");
             return;
         }
 
         var editorText = _getEditorText();
         if (string.IsNullOrWhiteSpace(editorText))
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.NoScriptToFlash"));
+            await ShowLocalizedStatusAsync("Text.Msg.NoScriptToFlash");
             return;
         }
 
@@ -151,27 +167,31 @@ public partial class FlashFirmwareViewModel : ObservableObject
         IsFlashing = true;
         try
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
+            await ShowLocalizedStatusAsync("Text.Msg.CompileStart");
 
-            var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
+            (bool compiled, byte[] bytes) result;
+            using (ScriptService.SuppressLogging())
+                result = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
+            var (compiled, bytes) = result;
             if (!compiled)
             {
-                await LogAsync("Text.Msg.CompileFailFlash");
+                await ShowLocalizedStatusAsync("Text.Msg.CompileFailFlash");
                 return;
             }
 
             if (bytes == null || bytes.Length == 0)
             {
-                await LogAsync("Text.Msg.CompileEmptyFlash");
+                await ShowLocalizedStatusAsync("Text.Msg.CompileEmptyFlash");
                 return;
             }
 
-            await LogAsync("Text.Msg.Flashing", bytes.Length);
+            SaveFlashBinary(bytes, _getProjectDirectory());
+            await ShowLocalizedStatusAsync("Text.Msg.Flashing", bytes.Length);
             await SubmitFlashAsync(new("flash", Bytes: bytes), "Text.Msg.FlashOk", "Text.Msg.FlashFail");
         }
         catch (Exception ex)
         {
-            await LogAsync("Text.Msg.FlashError", ex.Message);
+            await ShowLocalizedStatusAsync("Text.Msg.FlashError", ex.Message);
         }
         finally
         {
@@ -179,11 +199,26 @@ public partial class FlashFirmwareViewModel : ObservableObject
         }
     }
 
+    private static void SaveFlashBinary(byte[] bytes, string? projectDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(projectDirectory))
+        {
+            Directory.CreateDirectory(projectDirectory);
+            File.WriteAllBytes(Path.Combine(projectDirectory, "~tmp.bin"), bytes);
+            return;
+        }
+
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "ezcon-compile");
+        Directory.CreateDirectory(tempDirectory);
+        string fileName = Convert.ToHexString(MD5.HashData(bytes)) + ".bin";
+        File.WriteAllBytes(Path.Combine(tempDirectory, fileName), bytes);
+    }
+
     private async Task ClearFlashAsync()
     {
         if (!_deviceService.IsConnected)
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.ConnectFirst"));
+            await ShowLocalizedStatusAsync("Text.Msg.ConnectFirst");
             return;
         }
 
@@ -195,12 +230,12 @@ public partial class FlashFirmwareViewModel : ObservableObject
         IsFlashing = true;
         try
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.ClearFlashing"));
+            await ShowLocalizedStatusAsync("Text.Msg.ClearFlashing");
             await SubmitFlashAsync(new("clear-flash"), "Text.Msg.ClearFlashOk", "Text.Msg.ClearFlashFail");
         }
         catch (Exception ex)
         {
-            await LogAsync("Text.Msg.ClearFlashError", ex.Message);
+            await ShowLocalizedStatusAsync("Text.Msg.ClearFlashError", ex.Message);
         }
         finally
         {
@@ -213,9 +248,9 @@ public partial class FlashFirmwareViewModel : ObservableObject
         // 经手柄控制抽象下发串口命令（与画板经 IPadInput 同构），不直连设备服务命令通道
         DeviceCommandResultDto result = await _deviceService.GetDevice().CommandAsync(request);
         if (result.Value is int version && version != McuProtocol.FlashVersion)
-            await LogAsync("Text.Msg.VersionMismatch", version, McuProtocol.FlashVersion);
+            await ShowLocalizedStatusAsync("Text.Msg.VersionMismatch", version, McuProtocol.FlashVersion);
         else
-            await LogAsync(result.Ok ? successKey : failureKey);
+            await ShowLocalizedStatusAsync(result.Ok ? successKey : failureKey);
     }
 
     private async Task GenerateFirmwareAsync()
@@ -223,7 +258,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
         var editorText = _getEditorText();
         if (string.IsNullOrWhiteSpace(editorText))
         {
-            _logService.AddLog(L10nBridge.T("Text.Msg.NoScriptForFirmware"));
+            await ShowLocalizedStatusAsync("Text.Msg.NoScriptForFirmware");
             return;
         }
 
@@ -233,23 +268,26 @@ public partial class FlashFirmwareViewModel : ObservableObject
     private async Task DoFirmwareAsync(EcxFormat format)
     {
         var editorText = _getEditorText();
-        _logService.AddLog(L10nBridge.T("Text.Msg.CompileStart"));
+        await ShowLocalizedStatusAsync("Text.Msg.CompileStart");
 
         string firmware = SelectedFirmware;
-        var (compiled, bytes) = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
+        (bool compiled, byte[] bytes) result;
+        using (ScriptService.SuppressLogging())
+            result = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
+        var (compiled, bytes) = result;
         if (!compiled)
         {
-            await LogAsync("Text.Msg.CompileFailFirmware");
+            await ShowLocalizedStatusAsync("Text.Msg.CompileFailFirmware");
             return;
         }
 
         if (bytes == null || bytes.Length == 0)
         {
-            await LogAsync("Text.Msg.CompileEmptyFirmware");
+            await ShowLocalizedStatusAsync("Text.Msg.CompileEmptyFirmware");
             return;
         }
 
-        await LogAsync("Text.Msg.FirmwareGenerateStart", firmware);
+        await ShowLocalizedStatusAsync("Text.Msg.FirmwareGenerateStart", firmware);
 
         try
         {
@@ -257,7 +295,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
             var firmwarePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Firmware");
             if (!_fileSystem.DirectoryExists(firmwarePath))
             {
-                await LogAsync("Text.Msg.FirmwareDirMissing");
+                await ShowLocalizedStatusAsync("Text.Msg.FirmwareDirMissing");
                 return;
             }
 
@@ -265,7 +303,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
             var firmwareFile = GetFirmwareFile(firmwarePath, firmware);
             if (firmwareFile == null)
             {
-                await LogAsync("Text.Msg.FirmwareFileMissing", firmware);
+                await ShowLocalizedStatusAsync("Text.Msg.FirmwareFileMissing", firmware);
                 return;
             }
 
@@ -298,11 +336,11 @@ public partial class FlashFirmwareViewModel : ObservableObject
                 return output;
             });
 
-            await LogAsync("Text.Msg.FirmwareGenerated", outputPath);
+            await ShowLocalizedStatusAsync("Text.Msg.FirmwareGenerated", outputPath);
         }
         catch (Exception ex)
         {
-            await LogAsync("Text.Msg.FirmwareError", ex.Message);
+            await ShowLocalizedStatusAsync("Text.Msg.FirmwareError", ex.Message);
         }
     }
 

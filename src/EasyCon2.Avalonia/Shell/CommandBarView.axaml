@@ -81,12 +81,9 @@
                             <MenuItem Header="{loc:Translate Text.Tab.TagEditor}"
                                       Command="{Binding SelectEditorTabCommand}"
                                       CommandParameter="1"/>
-                            <MenuItem Header="{loc:Translate Text.Tab.UserConfig}"
-                                      Command="{Binding SelectEditorTabCommand}"
-                                      CommandParameter="2"/>
-                            <MenuItem Header="{loc:Translate Text.Tab.FeatureCenter}"
-                                      Command="{Binding SelectEditorTabCommand}"
-                                      CommandParameter="3"/>
+                            <MenuItem Header="{loc:Translate Text.Config.Configuration}"
+                                      Command="{Binding OpenConfigCommand}"
+                                      CommandParameter="user"/>
                         </MenuFlyout>
                     </Button.Flyout>
                     <Path Data="M2,3 H14 M2,8 H14 M2,13 H14"

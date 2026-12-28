@@ -4,7 +4,7 @@ using Avalonia.Controls;
 namespace EasyCon2.Avalonia.Shell;
 
 /// <summary>
-/// 用户配置页（关于 / 配置 / 外观样式）。
+/// 用户配置页（配置 / 外观样式等内容；关于内容见 AboutPage）。
 /// 默认与卡片两套布局共享同一份内容，由 MainWindow 按风格分别引用。
 /// </summary>
 /// <remarks>

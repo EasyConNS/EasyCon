@@ -452,13 +452,6 @@
                                                DataContext="{Binding TagEditorViewModel}"/>
                         </Border>
 
-                        <shared:UserConfigPage Grid.Row="2"
-                                               IsVisible="{Binding IsUserConfigTabSelected}"
-                                               IdleLayoutGroupName="CardIdleLayoutOptions"
-                                               RunningLayoutGroupName="CardRunningLayoutOptions"/>
-
-                        <shared:FeatureCenterPage Grid.Row="2"
-                                                  IsVisible="{Binding IsFeatureCenterTabSelected}"/>
                     </Grid>
                     </Border>
                 </Border>
@@ -903,6 +896,11 @@
                            IsHitTestVisible="False"/>
             </Grid>
         </Border>
+
+        <!-- 配置模态框：左侧菜单切换用户配置 / 功能中心，与命令面板同风格 -->
+        <shell:ConfigModalView x:Name="ConfigModal"
+                               Grid.RowSpan="4"
+                               ZIndex="95"/>
 
         <!-- 命令面板（Ctrl+K）顶层浮层 -->
         <shell:CommandPaletteView Grid.RowSpan="4"

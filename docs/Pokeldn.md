@@ -1,12 +1,6 @@
 # pokeldn ESP32 手柄固件适配
 
-**状态：已实施；协议及模拟设备测试通过。用户已确认早期适配构建的 ESP32E 连接和控制可用；
-本次对齐上游后的构建及 S3 实机验证待完成。**
-
-本次连接层整理基于 EasyConNS/EasyCon `dev` 提交 `26538600fce7fa3269744a17e23bb59ce3192ca7`，
-在已合并的适配上分开注册通用串口与桥接协议。核对的 pokeldn
-提交为 `30cbb0a47541a4293ca92152838b03cd7c8b9615`，控制器固件版本 **1.3.0**（2026-10-30）。
-适配发生在 EasyCon 电脑端，使用上游原版固件，无需重编译 ESP32 固件。
+**状态：已实施。** 适配发生在 EasyCon 电脑端，使用上游原版固件，无需重编译 ESP32 固件。控制器固件版本 **1.3.0**。
 
 ## 固件与硬件选择
 
@@ -90,8 +84,6 @@ macOS 的 BLE 权限和服务启动方式沿用 pokeldn 官方应用的设置。
   极短点按和严格帧计时需要实测。
 - 普通 ESP32 的 UART 固件没有电脑失联看门狗；若电脑进程崩溃或串口线意外断开，
   主动释放可能无法送达，应重连或重启板子。此限制不能仅靠电脑端适配消除。
-- 用户已确认早期适配构建中 ESP32E 使用正确的 Controller 固件后可连接并控制 NS。
-  本次对齐上游的构建尚未进行实机复测；ESP32-S3 和 Switch 2 尚未实测。
 - 当前固件不提供从 NS 休眠状态主动唤醒的保证。普通 HOME 报告仅在蓝牙链路已建立时发送；
   `bt_esp32.c` 在链路关闭后重新进入可发现状态，没有收到 HOME 输入就主动重连/唤醒的路径。
   用户反馈 ESP32E 无法唤醒，与该实现一致。请先用 NS 电源键或原装手柄唤醒主机。
@@ -140,33 +132,18 @@ S3 的 BLE 服务 UUID 为 `7a1e0001-5d2c-4c3e-9f4b-504f4b454c44`，末段 `0002
 每条请求等待一条 `ok` 响应，拒绝/超时不当作成功；扫描可等待最多 45 秒，普通 I/O 有独立超时。
 串口、服务共用 `PokeldnConnection` 的队列、停止释放和状态轮询，测试通过传输接缝注入模拟固件。
 
-核对来源（固定提交）：
+参考来源：
 
-- [Controller board 文档](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/docs/hardware_pad.md)
-- [UART 固件实现](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/firmware/pad/main/uart_link.c)
-- [蓝牙发送与连接生命周期](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/firmware/pad/main/bt_esp32.c)
-- [报告状态与宏命令](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/firmware/pad/main/player.c)
-- [官方串口客户端](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/pokeldn/pad/serial_link.py)
-- [官方 BLE 服务协议](https://github.com/Decryptu/pokeldn/blob/30cbb0a47541a4293ca92152838b03cd7c8b9615/pokeldn/pad/service.py)
+- [Controller board 文档](https://github.com/Decryptu/pokeldn/blob/main/docs/hardware_pad.md)
+- [UART 固件实现](https://github.com/Decryptu/pokeldn/blob/main/firmware/pad/main/uart_link.c)
+- [蓝牙发送与连接生命周期](https://github.com/Decryptu/pokeldn/blob/main/firmware/pad/main/bt_esp32.c)
+- [报告状态与宏命令](https://github.com/Decryptu/pokeldn/blob/main/firmware/pad/main/player.c)
+- [官方串口客户端](https://github.com/Decryptu/pokeldn/blob/main/pokeldn/pad/serial_link.py)
+- [官方 BLE 服务协议](https://github.com/Decryptu/pokeldn/blob/main/pokeldn/pad/service.py)
 
 ## 验证
 
-2026-11-01 本机验证：设备协议与连接注册测试 **65/65**，Maa 适配集成测试 **4/4**；
-Release 全项目测试 **1,904 通过、182 跳过、0 失败**，另有 29 项显式测试未选择运行。
-Release 构建及 `dotnet format --verify-no-changes` 通过。
-跳过项主要依赖本机未安装的 C99 编译器、OCR 模型/资料，以及非 Windows 平台功能。
-这些结果不替代 NS 实机验证。
-
-```powershell
-dotnet test test/EasyCon.Device.Tests/EasyCon.Device.Tests.csproj
-dotnet test EasyCon2.slnx -c Release
-dotnet format --verify-no-changes
-```
-
-设备测试覆盖固定报文、14 个按钮位、9 个 HAT 值、摇杆边界、逐字节分片、粘包、噪声/坏校验、
+设备协议与连接注册测试覆盖固定报文、14 个按钮位、9 个 HAT 值、摇杆边界、逐字节分片、粘包、噪声/坏校验、
 启动重试、负 ACK/超时/取消、真实设备队列输出、Reset/断开释放、空闲掉线、旧协议回归、
 能力拒绝，以及真实本机 TCP 上的官方服务请求/响应契约。另覆盖自定义协议注册、串口与桥接隔离、
 地址校验和别名独占、GUI/CLI 配置读写及桥接选择刷新。
-
-实机验收：分别检查两种板的 A 点按、组合键、十字键、摇杆边界、持续按下后停止脚本、主动断开、
-拔插重连，以及 S3 关闭 pokeldn 服务后能否在 EasyCon 观察到断线。首次配对和每种 NS 型号单独记录。

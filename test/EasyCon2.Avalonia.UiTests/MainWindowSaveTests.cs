@@ -657,27 +657,97 @@ public partial class MainWindowSaveTests
     }
 
     [Test]
-    public void FeatureCenter_ShowsAllPreviousCardsWithoutSidebar()
+    public void FeatureCenter_ShowsAllCardsInConfigModalWithSidebar()
     {
         TestServices services = new();
         MainWindowViewModel vm = CreateViewModel(services);
         MainWindow? window = null;
         try
         {
-            vm.SelectedEditorTab = 3;
+            vm.OpenConfigCommand.Execute("feature");
             window = new MainWindow(initializeEditorServices: false) { DataContext = vm };
             window.Show();
             Dispatcher.UIThread.RunJobs();
 
             Assert.Multiple(() =>
             {
-                Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureSidebar"), Is.False);
+                Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "ConfigSidebar" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureRemoteCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureFirmwareCompileCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureFirmwareCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureControllerCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureDrawingCard" && border.IsEffectivelyVisible), Is.True);
+                Assert.That(window.GetVisualDescendants().OfType<UserConfigPage>().Any(page => page.IsEffectivelyVisible), Is.False);
             });
+        }
+        finally
+        {
+            window?.Close();
+            vm.OnMainWindowClosing();
+        }
+    }
+
+    [Test]
+    public void ConfigModal_OpensAsOverlayAndSidebarSwitchesPages()
+    {
+        TestServices services = new();
+        MainWindowViewModel vm = CreateViewModel(services);
+        MainWindow? window = null;
+        try
+        {
+            window = new MainWindow(initializeEditorServices: false) { DataContext = vm, Width = 1200, Height = 800 };
+            window.Show();
+            window.Activate();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.That(vm.IsConfigModalOpen, Is.False);
+            vm.OpenConfigCommand.Execute("user");
+            Dispatcher.UIThread.RunJobs();
+
+            ConfigModalView? modal = window.FindControl<ConfigModalView>("ConfigModal");
+            UserConfigPage? userPage = window.GetVisualDescendants().OfType<UserConfigPage>().FirstOrDefault();
+            FeatureCenterPage? featurePage = window.GetVisualDescendants().OfType<FeatureCenterPage>().FirstOrDefault();
+            AboutPage? aboutPage = window.GetVisualDescendants().OfType<AboutPage>().FirstOrDefault();
+            Border? sidebar = modal?.FindControl<Border>("ConfigSidebar");
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsConfigModalOpen, Is.True);
+                Assert.That(modal, Is.Not.Null);
+                Assert.That(modal!.IsEffectivelyVisible, Is.True);
+                Assert.That(sidebar, Is.Not.Null);
+                Assert.That(sidebar!.IsEffectivelyVisible, Is.True);
+                Assert.That(userPage, Is.Not.Null);
+                Assert.That(userPage!.IsEffectivelyVisible, Is.True);
+                Assert.That(featurePage, Is.Not.Null);
+                Assert.That(featurePage!.IsEffectivelyVisible, Is.False);
+                Assert.That(aboutPage, Is.Not.Null);
+                Assert.That(aboutPage!.IsEffectivelyVisible, Is.False);
+            });
+
+            vm.SelectConfigSectionCommand.Execute("feature");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsFeatureCenterSectionSelected, Is.True);
+                Assert.That(userPage.IsEffectivelyVisible, Is.False);
+                Assert.That(featurePage.IsEffectivelyVisible, Is.True);
+                Assert.That(aboutPage.IsEffectivelyVisible, Is.False);
+            });
+
+            vm.SelectConfigSectionCommand.Execute("about");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsAboutSectionSelected, Is.True);
+                Assert.That(userPage.IsEffectivelyVisible, Is.False);
+                Assert.That(featurePage.IsEffectivelyVisible, Is.False);
+                Assert.That(aboutPage.IsEffectivelyVisible, Is.True);
+            });
+
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            WaitUntil(() => !vm.IsConfigModalOpen && modal.IsEffectivelyVisible == false,
+                TimeSpan.FromSeconds(3), "Esc 没有关闭配置模态框");
         }
         finally
         {
@@ -1099,7 +1169,7 @@ public partial class MainWindowSaveTests
         bool closed = false;
         try
         {
-            vm.SelectedEditorTab = 3;
+            vm.SelectedEditorTab = 1;
             vm.IsBottomPanelVisible = false;
             string? copied = null;
             int notifications = 0;
@@ -1124,7 +1194,7 @@ public partial class MainWindowSaveTests
                 Assert.That(summary, Does.Contain("Audio: "));
                 Assert.That(summary, Does.Contain("Controller: "));
                 Assert.That(summary, Does.Contain("Script: "));
-                Assert.That(summary, Does.Contain("Workspace: tab=3, bottomPanel=False, dock=bottom, monitor=True, deviceDrawer=False, debugLog=False"));
+                Assert.That(summary, Does.Contain("Workspace: tab=1, bottomPanel=False, dock=bottom, monitor=True, deviceDrawer=False, debugLog=False"));
                 Assert.That(copied, Is.EqualTo(summary));
                 Assert.That(notifications, Is.EqualTo(1));
                 Assert.That(services.Messages, Is.Not.Empty);
@@ -1149,7 +1219,7 @@ public partial class MainWindowSaveTests
             window.Show();
             Dispatcher.UIThread.RunJobs();
 
-            vm.SelectedEditorTab = 2;
+            vm.OpenConfigCommand.Execute("user");
             Dispatcher.UIThread.RunJobs();
 
             UserConfigPage? configPage = window.GetVisualDescendants().OfType<UserConfigPage>().FirstOrDefault();

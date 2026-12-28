@@ -18,6 +18,7 @@ namespace EasyCon2.Avalonia.Services;
 public class ScriptService : IScriptCompilerService
 {
     private readonly ILogService _logService;
+    private static readonly AsyncLocal<bool> _suppressLog = new();
     private readonly object _compileGate = new();
     private CompileResult? _session;
     private (string Source, string? FileName)? _exportSource;
@@ -33,6 +34,27 @@ public class ScriptService : IScriptCompilerService
     public ScriptService(ILogService logService)
     {
         _logService = logService;
+    }
+
+    /// <summary>
+    /// 在当前异步调用链内屏蔽编译日志（供功能中心页面把结果显示在页面状态文本而不刷日志窗口）。
+    /// </summary>
+    public static IDisposable SuppressLogging()
+    {
+        bool previous = _suppressLog.Value;
+        _suppressLog.Value = true;
+        return new SuppressLogScope(previous);
+    }
+
+    private sealed class SuppressLogScope(bool previous) : IDisposable
+    {
+        public void Dispose() => _suppressLog.Value = previous;
+    }
+
+    private void Log(string message)
+    {
+        if (!_suppressLog.Value)
+            _logService.AddLog(message);
     }
 
     /// <summary>
@@ -56,7 +78,7 @@ public class ScriptService : IScriptCompilerService
 
     private async Task<CompileResult?> CompileSessionAsync(string scriptText, string? fileName)
     {
-        _logService.AddLog("开始编译...");
+        Log("开始编译...");
 
         try
         {
@@ -76,7 +98,7 @@ public class ScriptService : IScriptCompilerService
                 _session = null;
                 _exportSource = null;
             }
-            _logService.AddLog($"编译异常: {ex.Message}");
+            Log($"编译异常: {ex.Message}");
             return null;
         }
     }
@@ -145,15 +167,15 @@ public class ScriptService : IScriptCompilerService
             IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
             EcxExportResult export = await Task.Run(() => EcxExportService.Export(source, fileName, labels));
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
-                _logService.AddLog($"ECX1 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
+                Log($"ECX1 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
             if (!export.Success)
                 return [];
-            _logService.AddLog($"ECX1 导出完成: {export.Bytes!.Length} 字节");
+            Log($"ECX1 导出完成: {export.Bytes!.Length} 字节");
             return export.Bytes;
         }
         catch (Exception ex)
         {
-            _logService.AddLog($"ECX1 导出失败: {ex.Message}");
+            Log($"ECX1 导出失败: {ex.Message}");
             return [];
         }
     }
@@ -165,7 +187,7 @@ public class ScriptService : IScriptCompilerService
         {
             if (snapshot is not { } snap)
             {
-                _logService.AddLog("ECX 导出失败: 没有可导出的已编译脚本");
+                Log("ECX 导出失败: 没有可导出的已编译脚本");
                 return [];
             }
 
@@ -175,22 +197,22 @@ public class ScriptService : IScriptCompilerService
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
             {
                 string location = FormatDiagnosticLocation(diagnostic.Location, sourcePath);
-                _logService.AddLog($"ECX 导出失败: {location}: {diagnostic.Message}");
+                Log($"ECX 导出失败: {location}: {diagnostic.Message}");
             }
 
             if (!export.Success)
             {
                 if (!export.Diagnostics.Any(d => d.IsError))
-                    _logService.AddLog("ECX 导出失败: 脚本不满足 ECX 烧录限制");
+                    Log("ECX 导出失败: 脚本不满足 ECX 烧录限制");
                 return [];
             }
 
-            _logService.AddLog($"ECX 导出完成: {export.Bytes!.Length} 字节");
+            Log($"ECX 导出完成: {export.Bytes!.Length} 字节");
             return export.Bytes;
         }
         catch (Exception ex)
         {
-            _logService.AddLog($"ECX 导出失败: {ex.Message}");
+            Log($"ECX 导出失败: {ex.Message}");
             return [];
         }
     }
@@ -211,18 +233,18 @@ public class ScriptService : IScriptCompilerService
             foreach (Diagnostic error in errors)
             {
                 string location = FormatDiagnosticLocation(error.Location, sourcePath);
-                _logService.AddLog($"{location}: {error.Message}");
+                Log($"{location}: {error.Message}");
             }
             return null;
         }
 
         if (result.Image == null)
         {
-            _logService.AddLog("编译错误: 编译未生成可运行镜像");
+            Log("编译错误: 编译未生成可运行镜像");
             return null;
         }
 
-        _logService.AddLog("编译完成");
+        Log("编译完成");
         return result;
     }
 

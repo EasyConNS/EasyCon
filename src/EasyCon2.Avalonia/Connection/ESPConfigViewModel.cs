@@ -6,6 +6,7 @@ using EasyCon2.Avalonia.Models;
 using EasyCon2.Avalonia.Services;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.IO.Compression;
 using System.Text.Json;
 using ILogService = EasyCon.Core.Services.ILogService;
 
@@ -21,6 +22,10 @@ public partial class ESPConfigViewModel : ViewModelBase
     private Dictionary<string, List<AmiiboInfo>> _amiibosDict = new();
     private List<AmiiboInfo> _allAmiibos = new();
     private static readonly string AmiiboDir = Path.Combine(AppContext.BaseDirectory, "Amiibo");
+    private static readonly string AmiiboZipPath = Path.Combine(AppContext.BaseDirectory, "Amiibo.zip");
+    private const string AmiiboImageEntryPrefix = "Amiibo/AmiiboImages/";
+    private const string AmiiboPreviewPlaceholder = "Amiibo预览";
+    private const string MissingAmiiboZipMessage = "缺少资源文件，请手动下载 Amiibo.zip";
 
     #region 公共
 
@@ -50,8 +55,11 @@ public partial class ESPConfigViewModel : ViewModelBase
     public List<byte> ControllerModes { get; } = [3, 2, 1];
     public List<string> ControllerModeNames { get; } = ["Pro", "JoyCon-R", "JoyCon-L"];
 
+    private bool _isChangingMode;
+
+    /// <summary>点击模式卡片后直接下发指令；仅切换成功时更新界面选中状态。</summary>
     [RelayCommand]
-    private async Task SetModeAsync()
+    private async Task SelectModeAsync(byte mode)
     {
         if (!IsDeviceConnected)
         {
@@ -59,11 +67,24 @@ public partial class ESPConfigViewModel : ViewModelBase
             return;
         }
 
-        var ns = _deviceService.GetDevice();
-        // 同步串口 I/O（分包重试）放后台执行，避免冻结 UI；续体经 await 回到 UI 线程
-        var ok = await Task.Run(() => ns.ChangeControllerMode(SelectedMode));
-        StatusMessage = ok ? "手柄模式修改成功，请重启手柄后查看效果" : "手柄模式修改失败";
-        _logService.AddLog(ok ? "手柄模式修改成功" : "手柄模式修改失败");
+        if (_isChangingMode)
+            return;
+
+        _isChangingMode = true;
+        try
+        {
+            var ns = _deviceService.GetDevice();
+            // 同步串口 I/O（分包重试）放后台执行，避免冻结 UI；续体经 await 回到 UI 线程
+            var ok = await Task.Run(() => ns.ChangeControllerMode(mode));
+            if (ok)
+                SelectedMode = mode;
+            StatusMessage = ok ? "手柄模式修改成功，请重启手柄后查看效果" : "手柄模式修改失败";
+            _logService.AddLog(ok ? "手柄模式修改成功" : "手柄模式修改失败");
+        }
+        finally
+        {
+            _isChangingMode = false;
+        }
     }
 
     #endregion
@@ -160,6 +181,9 @@ public partial class ESPConfigViewModel : ViewModelBase
     [ObservableProperty]
     private Bitmap? _amiiboPreviewImage;
 
+    [ObservableProperty]
+    private string _amiiboPreviewMessage = AmiiboPreviewPlaceholder;
+
     partial void OnAmiiboPreviewImageChanged(Bitmap? oldValue, Bitmap? newValue)
     {
         // 更换预览图后释放旧的原生位图（Amiibo 选择会反复触发）
@@ -170,7 +194,7 @@ public partial class ESPConfigViewModel : ViewModelBase
     {
         if (value == null) return;
         AmiiboList.Clear();
-        AmiiboPreviewImage = null;
+        ResetAmiiboPreview();
         SelectedAmiibo = null;
         HasAmiiboItems = false;
 
@@ -308,6 +332,11 @@ public partial class ESPConfigViewModel : ViewModelBase
 
             GameList.Add("自定义");
             _logService.AddLog($"已加载 {_allAmiibos.Count} 个Amiibo，{_amiibosDict.Count} 个游戏系列");
+
+            if (!_fileSystem.FileExists(AmiiboZipPath))
+            {
+                AmiiboPreviewMessage = MissingAmiiboZipMessage;
+            }
         }
         catch (Exception ex)
         {
@@ -341,24 +370,52 @@ public partial class ESPConfigViewModel : ViewModelBase
 
     private void LoadAmiiboImage(AmiiboInfo amiibo)
     {
-        if (string.IsNullOrEmpty(amiibo.Image)) return;
-        var imageName = amiibo.Image.Split('/').Last().Replace("png", "jpg");
-        var imagePath = Path.Combine(AmiiboDir, "AmiiboImages", imageName);
-        if (!_fileSystem.FileExists(imagePath))
+        if (string.IsNullOrEmpty(amiibo.Image))
         {
             AmiiboPreviewImage = null;
+            AmiiboPreviewMessage = AmiiboPreviewPlaceholder;
+            return;
+        }
+        if (!_fileSystem.FileExists(AmiiboZipPath))
+        {
+            AmiiboPreviewImage = null;
+            AmiiboPreviewMessage = MissingAmiiboZipMessage;
             return;
         }
 
+        var imageName = Path.ChangeExtension(amiibo.Image.Split('/').Last(), ".jpg");
+        var entryName = AmiiboImageEntryPrefix + imageName;
+
         try
         {
-            var bitmap = new Bitmap(imagePath);
-            AmiiboPreviewImage = bitmap;
+            using var archive = ZipFile.OpenRead(AmiiboZipPath);
+            var entry = archive.GetEntry(entryName)
+                ?? archive.Entries.FirstOrDefault(e => string.Equals(e.FullName.Replace('\\', '/'), entryName, StringComparison.OrdinalIgnoreCase));
+            if (entry == null)
+            {
+                AmiiboPreviewImage = null;
+                AmiiboPreviewMessage = AmiiboPreviewPlaceholder;
+                return;
+            }
+
+            using var stream = entry.Open();
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            buffer.Position = 0;
+            AmiiboPreviewImage = new Bitmap(buffer);
+            AmiiboPreviewMessage = string.Empty;
         }
         catch
         {
             AmiiboPreviewImage = null;
+            AmiiboPreviewMessage = AmiiboPreviewPlaceholder;
         }
+    }
+
+    private void ResetAmiiboPreview()
+    {
+        AmiiboPreviewImage = null;
+        AmiiboPreviewMessage = _fileSystem.FileExists(AmiiboZipPath) ? AmiiboPreviewPlaceholder : MissingAmiiboZipMessage;
     }
 
     private void LoadCustomAmiiboPreview(string fileName)

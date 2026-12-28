@@ -66,6 +66,13 @@ for f in "$STAGE_DIR"/*; do
     mv "$f" "$APP_BUNDLE/Contents/MacOS/"
 done
 
+# 打包 assets 下的 zip 资源文件到 App 内可执行文件同目录（对应 AppContext.BaseDirectory）
+for zip in "$ROOT_DIR"/assets/*.zip; do
+    [ -f "$zip" ] || continue
+    cp "$zip" "$APP_BUNDLE/Contents/MacOS/"
+    echo "  资源: $(basename "$zip")"
+done
+
 # 生成 Info.plist（替换版本号）
 sed "s/SOURCE_GIT_VERSION/$VERSION/g" \
     "$ROOT_DIR/ci/app/Info.plist" > "$APP_BUNDLE/Contents/Info.plist"

@@ -8,6 +8,7 @@ using EasyCon2.Avalonia.Services;
 using EasyDevice;
 using EasyScript;
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 
 namespace EasyCon2.Avalonia.Core.Tests;
 
@@ -176,11 +177,12 @@ public class FlashFirmwareViewModelTests
         ["Text.Msg.FlashError"] = "烧录失败: {0}",
     };
 
-    private static (FakeLogService Log, List<string> OffThreadKeys) RunCompileFlash(
-        PumpSynchronizationContext context, FakeDeviceService device, byte[] bytes)
+    private static (FakeLogService Log, List<string> OffThreadKeys, List<string> Statuses) RunCompileFlash(
+        PumpSynchronizationContext context, FakeDeviceService device, byte[] bytes, Func<string?>? getProjectDirectory = null)
     {
         Dictionary<string, string> locale = Locale();
         List<string> offThreadKeys = [];
+        List<string> statuses = [];
         int uiThread = Environment.CurrentManagedThreadId;
         L10nBridge.Resolver = key =>
         {
@@ -194,13 +196,14 @@ public class FlashFirmwareViewModelTests
 
         var log = new FakeLogService();
         var viewModel = new FlashFirmwareViewModel(device, new FakeScriptService(bytes), log,
-            () => "PRINT 1", () => null, SynchronousUiDispatcher.Instance);
+            () => "PRINT 1", () => null, getProjectDirectory ?? (() => null), SynchronousUiDispatcher.Instance);
+        viewModel.StatusReported += message => statuses.Add(message);
         Task command = ((IAsyncRelayCommand)viewModel.CompileFlashCommand).ExecuteAsync(null);
         context.Run(command);
         // 烧录先弹格式选择框，确认导出后才真正烧录
         Task confirm = ((IAsyncRelayCommand)viewModel.ConfirmExportCommand).ExecuteAsync(null);
         context.Run(confirm);
-        return (log, offThreadKeys);
+        return (log, offThreadKeys, statuses);
     }
 
     [Test]
@@ -213,16 +216,17 @@ public class FlashFirmwareViewModelTests
             var context = new PumpSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
             var device = new FakeDeviceService();
-            var (log, offThreadKeys) = RunCompileFlash(context, device, [1, 2, 3]);
+            var (log, offThreadKeys, statuses) = RunCompileFlash(context, device, [1, 2, 3]);
 
             Assert.Multiple(() =>
             {
                 Assert.That(offThreadKeys, Is.Empty);
                 Assert.That(device.Commands.Select(command => command.Op), Is.EqualTo(new[] { "flash" }));
                 Assert.That(device.Commands.Single().Bytes, Is.EqualTo(new byte[] { 1, 2, 3 }));
-                Assert.That(log.Messages, Does.Contain("正在烧录 (3 字节)..."));
-                Assert.That(log.Messages, Does.Contain("烧录成功"));
-                Assert.That(log.Messages.Any(message => message.StartsWith("烧录失败", StringComparison.Ordinal)), Is.False);
+                Assert.That(log.Messages, Is.Empty);
+                Assert.That(statuses, Does.Contain("正在烧录 (3 字节)..."));
+                Assert.That(statuses, Does.Contain("烧录成功"));
+                Assert.That(statuses.Any(message => message.StartsWith("烧录失败", StringComparison.Ordinal)), Is.False);
             });
         }
         finally
@@ -242,14 +246,15 @@ public class FlashFirmwareViewModelTests
             var context = new PumpSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
             var device = new FakeDeviceService { Version = 0x44 };
-            var (log, offThreadKeys) = RunCompileFlash(context, device, [1, 2, 3]);
+            var (log, offThreadKeys, statuses) = RunCompileFlash(context, device, [1, 2, 3]);
 
             Assert.Multiple(() =>
             {
                 Assert.That(offThreadKeys, Is.Empty);
                 Assert.That(device.Commands.Select(command => command.Op), Is.EqualTo(new[] { "flash" }));
-                Assert.That(log.Messages, Does.Contain("固件版本不匹配 (当前: 0x44，需要: 0x45)，请先更新固件"));
-                Assert.That(log.Messages.Any(message => message.StartsWith("烧录失败", StringComparison.Ordinal)), Is.False);
+                Assert.That(log.Messages, Is.Empty);
+                Assert.That(statuses, Does.Contain("固件版本不匹配 (当前: 0x44，需要: 0x45)，请先更新固件"));
+                Assert.That(statuses.Any(message => message.StartsWith("烧录失败", StringComparison.Ordinal)), Is.False);
             });
         }
         finally
@@ -263,9 +268,61 @@ public class FlashFirmwareViewModelTests
     public async Task ClearFlash_SendsOneExplicitCommand()
     {
         FakeDeviceService device = new();
-        FlashFirmwareViewModel vm = new(device, new FakeScriptService([]), new FakeLogService(), () => null, () => null, SynchronousUiDispatcher.Instance);
+        FlashFirmwareViewModel vm = new(device, new FakeScriptService([]), new FakeLogService(), () => null, () => null, () => null, SynchronousUiDispatcher.Instance);
         await ((IAsyncRelayCommand)vm.ClearFlashCommand).ExecuteAsync(null);
         Assert.That(device.Commands.Single(), Is.EqualTo(new DeviceCommandRequest("clear-flash")));
         Assert.That(vm.IsFlashing, Is.False);
+    }
+
+    [Test]
+    public void CompileFlash_OpenProject_WritesProjectTempBinary()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        string projectDirectory = Path.Combine(Path.GetTempPath(), "easycon-flash-tests", Guid.NewGuid().ToString("N"));
+        byte[] bytes = [4, 5, 6];
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService();
+            RunCompileFlash(context, device, bytes, () => projectDirectory);
+
+            Assert.That(Path.Combine(projectDirectory, "~tmp.bin"), Does.Exist);
+            Assert.That(File.ReadAllBytes(Path.Combine(projectDirectory, "~tmp.bin")), Is.EqualTo(bytes));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (Directory.Exists(projectDirectory))
+                Directory.Delete(projectDirectory, recursive: true);
+        }
+    }
+
+    [Test]
+    public void CompileFlash_NoProject_WritesMd5NamedBinaryToTemp()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        byte[] bytes = [7, 8, 9];
+        string path = Path.Combine(Path.GetTempPath(), "ezcon-compile",
+            Convert.ToHexString(MD5.HashData(bytes)) + ".bin");
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService();
+            RunCompileFlash(context, device, bytes);
+
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (File.Exists(path))
+                File.Delete(path);
+        }
     }
 }

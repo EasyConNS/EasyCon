@@ -152,15 +152,29 @@ public partial class MainWindowViewModel : ViewModelBase
     // 文件树 ViewModel（View 在 XAML 中声明）
     public FileTreeViewModel FileTreeVM => _fileTreeViewModel;
 
-    // 编辑器标签页索引（0=文本编辑, 1=标签编辑, 2=用户配置, 3=功能中心）
+    // 编辑器标签页索引（0=文本编辑, 1=标签编辑）；配置与功能中心改为模态框展示
     [ObservableProperty]
     private int _selectedEditorTab = 0;
 
     public bool IsTextEditorTabSelected => SelectedEditorTab == 0;
     public bool IsTagEditorTabSelected => SelectedEditorTab == 1;
-    public bool IsUserConfigTabSelected => SelectedEditorTab == 2;
-    public bool IsFeatureCenterTabSelected => SelectedEditorTab == 3;
     public bool IsCardEditorHeaderVisible => IsTextEditorTabSelected && !AiAgent.IsOpen;
+
+    // 配置模态框（左侧菜单切换用户配置 / 功能中心）
+    [ObservableProperty]
+    private bool _isConfigModalOpen;
+
+    // 配置模态框左侧当前选中项（0=用户配置, 1=功能中心, 2=关于）
+    [ObservableProperty]
+    private int _selectedConfigSection;
+
+    public bool IsUserConfigSectionSelected => SelectedConfigSection == 0;
+    public bool IsFeatureCenterSectionSelected => SelectedConfigSection == 1;
+    public bool IsAboutSectionSelected => SelectedConfigSection == 2;
+
+    // 功能中心页面左下角状态文本（显示远程运行/编译烧录/固件生成的操作结果）
+    [ObservableProperty]
+    private string _featureStatusText = string.Empty;
 
     // 标签编辑器协调器：持有唯一的 TagEditorViewModel 实例，负责截图/标注测试/图片打开流程
     private TagEditorCoordinator? _tagCoordinator;
@@ -363,6 +377,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public ICommand ToggleMonitorVisibilityCommand { get; }
     public ICommand SelectEditorTabCommand { get; }
+    public ICommand OpenConfigCommand { get; }
+    public ICommand SelectConfigSectionCommand { get; }
+    public ICommand CloseConfigModalCommand { get; }
     public ICommand SelectThemeStyleCommand { get; }
     public ICommand SelectColorSchemeCommand { get; }
     public ICommand RestoreDefaultLayoutCommand { get; }
@@ -488,11 +505,14 @@ public partial class MainWindowViewModel : ViewModelBase
         Controller = new ControllerConnectionViewModel(controllerService, windowService, logService, () => Switch.IsNintendoSwitchConnected, uiDispatcher);
         Firmware = new FlashFirmwareViewModel(deviceService, scriptService, logService,
             () => EditorText,
-            () => HasSelectedScriptPath() ? CurrentScriptPath : null, uiDispatcher);
+            () => HasSelectedScriptPath() ? CurrentScriptPath : null,
+            () => _projectDirectoryPath, uiDispatcher);
         Welcome = new WelcomeConsoleViewModel(scriptService, ConfigState.DefaultWelcomeText, uiDispatcher);
 
         // 子 VM 与主 VM 的联动
         Switch.DeviceLost += () => IsRecording = false;
+        Switch.StatusReported += message => FeatureStatusText = message;
+        Firmware.StatusReported += message => FeatureStatusText = message;
         Capture.CaptureConnected += ShowMonitor;
         Capture.CaptureTypeChanged += () => _settings.ScheduleSave(CollectUserSettings);
         Switch.PropertyChanged += (_, e) =>
@@ -606,6 +626,9 @@ public partial class MainWindowViewModel : ViewModelBase
         OpenAiAgentCommand = new RelayCommand(OpenAiAgent);
         ToggleMonitorVisibilityCommand = new RelayCommand(ToggleMonitorVisibility);
         SelectEditorTabCommand = new RelayCommand<string>(SelectEditorTab);
+        OpenConfigCommand = new RelayCommand<string>(OpenConfig);
+        SelectConfigSectionCommand = new RelayCommand<string>(SelectConfigSection);
+        CloseConfigModalCommand = new RelayCommand(CloseConfigModal);
         SelectThemeStyleCommand = new RelayCommand<string>(SelectThemeStyle);
         SelectColorSchemeCommand = new RelayCommand<string>(SelectColorScheme);
         RestoreDefaultLayoutCommand = new RelayCommand(RestoreDefaultLayout);
@@ -733,7 +756,7 @@ public partial class MainWindowViewModel : ViewModelBase
         ThemeManager.Instance.ApplyColorScheme(colorSchemeName);
         ThemeManager.Instance.ApplyThemeStyle(themeStyleName);
 
-        SelectedEditorTab = Math.Clamp(cfg.SelectedEditorTab, 0, 3);
+        SelectedEditorTab = cfg.SelectedEditorTab == 1 ? 1 : 0;
         WindowWidth = cfg.WindowWidth;
         WindowHeight = cfg.WindowHeight;
         WindowMaximized = cfg.WindowMaximized;
@@ -764,9 +787,9 @@ public partial class MainWindowViewModel : ViewModelBase
             new("device", "Text.Shortcut.Device", "Ctrl+Shift+D", ToggleDevicePanelCommand),
             new("tab-editor", "Text.Shortcut.TabEditor", "Ctrl+1", SelectEditorTabCommand, "0"),
             new("tab-tag", "Text.Shortcut.TabTag", "Ctrl+2", SelectEditorTabCommand, "1"),
-            new("tab-config", "Text.Shortcut.TabConfig", "Ctrl+3", SelectEditorTabCommand, "2"),
-            new("tab-feature", "Text.Shortcut.TabFeature", "Ctrl+4", SelectEditorTabCommand, "3"),
-            new("open-config", "Text.Shortcut.Config", "Ctrl+,", SelectEditorTabCommand, "2"),
+            new("tab-config", "Text.Shortcut.TabConfig", "Ctrl+3", OpenConfigCommand, "user"),
+            new("tab-feature", "Text.Shortcut.TabFeature", "Ctrl+4", OpenConfigCommand, "feature"),
+            new("open-config", "Text.Shortcut.Config", "Ctrl+,", OpenConfigCommand, "user"),
         ];
     }
 
@@ -950,10 +973,53 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void SelectEditorTab(string? tabIndexText)
     {
-        if (!int.TryParse(tabIndexText, out var tabIndex))
+        if (int.TryParse(tabIndexText, out var tabIndex))
+        {
+            if (tabIndex == 2)
+            {
+                OpenConfig("user");
+                return;
+            }
+            if (tabIndex == 3)
+            {
+                OpenConfig("feature");
+                return;
+            }
+            SelectedEditorTab = Math.Clamp(tabIndex, 0, 1);
+            IsConfigModalOpen = false;
             return;
+        }
 
-        SelectedEditorTab = Math.Clamp(tabIndex, 0, 3);
+        if (string.Equals(tabIndexText, "config", StringComparison.OrdinalIgnoreCase))
+            OpenConfig("user");
+        else if (string.Equals(tabIndexText, "feature", StringComparison.OrdinalIgnoreCase))
+            OpenConfig("feature");
+    }
+
+    private void OpenConfig(string? section)
+    {
+        SelectedConfigSection = NormalizeConfigSection(section);
+        IsConfigModalOpen = true;
+    }
+
+    private void SelectConfigSection(string? section)
+    {
+        SelectedConfigSection = NormalizeConfigSection(section);
+    }
+
+    private static int NormalizeConfigSection(string? section)
+    {
+        return section?.Trim().ToLowerInvariant() switch
+        {
+            "feature" or "feature-center" or "1" => 1,
+            "about" or "2" => 2,
+            _ => 0
+        };
+    }
+
+    private void CloseConfigModal()
+    {
+        IsConfigModalOpen = false;
     }
 
     private void ResetWelcomeText()
@@ -1667,8 +1733,8 @@ public partial class MainWindowViewModel : ViewModelBase
         Add("format-script", L10n.T("Text.Command.Format"), editCategory, GetShortcutDisplay("format", "Ctrl+Shift+F"), FormatScriptCommand);
         Add("tab-editor", L10n.T("Text.Tab.Editor"), viewCategory, GetShortcutDisplay("tab-editor", "Ctrl+1"), SelectEditorTabCommand, "0");
         Add("tab-tag-editor", L10n.T("Text.Tab.TagEditor"), viewCategory, GetShortcutDisplay("tab-tag", "Ctrl+2"), SelectEditorTabCommand, "1");
-        Add("tab-user-config", L10n.T("Text.Tab.UserConfig"), viewCategory, GetShortcutDisplay("tab-config", "Ctrl+3"), SelectEditorTabCommand, "2");
-        Add("tab-feature-center", L10n.T("Text.Tab.FeatureCenter"), viewCategory, GetShortcutDisplay("tab-feature", "Ctrl+4"), SelectEditorTabCommand, "3");
+        Add("tab-user-config", L10n.T("Text.Tab.UserConfig"), viewCategory, GetShortcutDisplay("tab-config", "Ctrl+3"), OpenConfigCommand, "user");
+        Add("tab-feature-center", L10n.T("Text.Tab.FeatureCenter"), viewCategory, GetShortcutDisplay("tab-feature", "Ctrl+4"), OpenConfigCommand, "feature");
         Add("dock-bottom", L10n.T("Text.Command.DockBottom"), viewCategory, string.Empty, SelectPanelDockCommand, "bottom");
         Add("dock-right", L10n.T("Text.Command.DockRight"), viewCategory, string.Empty, SelectPanelDockCommand, "right");
         Add("dock-left", L10n.T("Text.Command.DockLeft"), viewCategory, string.Empty, SelectPanelDockCommand, "left");
@@ -1816,11 +1882,18 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(IsTextEditorTabSelected));
         OnPropertyChanged(nameof(IsTagEditorTabSelected));
-        OnPropertyChanged(nameof(IsUserConfigTabSelected));
-        OnPropertyChanged(nameof(IsFeatureCenterTabSelected));
         OnPropertyChanged(nameof(IsCardEditorHeaderVisible));
+        if (IsConfigModalOpen)
+            IsConfigModalOpen = false;
         NotifySaveCommandCanExecuteChanged();
         _settings.ScheduleSave(CollectUserSettings);
+    }
+
+    partial void OnSelectedConfigSectionChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsUserConfigSectionSelected));
+        OnPropertyChanged(nameof(IsFeatureCenterSectionSelected));
+        OnPropertyChanged(nameof(IsAboutSectionSelected));
     }
 
     private void DropFile(string? path)

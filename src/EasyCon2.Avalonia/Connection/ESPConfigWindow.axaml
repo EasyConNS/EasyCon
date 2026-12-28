@@ -19,6 +19,24 @@
         <conv:ColorToBrushConverter x:Key="ColorToBrushConverter" />
     </Window.Resources>
 
+    <Window.Styles>
+        <!-- 与烧录导出格式选择一致的单选卡片 -->
+        <Style Selector="Border.mode-card">
+            <Setter Property="Padding" Value="10"/>
+            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}"/>
+            <Setter Property="Background" Value="{DynamicResource WorkbenchInputBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Border.mode-card:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorderBrush}"/>
+        </Style>
+        <Style Selector="Border.mode-card.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchAccentBrush}"/>
+        </Style>
+    </Window.Styles>
+
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="16" Spacing="12">
 
@@ -29,24 +47,43 @@
                     Padding="16">
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="24">
 
-                    <!-- 左: 手柄模式 -->
+                    <!-- 左: 手柄模式（单选卡片，点击直接下发指令） -->
                     <StackPanel Grid.Column="0" Spacing="10">
                         <TextBlock Text="🎮 手柄模式"
                                    FontSize="15" FontWeight="SemiBold"/>
 
-                        <StackPanel Orientation="Horizontal" Spacing="16">
-                            <RadioButton Content="Pro"
-                                         IsChecked="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=3}" />
-                            <RadioButton Content="JoyCon-R"
-                                         IsChecked="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=2}" />
-                            <RadioButton Content="JoyCon-L"
-                                         IsChecked="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=1}" />
-                        </StackPanel>
-
-                        <Button Content="修改模式"
-                                Command="{Binding SetModeCommand}"
-                                HorizontalAlignment="Right"
-                                Padding="16,6" />
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                            <Border Grid.Column="0"
+                                    Classes="mode-card"
+                                    Classes.selected="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=3}"
+                                    Tag="3"
+                                    PointerPressed="OnModeCardPressed">
+                                <TextBlock Text="Pro"
+                                           FontSize="14" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource WorkbenchTextBrush}"/>
+                            </Border>
+                            <Border Grid.Column="1"
+                                    Classes="mode-card"
+                                    Classes.selected="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=2}"
+                                    Tag="2"
+                                    PointerPressed="OnModeCardPressed">
+                                <TextBlock Text="JoyCon-R"
+                                           FontSize="14" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource WorkbenchTextBrush}"/>
+                            </Border>
+                            <Border Grid.Column="2"
+                                    Classes="mode-card"
+                                    Classes.selected="{Binding SelectedMode, Converter={StaticResource ByteEqualConverter}, ConverterParameter=1}"
+                                    Tag="1"
+                                    PointerPressed="OnModeCardPressed">
+                                <TextBlock Text="JoyCon-L"
+                                           FontSize="14" FontWeight="SemiBold"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource WorkbenchTextBrush}"/>
+                            </Border>
+                        </Grid>
                     </StackPanel>
 
                     <!-- 右: 外观颜色 -->
@@ -195,9 +232,12 @@
                             <Image Source="{Binding AmiiboPreviewImage}"
                                    Stretch="Uniform"
                                    Margin="4"/>
-                            <TextBlock Text="Amiibo预览"
+                            <TextBlock Text="{Binding AmiiboPreviewMessage}"
                                        HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap"
+                                       Margin="8"
                                        Foreground="{DynamicResource ThemeTextFillColorTertiaryBrush}" />
                         </Panel>
                     </Border>
