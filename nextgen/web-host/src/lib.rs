@@ -15,7 +15,10 @@ use serde::Deserialize;
 use tower_http::services::ServeDir;
 
 mod files;
+pub mod flow;
 pub mod hardware;
+mod ir_flow;
+mod webrtc;
 
 #[derive(Clone)]
 struct AppState {
@@ -43,9 +46,37 @@ pub fn router(
         .route("/api/video/stream", get(video_stream))
         .route("/api/files", get(files))
         .route("/api/workflow", post(select_workflow))
+        .route("/api/webrtc/offer", post(webrtc::offer))
+        .route("/api/webrtc/player", get(webrtc::player))
+        .route("/api/webrtc/player.js", get(webrtc::player_js))
         .fallback_service(ServeDir::new(assets))
         .layer(middleware::from_fn_with_state(state.clone(), local_only))
         .with_state(state)
+}
+
+/// Run the .NET-shaped `serve` HTTP host on `127.0.0.1:port` until Ctrl+C.
+/// `on_started` is invoked with the bound authority once the listener is up (the
+/// CLI prints its endpoint banner there). On Ctrl+C the hardware stop token is
+/// cancelled, axum drains gracefully, then hardware is shut down. Returns the
+/// bound authority, or the bind/serve error for the CLI to map to its message.
+pub async fn serve_flow(
+    state: flow::FlowState,
+    port: u16,
+    on_started: impl FnOnce(&str),
+) -> std::io::Result<String> {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let authority = listener.local_addr()?.to_string();
+    on_started(&authority);
+    let app = flow::serve_router(state.clone(), authority.clone());
+    let stopping = state.hardware().stop.clone();
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            stopping.cancel();
+        })
+        .await?;
+    state.hardware().shutdown().await;
+    Ok(authority)
 }
 
 struct ApiError(StatusCode, String);
@@ -77,7 +108,7 @@ async fn local_only(State(state): State<AppState>, request: Request, next: Next)
     response
 }
 
-fn allowed(headers: &HeaderMap, authority: &str) -> bool {
+pub(crate) fn allowed(headers: &HeaderMap, authority: &str) -> bool {
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
     host == Some(authority)
         && headers

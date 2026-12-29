@@ -204,6 +204,7 @@ pub struct Hardware {
     slots: [Mutex<Option<Connection>>; 3],
     pub state: RwLock<Snapshot>,
     pub(crate) preview: watch::Sender<Option<Preview>>,
+    pub(crate) preview_rgb: watch::Sender<Option<RgbPreview>>,
     pub stop: CancellationToken,
     clock: CaptureClock,
 }
@@ -212,6 +213,17 @@ pub struct Hardware {
 pub(crate) struct Preview {
     pub id: String,
     pub jpeg: Bytes,
+}
+
+/// Scaled RGB8 preview frame shared by low-latency consumers (WebRTC H264 encode).
+/// Same source and cadence as the JPEG [`Preview`]; kept separate so the MJPEG path
+/// is untouched and WebRTC can encode I420 without re-decoding JPEG.
+#[derive(Clone)]
+pub(crate) struct RgbPreview {
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Arc<[u8]>,
 }
 
 const PREVIEW_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 24);
@@ -224,6 +236,7 @@ impl Hardware {
             slots: std::array::from_fn(|_| Mutex::new(None)),
             state: RwLock::new(Snapshot::default()),
             preview: watch::channel(None).0,
+            preview_rgb: watch::channel(None).0,
             stop: CancellationToken::new(),
             clock: CaptureClock::default(),
         })
@@ -409,21 +422,41 @@ impl Hardware {
                 .await
                 .map_err(|e| e.to_string())?;
             previous = Some(frame.id.clone());
-            // Keep checking source health; all viewers share one encode of the latest frame.
-            if self.preview.receiver_count() == 0 {
+            // Keep checking source health; all viewers share one resample of the latest frame.
+            let need_jpeg = self.preview.receiver_count() > 0;
+            let need_rgb = self.preview_rgb.receiver_count() > 0;
+            if !need_jpeg && !need_rgb {
                 continue;
             }
             let id = format!("{}:{}", frame.id.session.0, frame.id.sequence);
-            let jpeg = tokio::task::spawn_blocking(move || encode_preview(&frame))
-                .await
-                .map_err(|e| e.to_string())??;
+            let (width, height, rgb, jpeg) = tokio::task::spawn_blocking(move || {
+                let (width, height, rgb) = scale_preview_rgb(&frame)?;
+                let jpeg = if need_jpeg {
+                    Some(encode_jpeg(&rgb, width, height)?)
+                } else {
+                    None
+                };
+                Ok::<_, String>((width, height, rgb, jpeg))
+            })
+            .await
+            .map_err(|e| e.to_string())??;
             if token.is_cancelled() {
                 return Ok(());
             }
-            self.preview.send_replace(Some(Preview {
-                id,
-                jpeg: jpeg.into(),
-            }));
+            if need_rgb {
+                self.preview_rgb.send_replace(Some(RgbPreview {
+                    id: id.clone(),
+                    width,
+                    height,
+                    rgb: rgb.into(),
+                }));
+            }
+            if let Some(jpeg) = jpeg {
+                self.preview.send_replace(Some(Preview {
+                    id,
+                    jpeg: jpeg.into(),
+                }));
+            }
         }
     }
 
@@ -450,7 +483,10 @@ pub fn dbfs(rms: f64) -> Option<f64> {
     (rms.is_finite() && rms > 0.0).then(|| 20.0 * rms.log10())
 }
 
-fn encode_preview(frame: &VideoFrame) -> Result<Vec<u8>, String> {
+/// Scale a captured frame to the preview bounding box (≤640×360, never upscaled),
+/// returning tightly packed RGB8. Shared by the JPEG and WebRTC preview paths so the
+/// (potentially large) source frame is resampled once per tick.
+fn scale_preview_rgb(frame: &VideoFrame) -> Result<(u32, u32, Vec<u8>), String> {
     let image = image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(
         frame.format.width,
         frame.format.height,
@@ -463,15 +499,27 @@ fn encode_preview(frame: &VideoFrame) -> Result<Vec<u8>, String> {
         .min(1.0);
     let width = (f64::from(image.width()) * scale).round().max(1.0) as u32;
     let height = (f64::from(image.height()) * scale).round().max(1.0) as u32;
+    if (width, height) == image.dimensions() {
+        Ok((width, height, image.as_raw().to_vec()))
+    } else {
+        let thumb = image::imageops::thumbnail(&image, width, height);
+        Ok((width, height, thumb.into_raw()))
+    }
+}
+
+fn encode_jpeg(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let image = image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(width, height, rgb)
+        .ok_or_else(|| CaptureError::InvalidData("invalid scaled RGB8".into()).to_string())?;
     let mut bytes = Vec::new();
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 75);
-    if (width, height) == image.dimensions() {
-        encoder.encode_image(&image)
-    } else {
-        encoder.encode_image(&image::imageops::thumbnail(&image, width, height))
-    }
-    .map_err(|e| e.to_string())?;
+    encoder.encode_image(&image).map_err(|e| e.to_string())?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+fn encode_preview(frame: &VideoFrame) -> Result<Vec<u8>, String> {
+    let (width, height, rgb) = scale_preview_rgb(frame)?;
+    encode_jpeg(&rgb, width, height)
 }
 
 #[cfg(test)]

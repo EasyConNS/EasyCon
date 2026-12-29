@@ -41,6 +41,47 @@ pub fn stick_index(stick: &str) -> Option<u32> {
     }
 }
 
+/// Canonical key name for a `GamePadKey` numeric code (reverse of [`key_code`]).
+/// Used by the mock console backend to render `[MOCK] Button {name} …`.
+pub fn key_name(code: u32) -> Option<&'static str> {
+    Some(match code {
+        3 => "A",
+        2 => "B",
+        4 => "X",
+        1 => "Y",
+        5 => "L",
+        6 => "R",
+        7 => "ZL",
+        8 => "ZR",
+        10 => "PLUS",
+        9 => "MINUS",
+        11 => "LCLICK",
+        12 => "RCLICK",
+        13 => "HOME",
+        14 => "CAPTURE",
+        22 => "LEFT",
+        18 => "RIGHT",
+        16 => "UP",
+        20 => "DOWN",
+        21 => "DOWNLEFT",
+        19 => "DOWNRIGHT",
+        23 => "UPLEFT",
+        17 => "UPRIGHT",
+        32 => "LS",
+        33 => "RS",
+        _ => return None,
+    })
+}
+
+/// Stick name for the event log index: 0 -> `LS`, 1 -> `RS`.
+pub fn stick_name(index: u32) -> Option<&'static str> {
+    match index {
+        0 => Some("LS"),
+        1 => Some("RS"),
+        _ => None,
+    }
+}
+
 /// Direction word or numeric angle -> degrees (`NSKeys.CheckDirection`).
 pub fn direction_degree(direction: &str) -> Option<f64> {
     if let Ok(n) = direction.parse::<i64>() {

@@ -41,6 +41,7 @@
 
 mod ast;
 mod diagnostic;
+mod format;
 mod lexer;
 mod options;
 mod parser;
@@ -52,6 +53,7 @@ pub use ast::{
     KeyDirection, Literal, Param, Stmt, StmtKind, StructField, TypeClause, UnaryOp, Unit,
 };
 pub use diagnostic::{Diagnostic, Severity, codes};
+pub use format::format_source;
 pub use options::{LegacySyntax, SyntaxOptions};
 pub use source::{SourceText, Span, TextLocation};
 pub use token::{Token, TokenKind};

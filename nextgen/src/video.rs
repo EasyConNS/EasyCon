@@ -242,6 +242,16 @@ pub struct VideoReader {
 }
 
 impl VideoReader {
+    /// Synchronous latest-frame accessor for the blocking ECS vision bridge.
+    /// Returns the most recent decoded frame, or `None` before the first frame
+    /// or once the source has stopped/failed. Does not wait for a new sample.
+    pub fn latest(&self) -> Option<Arc<VideoFrame>> {
+        match self.receiver.borrow().clone() {
+            VideoState::Running(frame) => frame,
+            _ => None,
+        }
+    }
+
     pub async fn capture(
         &mut self,
         after: Option<&SampleId>,

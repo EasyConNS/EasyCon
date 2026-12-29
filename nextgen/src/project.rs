@@ -13,21 +13,21 @@ use thiserror::Error;
 use crate::{
     CaptureClock, CaptureError,
     ir::{
-        Definition, Document, Execution, Flow, Node, RunControl, SourceKind, SourceRef, Type,
-        ValidatedDocument, ValidationError, Value,
+        Definition, Document, Execution, ExecutionLimits, Flow, Node, RunControl, SourceKind,
+        SourceRef, Type, ValidatedDocument, ValidationError, Value,
     },
     meta::{LogRecord, LogSink, MetaContext},
     run::RunBindings,
     video::{self, VideoSession},
     vision::{
-        OcrBackend, TemplateMatcher, VisionError,
+        OcrBackend, OcrConfig, TemplateMatcher, VisionError,
         worker::{NativeMatcher, NativeOcr},
     },
 };
 
 mod labels;
 mod models;
-pub use labels::load_image_label;
+pub use labels::{load_image_label, load_label_template_at};
 #[cfg(test)]
 mod tests;
 
@@ -320,6 +320,107 @@ impl PreparedProject {
         let cleanup = resources.shutdown().await;
         HostReport { execution, cleanup }
     }
+}
+
+/// Resource declarations for running an arbitrary validated IR document outside a
+/// project directory (the serve `/api/flow/run` and `/api/node/run` hosts). This is
+/// the project [`Config`] plus an explicit OpenCV flag and named OCR backends, so a
+/// host can assemble exactly the hardware a document needs without on-disk models.
+#[derive(Default)]
+pub struct DocumentHost {
+    pub video: Option<String>,
+    /// Pre-built gamepad (real serial handle or a host mock); the host owns connection.
+    pub gamepad: Option<Box<dyn Gamepad>>,
+    pub opencv: bool,
+    pub ocr: BTreeMap<String, OcrConfig>,
+}
+
+/// Run a validated IR document on an owned blocking thread, assembling the declared
+/// resources on a current-thread runtime (the engine is `!Send`). Mirrors
+/// [`PreparedProject::run_blocking`] but takes the document and host declarations
+/// directly, for hosts that receive IR over HTTP rather than from a project folder.
+pub fn run_document_blocking(
+    document: ValidatedDocument,
+    params: BTreeMap<String, Value>,
+    host: DocumentHost,
+    control: &RunControl,
+    limits: ExecutionLimits,
+) -> HostReport {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(run_document(document, params, host, control, limits)),
+        Err(source) => HostReport {
+            execution: Err(HostError::Io {
+                path: PathBuf::from("host runtime"),
+                source,
+            }),
+            cleanup: vec![],
+        },
+    }
+}
+
+async fn run_document(
+    document: ValidatedDocument,
+    params: BTreeMap<String, Value>,
+    host: DocumentHost,
+    control: &RunControl,
+    limits: ExecutionLimits,
+) -> HostReport {
+    let mut resources = Resources::default();
+    let execution = async {
+        if host.opencv {
+            resources
+                .matchers
+                .insert("opencv".into(), NativeMatcher::open_opencv(None, control.token()).await?);
+        }
+        for (name, config) in host.ocr {
+            resources
+                .ocr
+                .insert(name, NativeOcr::open(config, control.token()).await?);
+        }
+        let clock = CaptureClock::default();
+        if let Some(device) = &host.video {
+            if control.is_cancelled() {
+                return Err(CaptureError::Cancelled.into());
+            }
+            let session = VideoSession::open_default(device, clock)?;
+            resources.videos.insert("video".into(), session);
+        }
+        if let Some(pad) = host.gamepad {
+            resources.pads.insert("gamepad".into(), pad);
+        }
+        let meta = MetaContext::new(Arc::new(ConsoleLog));
+        let mut bindings = RunBindings {
+            meta: Some(&meta),
+            ..RunBindings::default()
+        };
+        for (name, session) in &resources.videos {
+            bindings
+                .videos
+                .insert(name.clone(), Box::new(session.subscribe()));
+        }
+        for (name, matcher) in &mut resources.matchers {
+            bindings
+                .matchers
+                .insert(name.clone(), matcher as &mut dyn TemplateMatcher);
+        }
+        for (name, pad) in &mut resources.pads {
+            bindings.pads.insert(name.clone(), &mut **pad);
+        }
+        for (name, ocr) in &mut resources.ocr {
+            bindings
+                .ocr
+                .insert(name.clone(), ocr as &mut dyn OcrBackend);
+        }
+        Ok(document
+            .execute_controlled_with_limits(bindings, params, control, limits)
+            .await?)
+    }
+    .await;
+    let cleanup = resources.shutdown().await;
+    HostReport { execution, cleanup }
 }
 
 fn uses_primitive(node: &Node, names: &[&str]) -> bool {

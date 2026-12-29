@@ -7,7 +7,7 @@ default-run = "easycon-sense"
 
 [workspace]
 resolver = "3"
-members = ["device", "ecs", "ecs-run", "opencv-runtime", "tesseract-runtime", "web-host"]
+members = ["cli", "device", "ecs", "ecs-run", "opencv-runtime", "tesseract-runtime", "web-host"]
 
 [features]
 default = []

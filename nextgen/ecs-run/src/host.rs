@@ -11,6 +11,32 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 /// Event group tags in storage order.
 const GROUPS: [&str; 7] = ["KEY", "KEYST", "STICK", "STICKC", "WAIT", "AMIIBO", "BEEP"];
 
+/// Optional live effect backend injected by the host assembler (workbench).
+///
+/// The recording [`Host`] always captures events/`PRINT`/`ALERT` for the golden
+/// mock contract; when an effects backend is present each call is *also*
+/// forwarded here to drive real hardware / wall-clock time / the console. With
+/// `None` (the default, used by every differential test) behavior is unchanged:
+/// record-only, no device I/O and no real sleep.
+pub trait HostEffects: Send {
+    /// `WAIT n`: live sleeps `ms` milliseconds; mock records only.
+    fn wait(&mut self, ms: i32);
+    /// `ClickButtons`: live presses, holds `duration` ms, releases.
+    fn key(&mut self, code: u32, duration: i32);
+    /// `PressButtons` / `ReleaseButtons` (hold).
+    fn key_state(&mut self, code: u32, down: bool);
+    /// `SetStick`: hold a stick position.
+    fn stick_set(&mut self, stick: u32, x: u8, y: u8);
+    /// `ClickStick`: hold a stick position for `duration` ms, then center.
+    fn stick_click(&mut self, stick: u32, x: u8, y: u8, duration: i32);
+    /// `AMIIBO n`.
+    fn amiibo(&mut self, index: u32);
+    /// `PRINT` line: live writes to the console as it executes.
+    fn print(&mut self, line: String);
+    /// `ALERT` message: live writes to the console as it executes.
+    fn alert(&mut self, message: String);
+}
+
 /// A recording execution host.
 pub struct Host {
     /// `PRINT` output lines.
@@ -26,6 +52,8 @@ pub struct Host {
     /// `None` until the host assembler injects a concrete port; vision calls then
     /// yield the .NET-style `"ERR!!… NOT SUPPORT"` fallback (or error for `@label`).
     pub vision: Option<Box<dyn crate::vision::VisionPort>>,
+    /// Live effect backend (device / time / console). `None` = record-only mock.
+    pub effects: Option<Box<dyn HostEffects>>,
 }
 
 impl Host {
@@ -39,7 +67,16 @@ impl Host {
             random_state: entropy_seed(),
             start: Instant::now(),
             vision: None,
+            effects: None,
         }
+    }
+
+    /// Creates a host with a live effect backend (device / time / console).
+    /// Events are still recorded so the `events` contract holds.
+    pub fn with_effects(effects: Box<dyn HostEffects>) -> Self {
+        let mut host = Self::new();
+        host.effects = Some(effects);
+        host
     }
 
     /// `RAND(max)` for `max > 0`: a random integer in `[0, max)`. The sequence is
@@ -63,34 +100,52 @@ impl Host {
     /// `ClickButtons`: press and release after `duration` ms.
     pub fn key(&mut self, code: u32, duration: i32) {
         self.events.push(("KEY", format!("KEY {code} {duration}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.key(code, duration);
+        }
     }
 
     /// `PressButtons` / `ReleaseButtons`.
     pub fn key_state(&mut self, code: u32, down: bool) {
         let state = u8::from(down);
         self.events.push(("KEYST", format!("KEYST {code} {state}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.key_state(code, down);
+        }
     }
 
     /// `SetStick`: hold a stick position.
     pub fn stick_set(&mut self, stick: u32, x: u8, y: u8) {
         self.events
             .push(("STICK", format!("STICK {stick} {x} {y}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.stick_set(stick, x, y);
+        }
     }
 
     /// `ClickStick`: hold a stick position for `duration` ms.
     pub fn stick_click(&mut self, stick: u32, x: u8, y: u8, duration: i32) {
         self.events
             .push(("STICKC", format!("STICKC {stick} {x} {y} {duration}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.stick_click(stick, x, y, duration);
+        }
     }
 
     /// `WAIT n`.
     pub fn wait(&mut self, ms: i32) {
         self.events.push(("WAIT", format!("WAIT {ms}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.wait(ms);
+        }
     }
 
     /// `AMIIBO n`.
     pub fn amiibo(&mut self, index: u32) {
         self.events.push(("AMIIBO", format!("AMIIBO {index}")));
+        if let Some(effects) = self.effects.as_mut() {
+            effects.amiibo(index);
+        }
     }
 
     /// `BEEP f d`: records the event and triggers the platform sound (Windows
@@ -103,11 +158,17 @@ impl Host {
 
     /// `PRINT` line.
     pub fn print(&mut self, line: String) {
+        if let Some(effects) = self.effects.as_mut() {
+            effects.print(line.clone());
+        }
         self.stdout.push(line);
     }
 
     /// `ALERT` message.
     pub fn alert(&mut self, message: String) {
+        if let Some(effects) = self.effects.as_mut() {
+            effects.alert(message.clone());
+        }
         self.alerts.push(message);
     }
 
@@ -209,4 +270,104 @@ fn entropy_seed() -> u64 {
     let hasher = RandomState::new().build_hasher().finish();
     let pid = u64::from(std::process::id());
     nanos ^ hasher ^ pid.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<String>>>);
+
+    impl HostEffects for Recorder {
+        fn wait(&mut self, ms: i32) {
+            self.0.lock().unwrap().push(format!("wait {ms}"));
+        }
+        fn key(&mut self, code: u32, duration: i32) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("key {code} {duration}"));
+        }
+        fn key_state(&mut self, code: u32, down: bool) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("key_state {code} {down}"));
+        }
+        fn stick_set(&mut self, stick: u32, x: u8, y: u8) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("stick_set {stick} {x} {y}"));
+        }
+        fn stick_click(&mut self, stick: u32, x: u8, y: u8, duration: i32) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("stick_click {stick} {x} {y} {duration}"));
+        }
+        fn amiibo(&mut self, index: u32) {
+            self.0.lock().unwrap().push(format!("amiibo {index}"));
+        }
+        fn print(&mut self, line: String) {
+            self.0.lock().unwrap().push(format!("print {line}"));
+        }
+        fn alert(&mut self, message: String) {
+            self.0.lock().unwrap().push(format!("alert {message}"));
+        }
+    }
+
+    #[test]
+    fn mock_host_records_without_effects() {
+        let mut host = Host::new();
+        host.key(3, 50);
+        host.wait(100);
+        host.print("hi".into());
+        assert!(host.effects.is_none());
+        assert_eq!(host.stdout, vec!["hi"]);
+        assert_eq!(host.grouped_events(), vec!["KEY 3 50", "WAIT 100"]);
+    }
+
+    #[test]
+    fn live_host_forwards_and_still_records() {
+        let rec = Recorder::default();
+        let mut host = Host::with_effects(Box::new(rec.clone()));
+        host.key(3, 50);
+        host.key_state(2, true);
+        host.stick_set(0, 128, 128);
+        host.stick_click(1, 200, 100, 30);
+        host.wait(100);
+        host.amiibo(2);
+        host.print("hi".into());
+        host.alert("warn".into());
+        assert_eq!(host.stdout, vec!["hi"]);
+        assert_eq!(host.alerts, vec!["warn"]);
+        assert_eq!(
+            host.grouped_events(),
+            vec![
+                "KEY 3 50",
+                "KEYST 2 1",
+                "STICK 0 128 128",
+                "STICKC 1 200 100 30",
+                "WAIT 100",
+                "AMIIBO 2"
+            ]
+        );
+        let calls = rec.0.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                "key 3 50",
+                "key_state 2 true",
+                "stick_set 0 128 128",
+                "stick_click 1 200 100 30",
+                "wait 100",
+                "amiibo 2",
+                "print hi",
+                "alert warn"
+            ]
+        );
+    }
 }

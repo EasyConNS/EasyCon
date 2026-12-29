@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::{HostError, read_json};
 use crate::{
     ir::{Symbol, SymbolKind, Type, Value},
-    vision::{Image, VisionError},
+    vision::{Image, MatchConfig, Rect, TemplateMode, VisionError},
 };
 
 #[derive(Deserialize)]
@@ -131,22 +131,46 @@ pub fn load_image_label(project: &Path, name: &str) -> Result<Value, HostError> 
         .load()
 }
 
+/// Decode one `.il` file directly into a template image plus its legacy search
+/// mode/region. Used by the ECS run workbench, which resolves labels across the
+/// script and application `ImgLabel` directories itself (first source wins).
+pub fn load_label_template_at(path: &Path) -> Result<(Image, MatchConfig), HostError> {
+    let label = read_json(path)?;
+    LabelFile {
+        path: path.to_path_buf(),
+        label,
+    }
+    .template()
+}
+
+fn mode_name(mode: TemplateMode) -> &'static str {
+    match mode {
+        TemplateMode::SqDiff => "SqDiff",
+        TemplateMode::SqDiffNormed => "SqDiffNormed",
+        TemplateMode::CCorr => "CCorr",
+        TemplateMode::CCorrNormed => "CCorrNormed",
+        TemplateMode::CCoeff => "CCoeff",
+        TemplateMode::CCoeffNormed => "CCoeffNormed",
+    }
+}
+
 fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Record(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
 
 impl LabelFile {
-    pub(super) fn load(&self) -> Result<Value, HostError> {
+    /// Decode the embedded template and its legacy search mode/region, without IR wrapping.
+    pub(super) fn template(&self) -> Result<(Image, MatchConfig), HostError> {
         let config = &self.label;
         let invalid =
             |message: &str| HostError::Config(format!("{}: {message}", self.path.display()));
         let mode = match config.search_method {
-            0 => "SqDiff",
-            1 => "SqDiffNormed",
-            2 => "CCorr",
-            3 => "CCorrNormed",
-            4 => "CCoeff",
-            5 => "CCoeffNormed",
+            0 => TemplateMode::SqDiff,
+            1 => TemplateMode::SqDiffNormed,
+            2 => TemplateMode::CCorr,
+            3 => TemplateMode::CCorrNormed,
+            4 => TemplateMode::CCoeff,
+            5 => TemplateMode::CCoeffNormed,
             method => {
                 return Err(invalid(&format!(
                     "unsupported legacy searchMethod {method}; supported template modes are 0..=5"
@@ -167,11 +191,6 @@ impl LabelFile {
         })?;
         let pixels = decoded.to_rgb8();
         let image = Image::new(pixels.width(), pixels.height(), pixels.into_raw())?;
-        let rect_type = Type::Record(
-            ["x", "y", "width", "height"]
-                .map(|key| (key.into(), Type::Int))
-                .into(),
-        );
         let region = if [
             config.range_x,
             config.range_y,
@@ -203,13 +222,26 @@ impl LabelFile {
             if image.width() > width || image.height() > height {
                 return Err(invalid("label image must fit inside its search region"));
             }
-            Some(Box::new(record([
-                ("x", Value::Int(x.into())),
-                ("y", Value::Int(y.into())),
-                ("width", Value::Int(width.into())),
-                ("height", Value::Int(height.into())),
-            ])))
+            Some(Rect { x, y, width, height })
         };
+        Ok((image, MatchConfig { mode, region }))
+    }
+
+    pub(super) fn load(&self) -> Result<Value, HostError> {
+        let (image, config) = self.template()?;
+        let rect_type = Type::Record(
+            ["x", "y", "width", "height"]
+                .map(|key| (key.into(), Type::Int))
+                .into(),
+        );
+        let region = config.region.map(|rect| {
+            Box::new(record([
+                ("x", Value::Int(rect.x.into())),
+                ("y", Value::Int(rect.y.into())),
+                ("width", Value::Int(rect.width.into())),
+                ("height", Value::Int(rect.height.into())),
+            ]))
+        });
         Ok(record([
             ("image", Value::Image(image)),
             (
@@ -218,7 +250,8 @@ impl LabelFile {
                     (
                         "mode",
                         Value::Symbol(
-                            Symbol::new(SymbolKind::TemplateMode, mode).expect("known mode"),
+                            Symbol::new(SymbolKind::TemplateMode, mode_name(config.mode))
+                                .expect("known mode"),
                         ),
                     ),
                     (

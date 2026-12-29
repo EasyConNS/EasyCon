@@ -1,0 +1,5 @@
+# lib/mod1.ecs — 项目库模块（main 自动可见，无需 IMPORT）
+FUNC ADD($a, $b):INT
+    RETURN $a + $b
+ENDFUNC
+

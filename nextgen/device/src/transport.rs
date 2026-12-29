@@ -23,9 +23,17 @@ pub struct PortInfo {
     pub usb_vendor_id: Option<u16>,
     pub usb_product_id: Option<u16>,
     pub serial_number: Option<String>,
+    /// Whether real hardware backs this port. USB/Bluetooth/PCI ports are always
+    /// valid; a platform `ttyS*` slot is valid only when sysfs shows a device-tree
+    /// node, an ACPI/PNP firmware node, a USB ancestor or a detected UART type.
+    /// Empty `serial8250` placeholder slots are invalid (phantom-port filtering,
+    /// design §3.5; user m01478).
+    pub valid: bool,
 }
 
-/// Enumeration only; no port is opened or automatically probed.
+/// Enumeration only; no port is opened or automatically probed. Every port is
+/// returned with a [`PortInfo::valid`] flag; callers decide whether to hide the
+/// invalid (phantom) ones (`port --list` does by default, `--all` shows them).
 pub fn ports() -> Result<Vec<PortInfo>> {
     serialport::available_ports()
         .map_err(|error| DeviceError::io("enumerate", error.into()))
@@ -33,21 +41,64 @@ pub fn ports() -> Result<Vec<PortInfo>> {
             ports
                 .into_iter()
                 .map(|port| {
-                    let (usb_vendor_id, usb_product_id, serial_number) = match port.port_type {
-                        serialport::SerialPortType::UsbPort(info) => {
-                            (Some(info.vid), Some(info.pid), info.serial_number)
-                        }
-                        _ => (None, None, None),
-                    };
+                    let (usb_vendor_id, usb_product_id, serial_number, hardware) =
+                        match port.port_type {
+                            serialport::SerialPortType::UsbPort(info) => {
+                                (Some(info.vid), Some(info.pid), info.serial_number, true)
+                            }
+                            serialport::SerialPortType::BluetoothPort
+                            | serialport::SerialPortType::PciPort => (None, None, None, true),
+                            serialport::SerialPortType::Unknown => (None, None, None, false),
+                        };
+                    let valid = hardware || platform_port_valid(&port.port_name);
                     PortInfo {
                         name: port.port_name,
                         usb_vendor_id,
                         usb_product_id,
                         serial_number,
+                        valid,
                     }
                 })
                 .collect()
         })
+}
+
+/// A platform (non-USB) tty port is valid only if sysfs shows real hardware
+/// behind it. Bare `serial8250` placeholder slots (the empty `/dev/ttyS*` the
+/// kernel pre-registers) expose none of these signals and are filtered out.
+#[cfg(target_os = "linux")]
+fn platform_port_valid(name: &str) -> bool {
+    let tty = name.rsplit('/').next().unwrap_or(name);
+    let device = format!("/sys/class/tty/{tty}/device");
+    let of_node = std::path::Path::new(&format!("{device}/of_node")).exists();
+    let firmware_node = std::path::Path::new(&format!("{device}/firmware_node")).exists();
+    let usb_ancestor = std::fs::read_link(&device)
+        .map(|link| link.to_string_lossy().contains("usb"))
+        .unwrap_or(false);
+    let uart_type = std::fs::read_to_string(format!("/sys/class/tty/{tty}/type"))
+        .ok()
+        .and_then(|text| text.trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    platform_signals_valid(of_node, firmware_node, usb_ancestor, uart_type)
+}
+
+/// Pure validity decision from the sysfs hardware signals, split out so the
+/// heuristic can be unit-tested without real ports. A phantom `serial8250` slot
+/// has none of them (no device-tree/ACPI node, no USB ancestor, UART type 0).
+#[cfg(target_os = "linux")]
+fn platform_signals_valid(
+    of_node: bool,
+    firmware_node: bool,
+    usb_ancestor: bool,
+    uart_type: u32,
+) -> bool {
+    of_node || firmware_node || usb_ancestor || uart_type != 0
+}
+
+/// macOS/Windows enumeration already yields only real ports.
+#[cfg(not(target_os = "linux"))]
+fn platform_port_valid(_name: &str) -> bool {
+    true
 }
 
 pub struct NativeTransport(Box<dyn SerialPort>);
@@ -92,5 +143,51 @@ impl Write for NativeTransport {
 impl Transport for NativeTransport {
     fn set_timeout(&mut self, timeout: Duration) -> io::Result<()> {
         self.0.set_timeout(timeout).map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every USB-backed port must be reported valid regardless of platform.
+    #[test]
+    fn usb_ports_are_always_valid() {
+        let ports = ports().expect("enumerate ports");
+        for port in ports {
+            if port.usb_vendor_id.is_some() {
+                assert!(port.valid, "USB port {} must be valid", port.name);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod validity {
+        use super::super::platform_signals_valid;
+
+        #[test]
+        fn phantom_serial8250_slot_is_invalid() {
+            assert!(!platform_signals_valid(false, false, false, 0));
+        }
+
+        #[test]
+        fn device_tree_uart_is_valid() {
+            assert!(platform_signals_valid(true, false, false, 0));
+        }
+
+        #[test]
+        fn acpi_pnp_uart_is_valid() {
+            assert!(platform_signals_valid(false, true, false, 0));
+        }
+
+        #[test]
+        fn usb_ancestor_is_valid() {
+            assert!(platform_signals_valid(false, false, true, 0));
+        }
+
+        #[test]
+        fn detected_uart_type_is_valid() {
+            assert!(platform_signals_valid(false, false, false, 4));
+        }
     }
 }
