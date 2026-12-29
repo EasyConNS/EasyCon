@@ -9,7 +9,7 @@ public static class MaaEnvironment
     private static readonly Lazy<string> Root = new(() =>
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "EasyCon", "maa", "5.14.3");
+            "EasyCon", "maa", "6.0.0");
         string bootstrap = Path.Combine(root, "host-bootstrap-v1", "pipeline");
         Directory.CreateDirectory(bootstrap);
         string temporary = Path.Combine(bootstrap, Guid.NewGuid().ToString("N") + ".tmp");
@@ -17,7 +17,7 @@ public static class MaaEnvironment
         File.Move(temporary, Path.Combine(bootstrap, "host.json"), true);
 #pragma warning disable CS0618
         string version = MaaGlobal.Shared.Version;
-        if (version.TrimStart('v') != "5.14.3") throw new InvalidOperationException($"Maa runtime 版本不符: {version}，要求 5.14.3");
+        if (version.TrimStart('v') != "6.0.0") throw new InvalidOperationException($"Maa runtime 版本不符: {version}，要求 6.0.0");
         MaaGlobal.Shared.SetOption(GlobalOption.LogDir, Path.Combine(root, "logs"));
         MaaGlobal.Shared.SetOption(GlobalOption.StdoutLevel, 0);
 #pragma warning restore CS0618

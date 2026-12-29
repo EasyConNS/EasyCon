@@ -74,7 +74,7 @@ public class AudioClipRecordingTests
     [TestCase("invalid")]
     [TestCase("stall")]
     [TestCase("late-data")]
-    public void InterruptedInputCannotBecomeASuccessfulPartialRecording(string interruption)
+    public async Task InterruptedInputCannotBecomeASuccessfulPartialRecording(string interruption)
     {
         AudioTestRig rig = new();
         using AudioClipRecording recording = new(rig.Source, () => rig.Time, false);
@@ -87,11 +87,11 @@ public class AudioClipRecordingTests
             case "late-data": rig.Advance(1001); rig.Source.Emit(new byte[1600]); break;
         }
         recording.Stop();
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await recording.Completion);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await recording.Completion);
     }
 
     [Test]
-    public void EmptyRecordingFailsAndDisposalOnlyReleasesItsOwnSubscriptions()
+    public async Task EmptyRecordingFailsAndDisposalOnlyReleasesItsOwnSubscriptions()
     {
         AudioTestRig rig = new();
         using AudioHistoryBuffer history = new(rig.Source);
@@ -100,7 +100,7 @@ public class AudioClipRecordingTests
         using (AudioClipRecording empty = new(rig.Source, () => rig.Time, false))
         {
             empty.Stop();
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await empty.Completion);
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await empty.Completion);
         }
         AudioClipRecording pending = new(rig.Source, () => rig.Time, false);
         pending.Dispose();

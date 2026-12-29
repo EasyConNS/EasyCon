@@ -35,11 +35,12 @@ public static class EcxExportService
         string source,
         string? sourcePath,
         IEnumerable<string>? externalLabels = null,
-        bool stripDebug = true)
+        bool stripDebug = true,
+        Func<string, string?>? labelFormatCheck = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
-        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels);
+        CompileOptions options = ScriptCompileProfiles.Interactive(externalLabels, labelFormatCheck: labelFormatCheck);
         CompileResult compilation = string.IsNullOrWhiteSpace(sourcePath)
             ? Compilation.CompileSource(source, options)
             : Compilation.CompileSource(source, Path.GetFullPath(sourcePath), options);

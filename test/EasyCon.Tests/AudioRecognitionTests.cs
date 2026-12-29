@@ -115,8 +115,9 @@ public class AudioRecognitionTests
             case "stall": rig.Advance(1001); break;
             case "identity": rig.Source.Emit(new AudioChunk(rig.Time, rig.Source.State.Format!, new byte[160], 160)); break;
         }
-        Assert.Throws<InvalidOperationException>(() => _ = recognition.Score);
+        // invalid/overflow/identity 由后台消费者处理后才终结；先等订阅释放再断言，避免竞态。
         await AudioTestRig.UntilAsync(() => rig.Source.Subscribers == 0);
+        Assert.Throws<InvalidOperationException>(() => _ = recognition.Score);
         rig.Source.Reconnect();
         Assert.Throws<InvalidOperationException>(() => _ = recognition.Score);
         Assert.That(rig.Source.StateSubscribers, Is.Zero);

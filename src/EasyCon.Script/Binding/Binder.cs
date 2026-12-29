@@ -53,10 +53,11 @@ internal sealed partial class Binder
     /// 随源码级合并管线一并退役。
     /// </summary>
     public static BoundProgram BindProgram(Resolution.ResolutionResult resolution, ImmutableHashSet<string>? externalVariables = default,
-        bool eagerBindMainFunctions = false)
+        bool eagerBindMainFunctions = false, Func<string, string?>? labelFormatCheck = null)
     {
         var parentScope = resolution.GlobalScope ?? Resolution.DeclarationCollector.CreateRootScope();
         parentScope.SetValidExternalVariables(externalVariables ?? []);
+        parentScope.SetLabelFormatCheck(labelFormatCheck);
 
         var diagnostics = new DiagnosticBag();
         foreach (var tree in resolution.Trees)

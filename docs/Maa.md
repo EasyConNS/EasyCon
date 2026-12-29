@@ -4,7 +4,7 @@
 > 相关：[Framework.md](Framework.md)、[Script.md](Script.md)、[Functions.md](Functions.md)。
 
 EasyCon 通过 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 提供 ECS 标签识别、OCR 和设备协调能力。
-所有 Maa 代码位于 `src/EasyCon.Core/Maa/`，原生版本固定 **5.14.3**，C# binding **5.10.0**。
+所有 Maa 代码位于 `src/EasyCon.Core/Maa/`，原生版本固定 **6.0.0**，C# binding **5.10.0**。
 
 ## 1. 组合根：MaaHostSession
 
@@ -122,6 +122,8 @@ ezcon labels convert ./project --recursive --output ./converted
 
 **模板标签**：校验搜索方法（SqDiffNormed / CCorrNormed / CCoeffNormed / MaskedSqDiffNormed / EdgeDetectXY / EdgeDetectLaplacian），校验模板 ≤ ROI，通道归一化为 BGR。
 
+**编译期格式校验**：结构规则集中在 `EasyCon.Capture/ImgLabelFormat`（纯 OpenCV，不加载 Maa），转换与编译共用。server 运行编译（`ScriptRunService.Compile`）与 CLI `run`/`compile`/`modules` 经 `MaaLabelConverter.FormatChecker(discovery)` 注入 `CompileOptions.LabelFormatCheck`，绑定器在 `@label` 引用处直接报 **ECX0119**（`ImageLabelInvalid`，带行号），不再等到运行期转换才失败。OCR 标签编译期只查 ROI/内容（模型校验需要 profile，在转换期执行）。GUI 本地编辑器编译不引用 Core、不做格式校验；权威校验在提交 server 后的编译阶段。
+
 | 旧方法 | 分数转换 | 执行策略 |
 |---|---|---|
 | SqDiffNormed | `100*(1-r)` | Maa TemplateMatch 后同帧兼容确认 |
@@ -148,9 +150,11 @@ ezcon labels convert ./project --recursive --output ./converted
 
 ### 7.1 MaaRecognitionSession
 
-专用识别 Tasker。显式图像始终由调用方提供 PNG，不绑定控制器，不在内部重新截图。
+专用识别 Tasker。显式图像始终由调用方提供（优先原始 BGR Mat，也支持 PNG），不绑定控制器，不在内部重新截图。
 
 - 每个识别会话使用独立无硬件 Tasker（`MaaController.Null`），串行执行，等待队列上限 **32**。
+- **标签在会话构造时一次性读入内存**（标签 JSON + 解码后的模板 Mat），请求期不再 `ReadLabel`/重复解码；会话释放时统一Dispose。
+- 原始图像经 `MaaImageBuffer.TrySetRawData` 上传（原生内部 clone，CV_8UC3 连续内存）；兼容回调经 `TryGetRawData` 零拷贝借用原生像素，仅回调期间有效。PNG 路径保留为兼容回退。
 - 每张不同的原生模板执行一次真实 `TemplateMatch` 自匹配探针，确认模板已装入同一资源。缺失/损坏/解码/探针失败阻止启动。
 - 每次请求完成后提取托管结果、清原生历史。
 - Pipeline 元数据与模型复制到会话拥有的短 TEMP 目录；源 generation 保留。Windows 装载路径超出保守预算时明确失败。
@@ -161,9 +165,11 @@ ezcon labels convert ./project --recursive --output ./converted
 
 `MatchImage` 流程：
 1. 预检标签（`generation.Preflight`）。
-2. 解码图像（必须 1920×1080）。
-3. `native-with-integer-verification` 路由：查询 native TemplateMatch，解析 best box/score；再查询 compat Custom recognition，找到 raw 元素，计算旧整数。
+2. 校验图像尺寸（必须 1920×1080）。Mat 入口直接校验；PNG 入口先解码一次。
+3. `native-with-integer-verification` 路由：查询 native TemplateMatch，解析 best box/score；再查询 compat Custom recognition，找到 raw 元素，计算旧整数。两次查询都传原始 Mat，避免原生侧重复 PNG 解码。
 4. 路由判定：`native-no-candidate`（无 native hit）、`integer-boundary`（native int ≠ compat int）、`best-box-semantics`（框不同）、`native-verified`（一致）。
+
+`MatchLabel` 与 Server 识别 API 直接使用 `FrameLease.Mat`，不触发整帧懒 PNG 编码。`ImageDigest` 为调用方提供字节的 SHA256（PNG 入口哈希 PNG，Mat 入口哈希原始像素）。
 
 ### 7.3 MaaOcrService
 
@@ -193,10 +199,10 @@ ezcon run ./script.ecs --ocr-profile ./maa-ocr-pilot/ocr-profile.json
 
 ### 9.1 MaaEnvironment
 
-固定版本原生运行时，首次 Maa 操作时惰性加载。根目录 `{LocalAppData}/EasyCon/maa/5.14.3`。
+固定版本原生运行时，首次 Maa 操作时惰性加载。根目录 `{LocalAppData}/EasyCon/maa/6.0.0`。
 
 - 创建 `host-bootstrap-v1/pipeline/host.json`（`DirectHit` + `DoNothing`），不含模型。
-- 断言 `MaaGlobal.Shared.Version == "5.14.3"`。
+- 断言 `MaaGlobal.Shared.Version == "6.0.0"`。
 - `LoadBootstrap`：设置 `InferenceDevice=CPU` + `InferenceExecutionProvider=CPU`，避免每个短任务触发 GPU 推理设备初始化。
 
 ### 9.2 MaaHostDiagnostics

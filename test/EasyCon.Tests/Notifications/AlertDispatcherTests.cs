@@ -190,14 +190,14 @@ public class AlertDispatcherTests
     }
 
     [Test]
-    public void CanceledDispatch_DoesNotSubmitQqOrWebhookRequests()
+    public async Task CanceledDispatch_DoesNotSubmitQqOrWebhookRequests()
     {
         using NotificationHandler handler = new();
         using HttpClient http = new(handler);
         using AlertDispatcher dispatcher = CreateDispatcher(CreateConfig(true, true), http);
         using CancellationTokenSource cancellation = new();
         cancellation.Cancel();
-        Assert.CatchAsync<OperationCanceledException>(() => dispatcher.DispatchAsync("不应发送", cancellationToken: cancellation.Token));
+        await Assert.CatchAsync<OperationCanceledException>(() => dispatcher.DispatchAsync("不应发送", cancellationToken: cancellation.Token));
         Assert.That(handler.Requests, Is.Empty);
     }
 
@@ -232,7 +232,7 @@ public class AlertDispatcherTests
             await sending.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Task retained = dispatcher.DispatchAsync("keep-next");
             cancellation.Cancel();
-            Assert.CatchAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.CatchAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(5)));
             await aborted.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await retained.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.That(handler.Requests.Count(request => request.Body.Contains("keep-next")), Is.EqualTo(1));
@@ -267,7 +267,7 @@ public class AlertDispatcherTests
             Task canceled = dispatcher.DispatchAsync("cancel-queued", cancellationToken: cancellation.Token);
             Task retained = dispatcher.DispatchAsync("keep-next");
             cancellation.Cancel();
-            Assert.CatchAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.CatchAsync<OperationCanceledException>(() => canceled.WaitAsync(TimeSpan.FromSeconds(5)));
             release.TrySetResult(true);
             await Task.WhenAll(first, retained).WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Multiple(() =>

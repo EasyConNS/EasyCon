@@ -1,10 +1,7 @@
 using EasyCon.Capture.Audio;
 using NAudio.CoreAudioApi;
-using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 using System.Collections.Concurrent;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace EasyCon.Tests;
@@ -365,76 +362,6 @@ public sealed class SafeWasapiCaptureTests
         Assert.Throws<NotSupportedException>(() => _ = new SafeWasapiCapture(client));
 
         Assert.That(client.DisposeCount, Is.EqualTo(1));
-    }
-
-    [Test]
-    [Explicit("Diagnostic for the pinned NAudio 2.2.1 implementation; use the safe adapter tests for regression coverage.")]
-    [Category("Manual")]
-    public void LegacyNAudio221_StopFailureSkipsRecordingStopped()
-    {
-        // Invoke the actual old thread body synchronously. Running it on a real
-        // background Thread would allow its unhandled COM exception to kill the host.
-        WasapiCapture capture = (WasapiCapture)RuntimeHelpers.GetUninitializedObject(typeof(WasapiCapture));
-        bool stoppedRaised = false;
-        capture.RecordingStopped += (_, _) => stoppedRaised = true;
-        AudioClient client = new(new LegacyServiceStoppedClient());
-        MethodInfo threadBody = typeof(WasapiCapture).GetMethod("CaptureThread", BindingFlags.Instance | BindingFlags.NonPublic)!;
-
-        TargetInvocationException? escaped = Assert.Throws<TargetInvocationException>(() => threadBody.Invoke(capture, [client]));
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(escaped!.InnerException, Is.TypeOf<COMException>());
-            Assert.That(stoppedRaised, Is.False);
-        });
-    }
-
-    private sealed class LegacyServiceStoppedClient : IAudioClient
-    {
-        public int Initialize(AudioClientShareMode mode, AudioClientStreamFlags flags, long duration, long period,
-            WaveFormat format, ref Guid guid) => 0;
-
-        public int GetBufferSize(out uint size)
-        {
-            size = 0;
-            throw ServiceStopped();
-        }
-
-        public long GetStreamLatency() => 0;
-
-        public int GetCurrentPadding(out int padding)
-        {
-            padding = 0;
-            return 0;
-        }
-
-        public int IsFormatSupported(AudioClientShareMode mode, WaveFormat format, IntPtr closest) => 0;
-
-        public int GetMixFormat(out IntPtr format)
-        {
-            format = IntPtr.Zero;
-            return 0;
-        }
-
-        public int GetDevicePeriod(out long duration, out long minimum)
-        {
-            duration = 0;
-            minimum = 0;
-            return 0;
-        }
-
-        public int Start() => 0;
-        public int Stop() => throw ServiceStopped();
-        public int Reset() => 0;
-        public int SetEventHandle(IntPtr handle) => 0;
-
-        public int GetService(Guid guid, out object service)
-        {
-            service = null!;
-            return 0;
-        }
-
-        private static COMException ServiceStopped() => new("Windows audio service stopped.", unchecked((int)0x88890010));
     }
 
     private sealed class FakeWasapiCaptureClient : IWasapiCaptureClient

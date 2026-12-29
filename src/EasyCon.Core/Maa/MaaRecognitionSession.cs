@@ -17,6 +17,7 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
     private readonly MaaTasker _tasker;
     private readonly LegacyRecognition _legacy;
     private readonly LegacyRecognition _condition;
+    private readonly Dictionary<string, CachedLabel> _cachedLabels;
     private readonly MaaResourceBundleLease? _bundle;
     private readonly Dictionary<string, Size> _templates = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
@@ -35,8 +36,9 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
     public MaaRecognitionSession(string? resourceDirectory = null, IReadOnlyDictionary<string, MaaLabelEntry>? labels = null)
     {
         _ = MaaEnvironment.RuntimeVersion;
-        _legacy = new(labels ?? new Dictionary<string, MaaLabelEntry>());
-        _condition = new(labels ?? new Dictionary<string, MaaLabelEntry>(), true);
+        _cachedLabels = CacheLabels(labels);
+        _legacy = new(_cachedLabels);
+        _condition = new(_cachedLabels, true);
         string directory = resourceDirectory ?? MaaEnvironment.BootstrapResource;
         _bundle = labels == null ? null : new(directory);
         NativeResourceDirectory = _bundle?.Directory ?? directory;
@@ -54,6 +56,29 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
         }
         catch { tasker?.Dispose(); _resource.Dispose(); _bundle?.Dispose(); throw; }
     }
+
+    /// <summary>运行开始前一次性读入内存：标签 JSON 与解码后的模板，请求期不再 ReadLabel/重复解码。</summary>
+    private static Dictionary<string, CachedLabel> CacheLabels(IReadOnlyDictionary<string, MaaLabelEntry>? labels)
+    {
+        Dictionary<string, CachedLabel> cached = new(StringComparer.Ordinal);
+        if (labels == null) return cached;
+        foreach ((string name, MaaLabelEntry entry) in labels)
+        {
+            if (entry.Error != null) continue;
+            ImgLabel label = entry.ReadLabel();
+            Mat? template = entry.Method == SearchMethod.TesserDetect ? null : Cv2.ImDecode(Convert.FromBase64String(label.ImgBase64),
+                label.searchMethod == SearchMethod.MaskedSqDiffNormed ? ImreadModes.Unchanged : ImreadModes.Color);
+            if (template.Empty())
+            {
+                template.Dispose();
+                throw new InvalidDataException($"标签 [{name}] 模板为空");
+            }
+            cached.Add(name, new(entry, label, template));
+        }
+        return cached;
+    }
+
+    private sealed record CachedLabel(MaaLabelEntry Entry, ImgLabel Label, Mat? Template);
 
     internal static void ValidateResource(string directory, IReadOnlyDictionary<string, MaaLabelEntry> labels)
     {
@@ -181,7 +206,14 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
         {
             using MaaImageBuffer image = new();
             Volatile.Write(ref _liveImages, 1);
-            if (!image.TrySetEncodedData(request.Png.Span)) throw new InvalidDataException("Maa 输入图像解码失败");
+            if (request.RawImage is { } raw)
+            {
+                if (raw.Empty() || raw.Type() != MatType.CV_8UC3 || !raw.IsContinuous())
+                    throw new InvalidDataException("Maa 原始图像必须是连续的 CV_8UC3");
+                if (!image.TrySetRawData(raw.Data, raw.Width, raw.Height, ToOpenCv4Type(raw.Type())))
+                    throw new InvalidDataException("Maa 原始图像装载失败");
+            }
+            else if (!image.TrySetEncodedData(request.Png.Span)) throw new InvalidDataException("Maa 输入图像解码失败");
             MaaTaskJob? cancellationStop = null;
             // 取消调用方（包括 GUI 线程）只发出 Stop；当前工作线程负责排空后再清历史。
             using CancellationTokenRegistration registration = token.Register(() => cancellationStop = _tasker.Stop());
@@ -243,6 +275,7 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
             _tasker.Dispose();
             _resource.Dispose();
             _bundle?.Dispose();
+            foreach (CachedLabel cached in _cachedLabels.Values) cached.Template?.Dispose();
             _lifetime.Dispose();
             Interlocked.Decrement(ref _activeSessions);
         }
@@ -251,7 +284,7 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
 
     public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
 
-    private sealed class LegacyRecognition(IReadOnlyDictionary<string, MaaLabelEntry> labels, bool condition = false) : IMaaCustomRecognition
+    private sealed class LegacyRecognition(IReadOnlyDictionary<string, CachedLabel> labels, bool condition = false) : IMaaCustomRecognition
     {
         public string Name { get; set; } = condition ? "EasyCon.LegacyScoreCondition" : "EasyCon.LegacyTemplateMatch";
         public Exception? Error { get; set; }
@@ -264,8 +297,9 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
                 Token.ThrowIfCancellationRequested();
                 using JsonDocument parameters = JsonDocument.Parse(args.RecognitionParam);
                 string name = parameters.RootElement.GetProperty("label_id").GetString() ?? "";
-                if (!labels.TryGetValue(name, out MaaLabelEntry? entry) || entry.Error != null)
+                if (!labels.TryGetValue(name, out CachedLabel? cached))
                     throw new InvalidDataException($"标签 [{name}] 不可用");
+                MaaLabelEntry entry = cached.Entry;
                 RawMatchResult raw;
                 if (entry.Method == SearchMethod.TesserDetect)
                 {
@@ -275,14 +309,13 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
                     JsonElement[] lines = textDetail.RootElement.GetProperty("all").EnumerateArray().ToArray();
                     string text = string.Join('\n', lines.Select(line => line.GetProperty("text").GetString()));
                     double confidence = lines.Length == 0 ? 0 : lines.Average(line => line.GetProperty("score").GetDouble());
-                    raw = new(LegacyAlgorithmAdapter.TextSimilarity(text, entry.ReadLabel().ImgBase64) * confidence,
-                        new Rect(entry.Roi[0], entry.Roi[1], entry.Roi[2], entry.Roi[3]), entry.Method, "maa-ocr/5.14.3");
+                    raw = new(LegacyAlgorithmAdapter.TextSimilarity(text, cached.Label.ImgBase64) * confidence,
+                        new Rect(entry.Roi[0], entry.Roi[1], entry.Roi[2], entry.Roi[3]), entry.Method, "maa-ocr/6.0.0");
                 }
                 else
                 {
-                    if (!args.Image.TryGetEncodedData(out byte[]? png) || png == null) throw new InvalidDataException("Maa 回调图像编码失败");
-                    using Mat image = Cv2.ImDecode(png, ImreadModes.Color);
-                    raw = LegacyTemplateMatcher.Match(entry.ReadLabel(), image);
+                    using Mat image = BorrowCallbackImage(args.Image);
+                    raw = LegacyTemplateMatcher.Match(cached.Label, image, cached.Template!);
                 }
                 Token.ThrowIfCancellationRequested();
                 string detail = JsonSerializer.Serialize(new
@@ -303,5 +336,25 @@ public sealed class MaaRecognitionSession : IMaaRecognitionSession, IDisposable
             }
             catch (Exception ex) { Error = ex; return false; }
         }
+
+        /// <summary>优先零拷贝借用原生缓冲的原始像素（仅回调期间有效）；无 raw 接口时退回 PNG 编解码。</summary>
+        private static Mat BorrowCallbackImage(IMaaImageBuffer buffer)
+        {
+            // Maa 原生是 OpenCV4 编码：CV_8UC3 = 16（OpenCvSharp5/OpenCV5 里是 64，通道位宽不同）。
+            if (buffer is MaaImageBuffer native && native.TryGetRawData(out nint data, out int width, out int height, out int type)
+                && type == 16)
+                return Mat.WrapPixelData(height, width, MatType.CV_8UC3, data);
+            if (!buffer.TryGetEncodedData(out byte[]? png) || png == null) throw new InvalidDataException("Maa 回调图像编码失败");
+            return Cv2.ImDecode(png, ImreadModes.Color);
+        }
+    }
+
+    /// <summary>OpenCV5（OpenCvSharp5）→ OpenCV4（Maa 原生）的 MatType 换算：深度位一致，通道位 <<5 → <<3。</summary>
+    private static int ToOpenCv4Type(MatType type)
+    {
+        int value = (int)type;
+        int depth = value & 31;
+        int channels = (value >> 5) + 1;
+        return depth | ((channels - 1) << 3);
     }
 }

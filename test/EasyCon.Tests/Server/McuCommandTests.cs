@@ -148,7 +148,7 @@ public sealed class McuCommandTests
         Task<DeviceCommandResultDto> begin = mcu.ExecuteAsync(new("input-begin", SessionId: id));
         Task<DeviceCommandResultDto> end = mcu.ExecuteAsync(new("input-end", SessionId: id));
         Assert.That((await end.WaitAsync(TimeSpan.FromSeconds(2))).Ok, Is.True);
-        ApiException error = Assert.ThrowsAsync<ApiException>(() => begin.WaitAsync(TimeSpan.FromSeconds(2)))!;
+        ApiException error = (await Assert.ThrowsAsync<ApiException>(() => begin.WaitAsync(TimeSpan.FromSeconds(2))))!;
         Assert.That(error.ErrorCode, Is.EqualTo(ApiErrorCodes.RunNotFound));
         Assert.That(flash.IsCompleted, Is.False);
         release.Set();

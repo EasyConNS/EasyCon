@@ -83,7 +83,7 @@ public sealed class RecognitionService : IDisposable
         generation.Preflight([label.name]);
 
         using MaaVisionService vision = new(generation);
-        LegacyRecognitionTrace match = vision.MatchImage(label.name, lease.EncodedPng, lease.Metadata.FrameId, lease.Metadata.SourceEpoch);
+        LegacyRecognitionTrace match = vision.MatchImage(label.name, lease.Mat, lease.Metadata.FrameId, lease.Metadata.SourceEpoch);
 
         string? roiPng = null;
         if (request.IncludeRoiPng && match.Box.Length == 4)

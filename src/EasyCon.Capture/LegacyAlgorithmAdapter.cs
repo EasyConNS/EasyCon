@@ -47,13 +47,19 @@ public static class LegacyTemplateMatcher
 {
     public static RawMatchResult Match(ImgLabel label, Mat image)
     {
+        using Mat template = Cv2.ImDecode(Convert.FromBase64String(label.ImgBase64),
+            label.searchMethod == SearchMethod.MaskedSqDiffNormed ? ImreadModes.Unchanged : ImreadModes.Color);
+        return Match(label, image, template);
+    }
+
+    /// <summary>使用已解码模板的重载：热路径复用内存中的模板，避免每次请求重复 Base64+PNG 解码。</summary>
+    public static RawMatchResult Match(ImgLabel label, Mat image, Mat template)
+    {
         Rect roi = new(label.RangeX, label.RangeY, label.RangeWidth, label.RangeHeight);
         if (roi.X < 0 || roi.Y < 0 || roi.Width <= 0 || roi.Height <= 0 ||
             (long)roi.X + roi.Width > image.Width || (long)roi.Y + roi.Height > image.Height)
             throw new InvalidDataException($"标签 [{label.name}] ROI 超出输入图像");
         using Mat range = new(image, roi);
-        using Mat template = Cv2.ImDecode(Convert.FromBase64String(label.ImgBase64),
-            label.searchMethod == SearchMethod.MaskedSqDiffNormed ? ImreadModes.Unchanged : ImreadModes.Color);
         if (template.Empty() || template.Width > roi.Width || template.Height > roi.Height)
             throw new InvalidDataException($"标签 [{label.name}] 模板为空或大于 ROI");
         using Mat result = new();

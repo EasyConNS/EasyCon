@@ -86,7 +86,7 @@ public static class MaaLabelConverter
                 string compatParameters = JsonSerializer.Serialize(new { custom_recognition = "EasyCon.LegacyTemplateMatch", custom_recognition_param = new { label_id = label.name }, roi });
                 try
                 {
-                    ValidateRoi(label);
+                    ImgLabelFormat.ValidateRoi(label);
                     if (label.ImgBase64 == null) throw new InvalidDataException("模板或文本内容为 null");
                     if (label.searchMethod == SearchMethod.TesserDetect)
                     {
@@ -100,43 +100,9 @@ public static class MaaLabelConverter
                             "100*text-similarity*confidence", profile == LegacyCompatibilityProfile.LegacyCli ? "Ceiling" : "Truncate", "legacy-text-trim/1"));
                         continue;
                     }
-                    if (label.searchMethod is not (SearchMethod.SqDiffNormed or SearchMethod.CCorrNormed or SearchMethod.CCoeffNormed or
-                        SearchMethod.MaskedSqDiffNormed or SearchMethod.EdgeDetectXY or SearchMethod.EdgeDetectLaplacian))
-                        throw new NotSupportedException($"不支持算法 {label.searchMethod}");
-                    if (label.TargetWidth > label.RangeWidth || label.TargetHeight > label.RangeHeight)
-                        throw new InvalidDataException("声明的目标区域大于搜索范围");
-                    using Mat original = Cv2.ImDecode(Convert.FromBase64String(label.ImgBase64), ImreadModes.Unchanged);
-                    if (original.Empty() || original.Depth() != MatType.CV_8U)
-                        throw new InvalidDataException("模板为空或位深不是 8 位");
-                    if (original.Width > roi[2] || original.Height > roi[3])
-                        throw new InvalidDataException($"实际模板 {original.Width}×{original.Height} 大于 ROI {roi[2]}×{roi[3]}");
-                    using Mat color = new();
-                    if (original.Channels() == 4) Cv2.CvtColor(original, color, ColorConversionCodes.BGRA2BGR);
-                    else if (original.Channels() == 1) Cv2.CvtColor(original, color, ColorConversionCodes.GRAY2BGR);
-                    else if (original.Channels() == 3) original.CopyTo(color);
-                    else throw new InvalidDataException("模板通道数不支持");
-                    bool mask = label.searchMethod == SearchMethod.MaskedSqDiffNormed;
-                    bool nativeAvailable = label.searchMethod is SearchMethod.SqDiffNormed or SearchMethod.CCorrNormed or SearchMethod.CCoeffNormed;
-                    if (mask)
-                    {
-                        if (original.Channels() != 4) throw new InvalidDataException("透明匹配需要四通道模板");
-                        bool visible = false, collision = false;
-                        int height = original.Height, width = original.Width;
-                        for (int y = 0; y < height; y++)
-                            for (int x = 0; x < width; x++)
-                            {
-                                Vec4b pixel = original.At<Vec4b>(y, x);
-                                if (pixel.Item3 == 0) color.Set(y, x, new Vec3b(0, 255, 0));
-                                else
-                                {
-                                    visible = true;
-                                    collision |= pixel.Item0 == 0 && pixel.Item1 == 255 && pixel.Item2 == 0;
-                                }
-                            }
-                        if (!visible) throw new InvalidDataException("模板完全透明");
-                        nativeAvailable = !collision;
-                        if (collision) diagnostics.Add(new("warning", "green-mask-collision", source.Path, source.Name, "不导出有损的原生 green_mask 节点；使用兼容识别"));
-                    }
+                    using Mat color = ImgLabelFormat.Prepare(label, roi, out bool mask, out bool nativeAvailable);
+                    if (mask && !nativeAvailable)
+                        diagnostics.Add(new("warning", "green-mask-collision", source.Path, source.Name, "不导出有损的原生 green_mask 节点；使用兼容识别"));
                     byte[] png = color.ToBytes(".png");
                     string imageDigest = Digest(png);
                     images.TryAdd(imageDigest, png);
@@ -171,7 +137,7 @@ public static class MaaLabelConverter
             string signature = JsonSerializer.Serialize(new
             {
                 converter = Version,
-                runtime = "5.14.3",
+                runtime = "6.0.0",
                 binding = "5.10.0",
                 nativeLoading = "short-bundle+managed-images/1",
                 profile,
@@ -253,12 +219,26 @@ public static class MaaLabelConverter
         return result;
     }
 
-    private static void ValidateRoi(ImgLabel label)
+    /// <summary>
+    /// 编译期标签格式校验委托：与转换同一套结构规则（ImgLabelFormat），不加载 Maa、不写缓存、不要求 OCR profile。
+    /// 结果按标签名缓存；供 CompileOptions.LabelFormatCheck 在 @label 引用处直接报编译诊断（ECX0119）。
+    /// </summary>
+    public static Func<string, string?> FormatChecker(LabelDiscovery discovery)
     {
-        if (label.RangeX < 0 || label.RangeY < 0 || label.RangeWidth <= 0 || label.RangeHeight <= 0 ||
-            (long)label.RangeX + label.RangeWidth > FrameNormalization.Width ||
-            (long)label.RangeY + label.RangeHeight > FrameNormalization.Height)
-            throw new InvalidDataException("ROI 必须位于 1920×1080 规范图像范围内");
+        Dictionary<string, LegacyLabelSource> selected = discovery.Selected.ToDictionary(source => source.Name, StringComparer.Ordinal);
+        System.Collections.Concurrent.ConcurrentDictionary<string, string?> cache = new(StringComparer.Ordinal);
+        return name => cache.GetOrAdd(name, static (labelName, sources) =>
+        {
+            if (!sources.TryGetValue(labelName, out LegacyLabelSource? source)) return "标签资源不存在";
+            try
+            {
+                return ImgLabelFormat.Check(source.Read());
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                return ex.Message;
+            }
+        }, selected);
     }
 
     private static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

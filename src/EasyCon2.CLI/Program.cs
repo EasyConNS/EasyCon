@@ -173,7 +173,8 @@ runScriptCommand.SetAction(async (parseResult, cancellationToken) =>
     outdap.Log("正在解析脚本...");
     session = engine.LoadFile(file, new EasyCon.Core.Script.ScriptHostOptions
     {
-        Compile = ScriptCompileProfiles.Interactive(labels.Selected.Select(label => label.Name)),
+        Compile = ScriptCompileProfiles.Interactive(labels.Selected.Select(label => label.Name),
+            labelFormatCheck: MaaLabelConverter.FormatChecker(labels)),
     });
     Console.WriteLine(session.Info.Timing?.ToReport());
     var diag = session.Info.Diagnostics;
@@ -505,7 +506,10 @@ modulesCommand.SetAction(async (parseResult, cancellationToken) =>
     string file = parseResult.GetValue(scriptOption)!;
     var (label, _, _) = ECCore.LoadImgLabels(
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
-    CompileOptions options = ScriptCompileProfiles.Interactive(label.Select(il => il.name));
+    LabelDiscovery moduleDiscovery = LegacyLabelCatalog.FromParents(
+        Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
+    CompileOptions options = ScriptCompileProfiles.Interactive(label.Select(il => il.name),
+        labelFormatCheck: MaaLabelConverter.FormatChecker(moduleDiscovery));
     var project = EasyCon.Script.Modules.ProjectCompiler.CompileProject(file, options);
 
     Console.WriteLine($"独立编译：{(project.Success ? "成功" : "失败")}");
@@ -555,8 +559,10 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
     string source = File.ReadAllText(file);
     _ = strip;
+    LabelDiscovery formatDiscovery = LegacyLabelCatalog.FromParents(
+        Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
     EcxBytecodeExportResult export = EcxBytecodeExportService.Export(
-        source, file, label.Select(il => il.name));
+        source, file, label.Select(il => il.name), labelFormatCheck: MaaLabelConverter.FormatChecker(formatDiscovery));
     if (jsonDiag)
     {
         Console.WriteLine(EasyCon.Script.DiagnosticFormat.ToJson(export.Diagnostics));

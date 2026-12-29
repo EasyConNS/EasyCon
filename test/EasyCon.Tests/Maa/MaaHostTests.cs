@@ -314,7 +314,7 @@ public sealed class MaaHostTests
         }, requiresCapture: true));
         await WaitForAsync(connection, new SwitchReport { Button = (ushort)SwitchButton.A });
         source.IsOpened = false;
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await run.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await run.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.That(coordinator.LastResult!.ErrorCode, Is.EqualTo("CaptureLost"));
         Assert.That(coordinator.LastResult.BusinessStatus, Is.EqualTo("Failed"));
         Assert.That(coordinator.LastResult.CleanupStatus, Is.EqualTo(CleanupStatus.Written));
@@ -342,7 +342,7 @@ public sealed class MaaHostTests
         }));
         await WaitForAsync(connection, new SwitchReport { Button = (ushort)SwitchButton.A });
         connection.Lose();
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await run.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await run.WaitAsync(TimeSpan.FromSeconds(5)));
         using FrameLease next = await hub.WaitForFrameAfterAsync(initial.Metadata.FrameId, 0, new CancellationTokenSource(5000).Token);
         Assert.That(next.Metadata.SourceEpoch, Is.EqualTo(initial.Metadata.SourceEpoch));
         Assert.That(coordinator.LastResult!.ErrorCode, Is.EqualTo("DeviceLost"));
@@ -374,7 +374,7 @@ public sealed class MaaHostTests
         Assert.That(run.Token.IsCancellationRequested, Is.False);
         Snapshot(controller, hub, changed, run);
         run.Cancel();
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await pulse.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await pulse.WaitAsync(TimeSpan.FromSeconds(3)));
     }
 
     [Test]
@@ -484,7 +484,7 @@ public sealed class MaaHostTests
         Assert.Throws<ControllerOperationException>(() => controller.Down(ECKeyUtil.Button(SwitchButton.B)));
         Stopwatch watch = Stopwatch.StartNew();
         run.Cancel();
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await pulse.WaitAsync(TimeSpan.FromSeconds(3)));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await pulse.WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.That(await run.StopAsync(), Is.EqualTo(CleanupStatus.Written));
         Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(3)));
         Assert.That(connection.Writes.Last(), Is.EqualTo(new SwitchReport().GetBytes()));
@@ -565,7 +565,7 @@ public sealed class MaaHostTests
         await WaitForAsync(firstConnection, new SwitchReport { Button = (ushort)SwitchButton.A });
         Assert.That(controller.TryConnect("fake:switch-second"), Is.EqualTo(ControllerConnectResult.Success));
         Assert.That(run.IsCompleted, Is.True, "切换应等旧运行释放后再连接新端点");
-        Assert.ThrowsAsync<OperationCanceledException>(async () => await run);
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await run);
         Assert.That(coordinator.LastResult!.ErrorCode, Is.EqualTo("DeviceLost"));
         Assert.That(firstConnection.Writes.Last(), Is.EqualTo(new SwitchReport().GetBytes()));
         Assert.That(secondConnection.Writes.All(bytes => bytes.SequenceEqual(new SwitchReport().GetBytes())), Is.True);

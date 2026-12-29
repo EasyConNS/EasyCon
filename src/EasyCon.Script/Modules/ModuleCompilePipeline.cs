@@ -178,7 +178,8 @@ internal sealed class ModuleCompilePipeline
             var (resolution, externalFunctions) = InterfaceScopeSynthesizer.Synthesize(
                 moduleTree, importedIfaces.ToImmutableArray(),
                 includeCaptureHoles: !isMain);
-            var bound = Binder.BindProgram(resolution, _options.ExtVars, eagerBindMainFunctions: true);
+            var bound = Binder.BindProgram(resolution, _options.ExtVars, eagerBindMainFunctions: true,
+                labelFormatCheck: _options.LabelFormatCheck);
             lock (_stateLock)
                 timing.Binding += sw.Elapsed;
 

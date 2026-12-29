@@ -10,7 +10,7 @@
     "url": "https://github.com/EasyConNS/EasyCon"
   },
   "engines": {
-    "vscode": "^1.82.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages"
@@ -20,7 +20,7 @@
   ],
   "main": "src/extension.js",
   "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "vscode-languageclient": "^12.0.0"
   },
   "contributes": {
     "languages": [

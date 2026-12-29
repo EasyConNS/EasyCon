@@ -165,7 +165,7 @@ public sealed partial class MaaVisionTests
     }
 
     [Test]
-    public void Session_ClearsHistoryAfterEveryRequest_AndCancellationDoesNotOpenHardware()
+    public async Task Session_ClearsHistoryAfterEveryRequest_AndCancellationDoesNotOpenHardware()
     {
         using Mat template = Pattern();
         SaveLabel(SearchMethod.CCoeffNormed, template);
@@ -178,7 +178,7 @@ public sealed partial class MaaVisionTests
         Assert.That(service.Session.RetainedResults, Is.Zero);
         Assert.That(service.Session.LiveImages, Is.Zero);
         Assert.That(service.Session.QueuedRequests, Is.Zero);
-        Assert.CatchAsync<OperationCanceledException>(async () => await service.Session.RecognizeAsync(
+        await Assert.CatchAsync<OperationCanceledException>(async () => await service.Session.RecognizeAsync(
             new("DirectHit", "{}", png, "cancelled", null, null), new CancellationToken(true)));
     }
 
@@ -267,7 +267,7 @@ public sealed partial class MaaVisionTests
         Assert.That(pending.All(task => task.IsCompleted), Is.True);
         Assert.That(session.QueuedRequests, Is.Zero);
         Assert.That(session.RetainedResults, Is.Zero);
-        Assert.CatchAsync<OperationCanceledException>(async () => await session.RecognizeAsync(
+        await Assert.CatchAsync<OperationCanceledException>(async () => await session.RecognizeAsync(
             new("DirectHit", "{}", png, "after-stop", null, null), default));
     }
 

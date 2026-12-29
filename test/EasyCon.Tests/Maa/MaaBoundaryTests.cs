@@ -10,7 +10,7 @@ public sealed class MaaBoundaryTests
     public void RealRuntime_DiagnosticLoadsResourceAndExplicitImageWithoutHardware()
     {
         MaaRuntimeCheck check = MaaHostDiagnostics.CheckRuntime();
-        Assert.That(check.Runtime, Is.EqualTo("v5.14.3"));
+        Assert.That(check.Runtime, Is.EqualTo("v6.0.0"));
         Assert.That(check.ResourceLoaded && check.TaskerInitialized && check.PixelRoundTrip, Is.True);
         Assert.That(check.RecognitionStatus, Is.EqualTo("Succeeded"));
     }

@@ -58,7 +58,7 @@ public class QQGatewayTests
         }, timeout.Token);
         try
         {
-            InvalidOperationException? error = Assert.ThrowsAsync<InvalidOperationException>(
+            InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(
                 async () => await client.BindAsync(QQNotificationTargetKind.User, cancellationToken: timeout.Token));
             Assert.That(error!.Message, Does.Contain("心跳未响应"));
         }

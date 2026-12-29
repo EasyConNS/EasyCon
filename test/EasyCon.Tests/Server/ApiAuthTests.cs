@@ -184,7 +184,7 @@ public sealed class ApiAuthTests
             using (ClientWebSocket rejected = new())
             using (CancellationTokenSource rejectCts = new(TimeSpan.FromSeconds(15)))
             {
-                Assert.ThrowsAsync<WebSocketException>(async () =>
+                await Assert.ThrowsAsync<WebSocketException>(async () =>
                     await rejected.ConnectAsync(wsUri, rejectCts.Token).ConfigureAwait(false));
             }
 

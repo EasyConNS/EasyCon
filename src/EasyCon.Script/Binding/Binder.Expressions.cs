@@ -58,6 +58,13 @@ internal sealed partial class Binder
             return new BoundErrorExpression(syntax);
         }
 
+        string? formatError = _scope.LabelFormatCheck?.Invoke(syntax.Name);
+        if (formatError != null)
+        {
+            _diagnostics.ReportImageLabelInvalid(syntax.Syntax.Location, syntax.Name, formatError);
+            return new BoundErrorExpression(syntax);
+        }
+
         _ilNames.Add(syntax.Name);
         return new BoundImageLabelExpression(syntax, syntax.Name);
     }

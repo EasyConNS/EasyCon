@@ -17,6 +17,8 @@ public sealed record EcxBytecodeGenerateOptions
 
     public ImmutableHashSet<string>? ExternalVariables { get; init; }
     public IReadOnlyList<string>? ExternalLabels { get; init; }
+    /// <summary>编译期标签格式校验（标签名 → 错误消息，null = 合格）。</summary>
+    public Func<string, string?>? LabelFormatCheck { get; init; }
 }
 
 public sealed record EcxBytecodeGenerateResult(byte[] Bytes, IReadOnlyList<Diagnostic> Diagnostics)
@@ -91,7 +93,8 @@ public sealed class EcxBytecodeGenerator
 
         var (resolution, _) = InterfaceScopeSynthesizer.Synthesize(
             tree, ImmutableArray<ImportedInterface>.Empty, includeCaptureHoles: false);
-        BoundProgram program = EasyCon.Script.Binding.Binder.BindProgram(resolution, options.ExternalVariables, eagerBindMainFunctions: true);
+        BoundProgram program = EasyCon.Script.Binding.Binder.BindProgram(resolution, options.ExternalVariables, eagerBindMainFunctions: true,
+            labelFormatCheck: options.LabelFormatCheck);
         List<Diagnostic> bindErrors = program.Diagnostics.Where(d => d.IsError).ToList();
         if (bindErrors.Count > 0)
         {

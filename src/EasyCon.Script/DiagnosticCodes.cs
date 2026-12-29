@@ -44,6 +44,7 @@ public static class DiagnosticCodes
     public const string ParamWindowOverflow = "ECX0117";    // 参数个数超过字节码参数上限
 
     public const string InvalidDefault = "ECX0118";
+    public const string ImageLabelInvalid = "ECX0119";
 
     // ---- 类型 ----
     public const string CannotConvert = "ECX0201";

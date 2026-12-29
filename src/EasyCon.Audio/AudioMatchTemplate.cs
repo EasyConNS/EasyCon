@@ -82,16 +82,16 @@ internal sealed class AudioSpectralFeatures
         {
             cancellationToken.ThrowIfCancellationRequested();
             int frames = Math.Min(InputBatchFrames, pcm.Length / alignment);
-            int requested = _resampler.ResamplePrepare(frames, _format.Channels, out float[] input, out int offset);
+            int requested = _resampler.ResamplePrepare(frames, _format.Channels, out Span<float> input);
             if (requested != frames)
                 throw new InvalidOperationException("Unexpected resampler input size.");
             for (int sample = 0; sample < frames * _format.Channels; sample++)
-                input[offset + sample] = ReadSample(pcm[(sample * sampleBytes)..]);
+                input[sample] = ReadSample(pcm[(sample * sampleBytes)..]);
             _inputFrames += frames;
             // Limit output by the cumulative sample clock. Requesting the whole output buffer
             // lets WDL step beyond a downsampled packet and lose its integer phase at the boundary.
             int wanted = (int)((_inputFrames * SampleRate / _format.SampleRate) - _outputFrames);
-            int produced = _resampler.ResampleOut(_output, 0, frames, wanted, _format.Channels);
+            int produced = _resampler.ResampleOut(_output, frames, wanted, _format.Channels);
             _outputFrames += produced;
             for (int frame = 0; frame < produced; frame++)
             {

@@ -109,7 +109,7 @@ public class DrawingRunnerTests
         Task run = Task.Run(() => runner.Run((pad, token) => pad.ClickButtons(GamePadKey.A, 50, token), false, cts.Token));
         await clickStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
         cts.Cancel();
-        Assert.CatchAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(2)));
+        await Assert.CatchAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.That(await ended.Task.WaitAsync(TimeSpan.FromSeconds(2)), Is.EqualTo(id).And.Not.Null);
         Assert.That(ops[0], Is.EqualTo("input-begin"));
         Assert.That(ops[^1], Is.EqualTo("input-end"));

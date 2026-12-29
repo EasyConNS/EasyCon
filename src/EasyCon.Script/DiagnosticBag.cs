@@ -200,6 +200,11 @@ internal sealed class DiagnosticBag : IEnumerable<Diagnostic>
         ReportError(location, $"找不到识图标签\"@{labelName}\"", DiagnosticCodes.ImageLabelNotFound);
     }
 
+    public void ReportImageLabelInvalid(TextLocation location, string labelName, string message)
+    {
+        ReportError(location, $"识图标签\"@{labelName}\"格式错误: {message}", DiagnosticCodes.ImageLabelInvalid);
+    }
+
     public void ReportArrayElementTypeMismatch(TextLocation location)
     {
         ReportError(location, "数组成员类型必须一致", DiagnosticCodes.ArrayElementTypeMismatch);

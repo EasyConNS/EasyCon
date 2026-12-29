@@ -235,7 +235,7 @@ public class QQNotificationTests
         {
             await sending.Task.WaitAsync(TimeSpan.FromSeconds(5));
             cancellation.Cancel();
-            Assert.CatchAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.CatchAsync<OperationCanceledException>(() => send.WaitAsync(TimeSpan.FromSeconds(5)));
             Assert.That(server.Requests.Any(request => request.Uri.AbsolutePath.StartsWith("/v2/groups/")), Is.False);
         }
         finally

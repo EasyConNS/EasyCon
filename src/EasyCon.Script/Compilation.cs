@@ -85,6 +85,8 @@ public sealed class CompileOptions
 {
     /// <summary>外部变量名集合（识图标签等）。</summary>
     public ImmutableHashSet<string>? ExtVars { get; set; }
+    /// <summary>编译期标签格式校验（标签名 → 错误消息，null = 合格）；不影响编译产物，仅产生诊断。</summary>
+    public Func<string, string?>? LabelFormatCheck { get; set; }
     /// <summary>false 时跳过 SSA 优化（DumpIr --raw 用）。</summary>
     public bool Optimize { get; set; } = true;
     /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa。PC 抽象执行器（SsaVm）直接消费 SSA，默认开启。</summary>

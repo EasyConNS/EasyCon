@@ -115,7 +115,7 @@ public sealed partial class MaaVisionTests
     }
 
     [Test]
-    public void NativeResourceAndEvaluationErrors_AreNotReportedAsNoCandidate()
+    public async Task NativeResourceAndEvaluationErrors_AreNotReportedAsNoCandidate()
     {
         using Mat template = Pattern();
         SaveLabel(SearchMethod.CCoeffNormed, template);
@@ -123,12 +123,12 @@ public sealed partial class MaaVisionTests
         using MaaRecognitionSession session = new(generation.Directory, generation.Labels);
         JsonObject parameters = JsonNode.Parse(generation.Labels["sample"].NativeParameters!)!.AsObject();
         parameters["template"] = "legacy/missing.png";
-        InvalidDataException? missing = Assert.ThrowsAsync<InvalidDataException>(async () => await session.RecognizeAsync(
+        InvalidDataException? missing = await Assert.ThrowsAsync<InvalidDataException>(async () => await session.RecognizeAsync(
             new("TemplateMatch", parameters.ToJsonString(), template.ToBytes(".png"), "missing", null, generation.Id), default));
         Assert.That(missing!.Message, Does.Contain("未通过原生装载验证"));
         parameters = JsonNode.Parse(generation.Labels["sample"].NativeParameters!)!.AsObject();
         parameters["roi"] = new JsonArray(0, 0, 1, 1);
-        InvalidDataException? failed = Assert.ThrowsAsync<InvalidDataException>(async () => await session.RecognizeAsync(
+        InvalidDataException? failed = await Assert.ThrowsAsync<InvalidDataException>(async () => await session.RecognizeAsync(
             new("TemplateMatch", parameters.ToJsonString(), template.ToBytes(".png"), "invalid-roi", null, generation.Id), default));
         Assert.That(failed!.Message, Does.Contain("不能视为正常无候选"));
         Assert.That(session.RetainedResults, Is.Zero);

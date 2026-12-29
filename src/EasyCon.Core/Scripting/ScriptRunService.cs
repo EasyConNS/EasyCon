@@ -436,7 +436,7 @@ public sealed class ScriptRunService
         try
         {
             ImmutableHashSet<string> extVars = [.. labels.Selected.Select(label => label.Name)];
-            ScriptHostOptions options = new() { Compile = ScriptCompileProfiles.Interactive(extVars) };
+            ScriptHostOptions options = new() { Compile = ScriptCompileProfiles.Interactive(extVars, labelFormatCheck: MaaLabelConverter.FormatChecker(labels)) };
             IScriptSession session = logicalPath == null
                 ? _engine.FromSource(content, options)
                 : _engine.FromSource(content, logicalPath, options);

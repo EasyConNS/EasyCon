@@ -36,7 +36,8 @@ public static class EcxBytecodeExportService
         string source,
         string? sourcePath = null,
         IEnumerable<string>? externalLabels = null,
-        EcxBytecodeExportOptions? options = null)
+        EcxBytecodeExportOptions? options = null,
+        Func<string, string?>? labelFormatCheck = null)
     {
         ArgumentNullException.ThrowIfNull(source);
 
@@ -47,6 +48,7 @@ public static class EcxBytecodeExportService
         var result = new EcxBytecodeGenerator().Generate(source, sourcePath ?? "script.ecs", new EcxBytecodeGenerateOptions
         {
             ExternalVariables = labelSet,
+            LabelFormatCheck = labelFormatCheck,
         });
 
         List<Diagnostic> diagnostics = result.Diagnostics.DistinctStable().ToList();
