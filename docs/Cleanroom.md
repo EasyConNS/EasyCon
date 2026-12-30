@@ -185,7 +185,7 @@ Interactive 使用进程缓存且不落磁盘；Distributable 使用内容寻址
 
 | 契约 | 行为 |
 |---|---|
-| 镜像 | 统一 ECX1 平铺容器、v3 指令编码；线格式使用小端，普通指令 4 字节，带扩展字指令 8 字节 |
+| 镜像 | 桌面运行内存计划；MCU 侧为 VMN1（8B 小端头 + 4B 定长 RV32I+M/PAD/SYS 指令，见 [VMNext.md](VMNext.md)），另有独立的 10B 大端定长 ECX 原始流出口 |
 | 帧预算 | 每函数最多 255 槽，槽号为 0～254；参数、出站窗口和活跃值共享预算，超限编译失败 |
 | 跳转与扫描 | 线格式跳转按字节偏移解释；扩展数据字不是指令，扫描必须按指令长度推进 |
 | 整数 | 32 位 INT/UINT 与 64 位 UINT64 按对应位宽回绕；移位量按位宽掩码处理 |
@@ -196,7 +196,7 @@ Interactive 使用进程缓存且不落磁盘；Distributable 使用内容寻址
 | 内部表示 | C# 值槽和 C 值槽布局不同；双端共享格式与行为，不共享原生结构体布局 |
 | 宿主调用 | VM 通过宿主回调取得设备、文件、OCR 等能力；部分调用有规定的能力缺省行为 |
 
-C VM 可以从内存映射镜像加载，也有随机访问读取器接口。当前加载器主要校验容器格式、版本及解析边界，不能据此宣称它对任意不可信字节码执行了完整验证。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
+VMN1 CVM 从 8B 头 + `.text`/`.data` 字节流加载，仅用于执行测试（准备移植给 MCU），不被 .NET 或 Rust 桌面路径调用；.NET 侧仍用 SSA 解释器、Rust 侧仍用 TreeWalk 解释器。当前加载器主要校验容器格式与解析边界，不能据此宣称它对任意不可信字节码执行了完整验证。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
 
 编译可得到 `.ecx` 与“能在特定设备执行”是不同验收项。仍需确认固件格式、能力、镜像容量和运行内存；Flow 图、依赖 PC 图像标签或游戏音频的程序不能据统一镜像格式推导为可脱机执行。[E13]
 
@@ -421,7 +421,7 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 | 项目 | 当前事实 | 对重建的影响 |
 |---|---|---|
 | GUI 烧录 | BuildAsync 抛未实现；CLI compile 和底层 Flash 已存在 | 把编译导出与一键部署拆成两个验收项 |
-| MCU 能力预检 | 能力查询、容量档案和自动下发加固属于 McuBytecodeDelivery 方案 | 不能推定任意 ECX 都可放入现有固件 |
+| MCU 能力预检 | 离线预检仅依据链接计划的宿主调用与 VMN1 门禁；设备能力查询、容量档案和自动下发未实施 | 不能推定任意脚本都可放入现有固件 |
 | Flow 节点扩展 | vision.label、ocr.screen、ai.agent、subgraph、动态 switch 未进入当前目录 | 不把设计设想算作既有功能 |
 | Flow 标签能力 | 服务上下文没有注入标签 Vision；有 script.run 不代表继承 GUI 全部能力 | 单独声明图节点及嵌套脚本可用能力 |
 | Flow 音频 | FlowHostContext 没有音频端口，script.run 不传音频源与脚本目录 | 不能把 GUI ECS 的声音支持扩大为 Flow 内脚本支持 |
@@ -462,18 +462,18 @@ uv run easycon-flow --self-test
 | 编号 | 主要来源 | 支持内容 |
 |---|---|---|
 | E01 | [解决方案](../EasyCon2.slnx)、[项目配置](../Directory.Build.props)、[Core 引用](../src/EasyCon.Core/EasyCon.Core.csproj)、[Capture 引用](../src/EasyCon.Capture/EasyCon.Capture.csproj)、[LSP 引用](../src/EasyCon.Lsp/EasyCon.Lsp.csproj) | 实际项目边界、目标框架与依赖 |
-| E02 | [GUI 装配](../src/EasyCon2.Avalonia/App.axaml.cs)、[能力装配](../src/EasyCon.Core/Hosting/ScriptHostAssembler.cs)、[编译档位](../src/EasyCon.Core/Hosting/ScriptCompileProfiles.cs)、[引擎接口](../src/EasyCon.Core/Script/IScriptEngine.cs)、[能力集合](../src/EasyCon.Core/Capabilities/CapabilitySet.cs) | 宿主与能力、默认值、资源所有权 |
+| E02 | [GUI 装配](../src/EasyCon2.Avalonia/App.axaml.cs)、[能力装配](../src/EasyCon.Core/Hosting/ScriptHostAssembler.cs)、[编译档位](../src/EasyCon.Script/Hosting/ScriptCompileProfiles.cs)、[引擎接口](../src/EasyCon.Core/Script/IScriptEngine.cs)、[能力集合](../src/EasyCon.Schema/Capabilities/CapabilitySet.cs) | 宿主与能力、默认值、资源所有权 |
 | E03 | [图模型](../src/EasyCon.Core/Flow/FlowGraph.cs)、[节点目录](../src/EasyCon.Core/Flow/FlowNodeCatalog.cs)、[节点语义](../src/EasyCon.Core/Flow/FlowNodeRuntime.cs)、[执行器](../src/EasyCon.Core/Flow/FlowExecutor.cs)、[服务状态](../src/EasyCon.Core/Flow/FlowServiceState.cs)、[HTTP](../src/EasyCon.Core/Flow/FlowServiceHttp.cs)、[Flow 现状文档](Flow.md) | 图结构、13 类节点、缓存、试跑、状态与 API |
-| E04 | [控制器会话](../src/EasyCon.Core/Maa/MaaControllerSession.cs)、[运行协调](../src/EasyCon.Core/Maa/HostRunCoordinator.cs)、[输入会话](../src/EasyCon.Core/Input/PadSession.cs)、[串口连接入口](../src/EasyCon.Device/JoyStickDevice.cs)、[报告编码](../src/EasyCon.Device/Utils/SwitchReport.cs)、[设备命令](../src/EasyCon.Device/NintendoSwitchCmd.cs) | 设备代次、清理、探测、协议与底层烧录 |
-| E05 | [编译链](Pipeline.md)、[模块规格](ModuleSystem.md)、[VM 规格](VM2.md)、[语言](Script.md)、[函数手册](Functions.md)、[项目编译器](../src/EasyCon.Script/Modules/ProjectCompiler.cs)、[容器编码](../src/EasyCon.Script/Bytecode/EcsContainerFormat.cs)、[桌面运行桥](../src/EasyCon.Core/Runner/EcxVm.cs) | 语言、编译、缓存、字节码与运行语义 |
-| E06 | [帧元数据](../src/EasyCon.Capture/FrameMetadata.cs)、[规范化](../src/EasyCon.Capture/FrameNormalization.cs)、[帧中心](../src/EasyCon.Core/Maa/FrameHub.cs)、[硬件需求判定](../src/EasyCon.Core/Hosting/ScriptHardwareRequirements.cs) | 帧身份、坐标、实时采集需求 |
-| E07 | [标签兼容现状](maa/P2.md)、[Maa 宿主范围](maa/P1.md)、[转换器](../src/EasyCon.Core/Maa/MaaLabelConverter.cs)、[视觉适配](../src/EasyCon.Core/Maa/MaaVisionService.cs)、[评分适配](../src/EasyCon.Capture/LegacyAlgorithmAdapter.cs)、[OCR profile](../src/EasyCon.Core/Maa/MaaOcrProfile.cs) | 资源 generation、旧算法语义与 OCR 试点 |
-| E08 | [音频源](AudioSource.md)、[声音标签](AudioLabels.md)、[音频能力](../src/EasyCon.Core/Capabilities/IAudioService.cs)、[声音会话](../src/EasyCon.Core/Capabilities/AudioLabelService.cs)、[后台识别](../src/EasyCon.Capture/Audio/AudioRecognition.cs)、[GUI 运行服务](../src/EasyCon2.Avalonia/Services/ScriptService.cs) | 平台、存储、后台峰值、失败和释放 |
+| E04 | [控制器会话](../src/EasyCon.Core/Maa/MaaControllerSession.cs)、[运行协调](../src/EasyCon.Core/Maa/HostRunCoordinator.cs)、[输入会话](../src/EasyCon.Core/Input/PadSession.cs)、[串口连接入口](../src/EasyCon.Device/JoyStickDevice.cs)、[报告编码](../src/EasyCon.Schema/Device/SwitchReport.cs)、[设备命令](../src/EasyCon.Device/NintendoSwitchCmd.cs) | 设备代次、清理、探测、协议与底层烧录 |
+| E05 | [编译链](Pipeline.md)、[模块规格](ModuleSystem.md)、[VM 规格](VMNext.md)、[语言](Script.md)、[函数手册](Functions.md)、[项目编译器](../src/EasyCon.Script/Modules/ProjectCompiler.cs)、[桌面运行桥](../src/EasyCon.Core/Runner/SsaInterpreter.cs) | 语言、编译、缓存、字节码与运行语义 |
+| E06 | [帧元数据](../src/EasyCon.Schema/Capture/FrameMetadata.cs)、[规范化](../src/EasyCon.Capture/FrameExecution.cs)、[帧中心](../src/EasyCon.Core/Maa/FrameHub.cs)、[硬件需求判定](../src/EasyCon.Script/Hosting/ScriptHardwareRequirements.cs) | 帧身份、坐标、实时采集需求 |
+| E07 | [标签兼容现状](Maa.md)、[Maa 宿主范围](Maa.md)、[转换器](../src/EasyCon.Core/Maa/MaaLabelConverter.cs)、[视觉适配](../src/EasyCon.Core/Maa/MaaVisionService.cs)、[评分适配](../src/EasyCon.Capture/LegacyAlgorithmAdapter.cs)、[OCR profile](../src/EasyCon.Core/Maa/MaaOcrProfile.cs) | 资源 generation、旧算法语义与 OCR 试点 |
+| E08 | [音频源](AudioSource.md)、[声音标签](AudioLabels.md)、[音频能力](../src/EasyCon.Schema/Capabilities/IAudioService.cs)、[声音会话](../src/EasyCon.Core/Capabilities/AudioLabelService.cs)、[后台识别](../src/EasyCon.Audio/AudioRecognition.cs)、[GUI 运行服务](../src/EasyCon2.Avalonia/Services/ScriptService.cs) | 平台、存储、后台峰值、失败和释放 |
 | E09 | [画布说明](../frontend/README.md)、[API 客户端](../frontend/src/easycon_flow/api.py)、[图映射](../frontend/src/easycon_flow/flowdoc.py)、[动态节点](../frontend/src/easycon_flow/nodes.py)、[自检](../frontend/src/easycon_flow/selftest.py) | 薄前端、目录驱动和图往返 |
-| E10 | [工具契约](../src/EasyCon.Core/LLM/Agent/Tools/IAiTool.cs)、[工具组装](../src/EasyCon.Core/LLM/Agent/Tools/DefaultTools.cs)、[编排器](../src/EasyCon.Core/LLM/Agent/AgentOrchestrator.cs)、[文件工具](../src/EasyCon.Core/LLM/Agent/Tools/WorkspaceFileTools.cs)、[片段执行](../src/EasyCon.Core/LLM/Agent/Tools/EvalEcsTool.cs)、[MCP 导出](../src/EasyCon.Core/LLM/Agent/Mcp/McpServerHost.cs)、[客户端工厂](../src/EasyCon.Core/LLM/ChatClientFactory.cs) | AI 工具边界、确认、视觉、并发和接口限制 |
+| E10 | [工具契约](../src/EasyCon.Ai/LLM/Agent/Tools/IAiTool.cs)、[工具组装](../src/EasyCon.Ai/LLM/Agent/Tools/DefaultTools.cs)、[编排器](../src/EasyCon.Ai/LLM/Agent/AgentOrchestrator.cs)、[文件工具](../src/EasyCon.Ai/LLM/Agent/Tools/WorkspaceFileTools.cs)、[片段执行](../src/EasyCon.Ai/LLM/Agent/Tools/EvalEcsTool.cs)、[MCP 导出](../src/EasyCon.Ai/LLM/Agent/Mcp/McpServerHost.cs)、[客户端工厂](../src/EasyCon.Ai/LLM/ChatClientFactory.cs) | AI 工具边界、确认、视觉、并发和接口限制 |
 | E11 | [CLI 入口](../src/EasyCon2.CLI/Program.cs)、[CLI Agent](../src/EasyCon2.CLI/AgentCommand.cs)、[Flow 命令](../src/EasyCon2.CLI/FlowCommand.cs)、[Maa 命令](../src/EasyCon2.CLI/MaaHostCommand.cs)、[LSP 实现](../src/EasyCon.Lsp/EcsLanguageServer.cs) | 命令、入口差异与编辑辅助 |
-| E12 | [配置路径](../src/EasyCon.Core/Config/AppPaths.cs)、[配置保存](../src/EasyCon.Core/Config/ConfigManager.cs)、[通知入口](../src/EasyCon.Core/Notifications/AlertService.cs)、[渠道调度](../src/EasyCon.Core/Config/AlertDispatcher.cs)、[QQ 队列](../src/EasyCon.Core/Notifications/QQNotificationService.cs) | 数据归属、原子保存、通知生命周期 |
-| E13 | [下发方案](McuBytecodeDelivery.md)、[VM 内存预算](VmBudget.md)、[C VM 接口](../src/EasyCon.Vm/native/ecs_vm.h)、[C VM 实现](../src/EasyCon.Vm/native/ecs_vm.c)、[C VM 构建](../ci/build-vm.sh) | 已实现 VM 与未接通的产品下发链 |
+| E12 | [配置路径](../src/EasyCon.Configuration/AppPaths.cs)、[配置保存](../src/EasyCon.Configuration/ConfigManager.cs)、[通知入口](../src/EasyCon.Core/Notifications/AlertService.cs)、[渠道调度](../src/EasyCon.Core/Config/AlertDispatcher.cs)、[QQ 队列](../src/EasyCon.Core/Notifications/QQNotificationService.cs) | 数据归属、原子保存、通知生命周期 |
+| E13 | [VMN1 规格](VMNext.md)、[CVM 实现](../src/EasyCon.Vm/native/vmn_vm.c)、[CVM 构建](../ci/build-vm.sh) | 执行测试用 VMN1 CVM；设备下发链未接通 |
 | E14 | [主线 CI](../.github/workflows/ci.yml)、[Release 工作流](../.github/workflows/release.yml)、[Windows 发布](../ci/windows-x64.bat)、[macOS 发布](../ci/macos-app.sh)、[测试目录](../test/) | 发布目标和验证方式 |
 
-继续阅读建议：理解整体运行先读 Pipeline.md；需要模块兼容读 ModuleSystem.md；需要字节码兼容读 VM2.md 并对照容器实现和对拍测试；需要图接口读 Flow.md 并核对当前节点目录；需要标签兼容读 maa/P2.md。本文对旧文档中的差异已单独列出，后续修改应同时更新相关规格。
+继续阅读建议：理解整体运行先读 Pipeline.md；需要模块兼容读 ModuleSystem.md；需要字节码兼容读 VMNext.md 并对照 CVM 实现和测试；需要图接口读 Flow.md 并核对当前节点目录；需要标签兼容读 maa/P2.md。本文对旧文档中的差异已单独列出，后续修改应同时更新相关规格。

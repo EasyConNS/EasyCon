@@ -1,6 +1,6 @@
 namespace EasyCon.Script.Bytecode;
 
-/// <summary>指令编码格式（docs/VM2.md §3.1；v3 定长编码——线格式与内存布局一一对应）。</summary>
+/// <summary>解码形态指令的操作数布局（编译器 IR 内部）。</summary>
 public enum EcsInsFormat : byte
 {
     /// <summary>op:8 | A:8 | B:8 | C:8（4 字节）</summary>
@@ -17,7 +17,7 @@ public enum EcsInsFormat : byte
     IabcJ,
 }
 
-/// <summary>EXT 后随 32 位数据字的语义（docs/VM2.md §3.1/§3.2）。</summary>
+/// <summary>扩展 32 位数据字字段的语义。</summary>
 public enum EcsExtKind : byte
 {
     /// <summary>非 EXT 指令：无后随数据字。</summary>
@@ -42,7 +42,7 @@ public enum EcsExtKind : byte
     KeyDuration,
 }
 
-/// <summary>结果槽写集（docs/VM2.md §3.2）：指令执行后写回的帧槽位字段。
+/// <summary>结果槽写集：指令执行后写回的帧槽位字段。
 /// 访存型写（SetI/PutF/PutFI 写容器元素、StoreG 写全局槽）与副作用/控制流不写结果槽，归 None。</summary>
 public enum EcsResultSlot : byte
 {
@@ -55,15 +55,10 @@ public enum EcsResultSlot : byte
 }
 
 /// <summary>
-/// 指令格式单一事实源（docs/VM2.md §3.1/§3.2）：每操作码恰一行的编码格式、EXT 数据字语义、
-/// 结果槽写集。发射侧（BytecodeEncoder.Emit* 自检）、扫描侧（EcxLinker 各 pass 经 ExtWords
-/// 步进、InstructionScanner）、反汇编（EcxDisassembler）、体积分析（BytecodeSizeAnalysisTests）
-/// 与 C VM 的 ecs_op_words 表（ecs_vm.h，紧邻 OP_ 枚举）均以本表为对齐基准。
-/// 关键不变量：EXT 后随字是「数据」，其数值可能恰好等于某个操作码（如元素类型码 3 == LoadK），
-/// 一切线性扫描必须按 ExtWords 步进跳过，否则把数据误读为指令（轻则静默改坏 Slice 槽位/
-/// StickPv 时长，重则越界崩溃——历史 F4 缺陷即此类）。
+/// 指令操作数布局单一事实源：每操作码恰一行的形态、扩展数据字语义、结果槽写集。
+/// 发射侧（BytecodeEncoder.Emit* 自检）与扫描侧（EcxLinker / InstructionScanner）以本表为对齐基准。
 /// 新增指令：EcsOpcode 枚举加值 + 本表加一行（漏登会在 BuildTable 完整性自检抛出）+
-/// 双端执行/发射语义 + C 侧表同步；全部扫描/步进/反汇编消费点自动正确。
+/// 发射语义；全部扫描消费点自动正确。
 /// </summary>
 public static class EcsFormat
 {

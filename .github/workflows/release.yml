@@ -43,9 +43,9 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 构建 ecs-vm 普通与 budget 档
+      - name: 构建 VMN1 CVM
         shell: bash
-        run: sh ci/build-vm.sh budget
+        run: sh ci/build-vm.sh
 
       - name: 安装并强制执行真实 Maa OCR 试点测试
         shell: pwsh
@@ -77,7 +77,7 @@ jobs:
           retention-days: 7
 
   # ========================================
-  # 2. macOS arm64：测试（含 C VM 差分对拍）+ .app + dmg
+  # 2. macOS arm64：测试（含 VMN1 执行测试）+ .app + dmg
   # ========================================
   build-macos:
     runs-on: macos-14
@@ -99,9 +99,9 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 构建 ecs-vm 普通与 budget 档
+      - name: 构建 VMN1 CVM
         shell: bash
-        run: sh ci/build-vm.sh budget
+        run: sh ci/build-vm.sh
 
       - name: 安装并强制执行真实 Maa OCR 试点测试
         shell: pwsh

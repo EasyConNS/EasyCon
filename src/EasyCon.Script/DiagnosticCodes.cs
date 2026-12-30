@@ -62,9 +62,9 @@ public static class DiagnosticCodes
     public const string NoMatchingOverload = "ECX0213";
     public const string FunctionArgumentCountMismatch = "ECX0214";
 
-    // ---- 字节码/容器（异常包装）----
+    // ---- 字节码/镜像（异常包装）----
     public const string BytecodeEmit = "ECX0301";
-    public const string ContainerImage = "ECX0302";
+    public const string VmnImage = "ECX0302";
     public const string Link = "ECX0303";
     public const string OfflineCapability = "ECX0304";
 

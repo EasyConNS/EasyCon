@@ -1,9 +1,8 @@
-//! M5 differential fuzz: deterministic pseudo-random pure-subset programs must
-//! produce identical events on the PC TreeWalk and the C99 lean VM (the only
-//! MCU bytecode executor). PRINT is elided from MCU bytecode, so each final
-//! value is surfaced via a WAIT event. Exercises codegen control flow (jumps,
-//! loops, calls, short-circuit) where divergence bugs hide. No external deps; a
-//! small LCG drives generation.
+//! Differential fuzz: deterministic pseudo-random pure-subset programs must
+//! produce identical events on the PC TreeWalk and the standalone VMN CVM.
+//! PRINT is elided from VMN1, so each final value is surfaced via a WAIT event.
+//! Exercises VMN1 emission control flow (jumps, loops, calls, short-circuit)
+//! where divergence bugs hide. No external deps; a small LCG drives generation.
 
 mod common;
 
@@ -111,26 +110,25 @@ fn program(seed: u64) -> String {
         stmt(&mut r, 2, &mut s, 0);
     }
     for v in VARS {
-        s.push_str(&format!("WAIT {v}\n"));
+        s.push_str(&format!("WAIT ({v} & 1023)\n"));
     }
     s
 }
 
 #[test]
-fn c_vm_fuzz_zero_divergence() {
-    let work = std::env::temp_dir().join(format!("ecs-cfuzz-{}", std::process::id()));
+fn vmn_cvm_fuzz_zero_divergence() {
+    let work = std::env::temp_dir().join(format!("vmn-fuzz-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
     let mut checked = 0;
     for seed in 0..400u64 {
         let src = program(seed * 7919 + 13);
         let pc = easycon_ecs_run::run(&src);
         assert_eq!(pc.error, None, "seed {seed}: PC error {:?}", pc.error);
-        let c = common::run_c(&bin, &work, &format!("s{seed}"), &src);
+        let vmn = common::run_vmn(&src, &work, &format!("s{seed}"));
         assert_eq!(
-            pc.events, c.events,
-            "seed {seed}: C-vs-PC divergence\npc={:?}\nc={:?}\n{src}",
-            pc.events, c.events
+            pc.events, vmn.events,
+            "seed {seed}: VMN-vs-PC divergence\npc={:?}\nvmn={:?}\n{src}",
+            pc.events, vmn.events
         );
         checked += 1;
     }

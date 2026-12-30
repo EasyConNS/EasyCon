@@ -33,15 +33,17 @@
 
 | 文档 | 内容 |
 |---|---|
-| [VM2.md](VM2.md) | 现役 VM 规格：L0-L3 分层、值模型、指令表、宿主 ABI、调用约定、能力降级（§6.3）。双端语义一致性由 corpus/FullChain/ABI 对拍测试锁定（`test/EasyCon.Tests/Bytecode/`），产物容器位级规格见 `EcsContainer`/链接器测试 |
-| [VMNext.md](VMNext.md) | 🗄️ 架构存档：VMN1（32 位寄存器式 MCU ISA）设计与回退经验存档；现行 MCU 烧录导出为 10 字节大端定长 ECX 指令流（`EcxBytecodeExportService`） |
+| [VMNext.md](VMNext.md) | ✅ 现状规格：VMN1 8B 容器、RV32I+M + PAD/SYS 指令域、寄存器/栈 ABI、投影门禁与独立 CVM；.NET 与 Rust 两侧编译器库均输出 VMN1 |
 
 ## 📐 设计思路与方案
 
 | 文档 | 状态 | 内容 |
 |---|---|---|
-| [McuBytecodeDelivery.md](McuBytecodeDelivery.md) | 📋 方案（未实施） | MCU 下发链路：McuImageBuilder/预检/能力查询 0x8A/四条件判定/标签不脱机硬门 |
+| [Cleanroom.md](Cleanroom.md) | 📋 重建规格 | 功能、模块架构与 Cleanroom 重建规格（含源码证据索引） |
 | [QQ_BOT_SETUP.md](QQ_BOT_SETUP.md) | ✅ 现状 | QQ 机器人推送配置与内置教程说明 |
+| [NextGenBytecode.md](NextGenBytecode.md) | 🗄️ 历史存档 | ECL2 精简格式与 C99 lean VM 的原设计记录；ECL2 现仅留作对比测试 |
+| [NextGenIR.md](NextGenIR.md) | 🗄️ 历史存档 | 独立 Rust 工作区的编排 IR v0.1 设计规范 |
+| [NextGenPrimitivesStatus.md](NextGenPrimitivesStatus.md) | 🗄️ 历史存档 | 2026-10-24 对照编排 IR 的 Rust 原语完成度核对 |
 
 ## 📎 其他
 
@@ -50,7 +52,7 @@
 ## 阅读路径
 
 - **写脚本**：GETTING_STARTED → Script → Functions
-- **改编译器/VM**：Pipeline → ModuleSystem → VM2（双端语义以对拍测试为准绳，见 `test/EasyCon.Tests/Bytecode/`）
+- **改编译器/VM**：Pipeline → ModuleSystem → VMNext（`test/EasyCon.Tests/Bytecode/` 与 `nextgen/ecs-run/tests/`）
 - **改宿主/UI**：Framework → `AGENTS.md` 分层规则
 - **改 Maa/识别**：Maa → Functions（标签/OCR 函数）
 - **做编排/画布**：Flow（＋ `frontend/README.md`；改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）
@@ -58,5 +60,5 @@
 ## 维护规则
 
 - 每份文档头部标**状态**（现状 / 已实施·含实施记录 / 方案·未实施）；改代码同步改文档。
-- 格式/指令/契约改动遵循各文档内的 checklist（VM2 新增指令流程；ABI/语义以对拍测试期望为准）。
+- 格式/指令/契约改动遵循 [VMNext.md](VMNext.md) 规格；ABI/语义以 `test/EasyCon.Tests/Bytecode/` 与 `nextgen/ecs-run/tests/` 的测试期望为准。
 - 历史文档不保留在 docs/（v1 设计、旧格式规格、已并入的调研均在 git 历史）。

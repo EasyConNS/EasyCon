@@ -95,9 +95,9 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 构建 ecs-vm 普通与 budget 档（必须有 C99 工具链）
+      - name: 构建 VMN1 CVM（必须有 C99 工具链）
         shell: bash
-        run: sh ci/build-vm.sh budget
+        run: sh ci/build-vm.sh
 
       - name: Build (Debug)
         run: dotnet build --no-restore --configuration Debug
@@ -205,9 +205,9 @@ jobs:
           else
             echo "ECSVM_CC=/usr/bin/gcc" >> "$GITHUB_ENV"
           fi
-      - name: 普通与 budget 构建及容量门禁
-        run: sh ci/build-vm.sh budget | tee vm-budget-${{ matrix.bits }}.txt
-      - name: 执行 C# 与 C VM 差分及 P0 ABI 回归
+      - name: 构建 VMN1 CVM
+        run: sh ci/build-vm.sh | tee vm-build-${{ matrix.bits }}.txt
+      - name: 执行 VMN1 字节执行测试与 Bytecode 回归
         run: >-
           dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj -c Release
           --filter "FullyQualifiedName~Bytecode"

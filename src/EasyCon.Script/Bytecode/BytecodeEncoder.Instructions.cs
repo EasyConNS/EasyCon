@@ -11,7 +11,7 @@ public static partial class BytecodeEncoder
 {
     sealed partial class Encoder
     {
-        // ---- 指令选择（docs/VM2.md §5.2 映射表）----
+        // ---- 指令选择 ----
 
         void EmitInst(SsaValue v)
         {
@@ -256,7 +256,7 @@ public static partial class BytecodeEncoder
         void EmitConv(EcsConvKind kind, SsaValue v)
             => EmitIabc(EcsOpcode.Conv, Slot(v), Slot(v.Arg0!), (int)kind);
 
-        /// <summary>内联数组字面量（小字面量）：STAGING + NewArrV（docs/VM2.md §5.2）。
+        /// <summary>内联数组字面量（小字面量）：STAGING + NewArrV。
         /// 元素全常量（语法阶段白名单）且 ≥8 走常量模板降级，内联路径元素数恒 ≤ STAGING 容量。</summary>
         void EmitInlineArrayInit(SsaValue v)
         {
@@ -302,7 +302,7 @@ public static partial class BytecodeEncoder
             }
             else
             {
-                // 文件族 → syscall 编号调用（EXT 旗标 0x80000000|编号，不进原生名表，docs/VM2.md §9.1）；
+                // 文件族 → syscall 编号调用（旗标 0x80000000|编号，不进原生名表）；
                 // 其余内建/采集洞 → CallN 按名分发。
                 var targetId = EcsSyscall.TryGetTarget(NativeName(sym), out var scTarget)
                     ? unchecked((int)scTarget)

@@ -222,7 +222,12 @@ impl LabelFile {
             if image.width() > width || image.height() > height {
                 return Err(invalid("label image must fit inside its search region"));
             }
-            Some(Rect { x, y, width, height })
+            Some(Rect {
+                x,
+                y,
+                width,
+                height,
+            })
         };
         Ok((image, MatchConfig { mode, region }))
     }

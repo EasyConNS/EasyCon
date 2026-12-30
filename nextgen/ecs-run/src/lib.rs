@@ -1,12 +1,10 @@
-//! `easycon-ecs-run`: PC TreeWalk execution of ECS scripts + MCU lean bytecode
-//! compilation.
+//! `easycon-ecs-run`: PC TreeWalk execution of ECS scripts + VMN1 compilation.
 //!
 //! Consumes the [`easycon_ecs`] front end (`ParseResult`). The PC path
-//! interprets the AST directly — no bytecode, no SSA. The MCU path compiles
-//! the pure subset to the ECL2 lean wire format ([`compile_mcu_bytes`]); the
-//! C99 VM in `native/ecs_lean.c` is the only bytecode executor, differential-
-//! tested against the PC TreeWalk. It is also the MCU port target: firmware
-//! will load an image from a dedicated flash block and execute it there.
+//! interprets the AST directly — no bytecode, no SSA. The compiler-library path
+//! ([`compile_vmn`]) emits VMN1 byte images per `docs/VMNext.md` after a strict
+//! 32-bit integer scalar capability gate. The ECL2 encoder/decoder remains for
+//! comparison tests only; neither desktop path calls a C VM.
 //!
 //! Unsupported constructs return a runtime error rather than being silently
 //! mis-executed; the capability gate ([`check_mcu`]) rejects PC-only scripts at
@@ -26,6 +24,7 @@ mod requirements;
 mod tailcall;
 mod value;
 mod vision;
+pub mod vmn;
 
 #[cfg(test)]
 mod vision_tests;
@@ -40,6 +39,7 @@ pub use opt::{OptimizeOptions, optimize_unit, optimize_units};
 pub use requirements::{Requirements, analyze};
 pub use value::Value;
 pub use vision::VisionPort;
+pub use vmn::{VmnError, VmnImage, compile_vmn, compile_vmn_unit, compile_vmn_units};
 
 /// Result of running a script.
 #[derive(Debug, Default)]

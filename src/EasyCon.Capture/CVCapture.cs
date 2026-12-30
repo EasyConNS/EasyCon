@@ -18,8 +18,13 @@ public class OpenCVCapture(int idx = 0, VideoCaptureAPIs apiRefs = VideoCaptureA
     {
         deviceId = idx;
         refs = (VideoCaptureAPIs)apiRefs;
+        bool isMacAvFoundation = OperatingSystem.IsMacOS() && CaptureSourceCatalog.ResolveBackend(refs) == VideoCaptureAPIs.AVFOUNDATION;
+        // 首次连接时 OpenCV 的 AVFoundation 打开会因权限未决而立即失败；必须先请求并等待授权再 Open。
+        // Open() 由 FrameHub / CLI 在后台线程调用，阻塞等待弹窗回调不会卡 UI。
+        if (isMacAvFoundation)
+            AvFoundationDevices.EnsureAccess();
         bool opened = videoCapture.Open(deviceId, refs);
-        if (!opened && OperatingSystem.IsMacOS() && CaptureSourceCatalog.ResolveBackend(refs) == VideoCaptureAPIs.AVFOUNDATION)
+        if (!opened && isMacAvFoundation)
             AvFoundationDevices.ThrowIfAccessUnavailable();
         return opened;
     }

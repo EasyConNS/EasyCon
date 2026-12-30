@@ -75,7 +75,8 @@ pub(crate) struct FlowInner {
     /// `port:"mock"` MCU is a no-op pad that reports connected without hardware.
     pub(crate) mock_mcu: AtomicBool,
     /// IR run registry: runId → live run handle (decision A2, IR-only flow).
-    pub(crate) runs: tokio::sync::Mutex<std::collections::HashMap<String, crate::ir_flow::RunEntry>>,
+    pub(crate) runs:
+        tokio::sync::Mutex<std::collections::HashMap<String, crate::ir_flow::RunEntry>>,
     /// Monotonic HTTP run-id counter (`run-001`, `run-002`, …).
     pub(crate) seq: std::sync::atomic::AtomicU64,
 }
@@ -163,12 +164,20 @@ async fn local_only(State(authority): State<String>, request: Request, next: Nex
 
 /// Unhandled exception → 500 `{error}` (`FlowServiceHttp.cs:72-75`).
 pub(crate) fn internal(message: impl std::fmt::Display) -> Response {
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": message.to_string() }))).into_response()
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "error": message.to_string() })),
+    )
+        .into_response()
 }
 
 /// Bad request → 400 `{error}` (the .NET `BadRequest` shape).
 pub(crate) fn invalid(message: impl std::fmt::Display) -> Response {
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": message.to_string() }))).into_response()
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": message.to_string() })),
+    )
+        .into_response()
 }
 
 /// Parse a request body the .NET way: empty/whitespace → `{}`, invalid JSON → 500.
@@ -212,7 +221,11 @@ async fn post_options(State(state): State<FlowState>, bytes: Bytes) -> Response 
         Err(response) => return response,
     };
     let Some(backend) = get_str(&body, "ocrBackend") else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "需要 ocrBackend 字段" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "需要 ocrBackend 字段" })),
+        )
+            .into_response();
     };
     let backend = backend.trim().to_ascii_lowercase();
     let model_dir = get_str(&body, "ocrModelDir").map(str::to_owned);
@@ -238,7 +251,11 @@ async fn post_options(State(state): State<FlowState>, bytes: Bytes) -> Response 
     ocr.model_dir = model_dir;
     ocr.engine_created = false;
     ocr.error = None;
-    (StatusCode::OK, Json(json!({ "ok": true, "ocr": ocr.to_json() }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "ocr": ocr.to_json() })),
+    )
+        .into_response()
 }
 
 // ---- #3 GET /api/device/video ----------------------------------------------
@@ -276,7 +293,10 @@ fn video_sources() -> Result<Vec<Value>, String> {
 }
 
 async fn video_info(State(state): State<FlowState>) -> Json<Value> {
-    let connected = matches!(state.inner.hardware.state.read().await.video.phase, Phase::Connected);
+    let connected = matches!(
+        state.inner.hardware.state.read().await.video.phase,
+        Phase::Connected
+    );
     // Enumeration failure still returns 200 with the error message (spec #3).
     let (sources, error) = match tokio::task::spawn_blocking(video_sources).await {
         Ok(Ok(sources)) => (sources, None),
@@ -334,7 +354,10 @@ async fn video_disconnect(State(state): State<FlowState>) -> Response {
 async fn mcu_info(State(state): State<FlowState>) -> Json<Value> {
     let mock = state.inner.mock_mcu.load(Ordering::SeqCst);
     let connected = mock
-        || matches!(state.inner.hardware.state.read().await.gamepad.phase, Phase::Connected);
+        || matches!(
+            state.inner.hardware.state.read().await.gamepad.phase,
+            Phase::Connected
+        );
     let ports = tokio::task::spawn_blocking(|| {
         easycon_device::ports()
             .map(|ports| ports.into_iter().map(|p| p.name).collect::<Vec<_>>())
@@ -443,7 +466,9 @@ mod tests {
     }
 
     async fn json_of(response: Response) -> Value {
-        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
         serde_json::from_slice(&bytes).unwrap()
     }
 
@@ -460,7 +485,9 @@ mod tests {
     async fn unknown_route_is_404_empty() {
         let response = app().oneshot(get("/api/nope")).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
         assert!(bytes.is_empty());
     }
 
@@ -485,7 +512,10 @@ mod tests {
         let json = json_of(app().oneshot(get("/api/options")).await.unwrap()).await;
         assert_eq!(json["appDir"], "/tmp/app");
         assert_eq!(json["ocr"]["backend"], "none");
-        assert_eq!(json["ocr"]["options"], json!(["none", "tesseract", "ppocr"]));
+        assert_eq!(
+            json["ocr"]["options"],
+            json!(["none", "tesseract", "ppocr"])
+        );
         assert_eq!(json["ocr"]["engineCreated"], false);
 
         // Missing ocrBackend → 400.
@@ -494,20 +524,39 @@ mod tests {
         assert_eq!(json_of(response).await["error"], "需要 ocrBackend 字段");
 
         // Unknown backend (maa dropped) → 400 ok:false.
-        let response = app().oneshot(post("/api/options", r#"{"ocrBackend":"maa"}"#)).await.unwrap();
+        let response = app()
+            .oneshot(post("/api/options", r#"{"ocrBackend":"maa"}"#))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let json = json_of(response).await;
         assert_eq!(json["ok"], false);
-        assert!(json["error"].as_str().unwrap().contains("未知 OCR 后端: maa"));
+        assert!(
+            json["error"]
+                .as_str()
+                .unwrap()
+                .contains("未知 OCR 后端: maa")
+        );
 
         // ppocr without modelDir → 400.
-        let response = app().oneshot(post("/api/options", r#"{"ocrBackend":"ppocr"}"#)).await.unwrap();
+        let response = app()
+            .oneshot(post("/api/options", r#"{"ocrBackend":"ppocr"}"#))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(json_of(response).await["error"].as_str().unwrap().contains("ppocr 后端需要 modelDir"));
+        assert!(
+            json_of(response).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("ppocr 后端需要 modelDir")
+        );
 
         // Valid switch (trim+lower) → 200 ok:true.
         let response = app()
-            .oneshot(post("/api/options", r#"{"ocrBackend":" Tesseract ","ocrModelDir":"/m"}"#))
+            .oneshot(post(
+                "/api/options",
+                r#"{"ocrBackend":" Tesseract ","ocrModelDir":"/m"}"#,
+            ))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -524,13 +573,21 @@ mod tests {
         let json = json_of(app.clone().oneshot(get("/api/device/mcu")).await.unwrap()).await;
         assert_eq!(json["connected"], false);
 
-        let response = app.clone().oneshot(post("/api/device/mcu/connect", r#"{"port":"MOCK"}"#)).await.unwrap();
+        let response = app
+            .clone()
+            .oneshot(post("/api/device/mcu/connect", r#"{"port":"MOCK"}"#))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(json_of(response).await["ok"], true);
         let json = json_of(app.clone().oneshot(get("/api/device/mcu")).await.unwrap()).await;
         assert_eq!(json["connected"], true);
 
-        let response = app.clone().oneshot(post("/api/device/mcu/disconnect", "{}")).await.unwrap();
+        let response = app
+            .clone()
+            .oneshot(post("/api/device/mcu/disconnect", "{}"))
+            .await
+            .unwrap();
         assert_eq!(json_of(response).await["ok"], true);
         let json = json_of(app.oneshot(get("/api/device/mcu")).await.unwrap()).await;
         assert_eq!(json["connected"], false);
@@ -545,7 +602,10 @@ mod tests {
 
     #[tokio::test]
     async fn video_connect_bad_index_is_400() {
-        let response = app().oneshot(post("/api/device/video/connect", r#"{"index":9999}"#)).await.unwrap();
+        let response = app()
+            .oneshot(post("/api/device/video/connect", r#"{"index":9999}"#))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let json = json_of(response).await;
         assert_eq!(json["ok"], false);
@@ -555,7 +615,10 @@ mod tests {
     #[tokio::test]
     async fn empty_body_is_treated_as_object() {
         // mcu connect with empty body defaults port to "mock".
-        let response = app().oneshot(post("/api/device/mcu/connect", "")).await.unwrap();
+        let response = app()
+            .oneshot(post("/api/device/mcu/connect", ""))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(json_of(response).await["ok"], true);
     }

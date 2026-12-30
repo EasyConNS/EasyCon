@@ -158,7 +158,7 @@ public static class BuiltinFunctions
         [new("blank", ScriptType.Int), new("charset", ScriptType.String), new("base", ScriptType.Int)],
         ScriptType.String);
 
-    // --- 路由分类（内置函数实现的单一事实源，docs/VM2.md §7） ---
+    // --- 路由分类（内置函数实现的单一事实源） ---
 
     /// <summary>内置函数的实现路由。</summary>
     public enum BuiltinRoute
@@ -175,7 +175,7 @@ public static class BuiltinFunctions
     }
 
     /// <summary>
-    /// 内置函数能力清单条目（VM2.md §7 路由总表 + §9.1 特征位 + MCU 可用性的单一事实源）。
+    /// 内置函数能力清单条目（路由总表、特征位与 MCU 可用性的单一事实源）。
     /// binder/encoder 消费 <see cref="Routes"/>，链接器特征扫描消费 <see cref="FeatureBit"/>，
     /// 离线导出消费 <see cref="McuAvailable"/>。
     /// </summary>

@@ -26,7 +26,7 @@ public sealed class EcxBytecodeExportResult
 
 /// <summary>
 /// 将 ECS 脚本源码直接导出为 ECX 字节流（10B 大端定长记录）。
-/// 上位机烧录到 ECX 虚拟机时按 .ecx 后缀保存/下发原始 ECX 内容，不使用 ECX1 容器。
+/// 上位机烧录到 ECX 虚拟机时按 .ecx 后缀保存/下发原始 ECX 内容。
 /// 严格拒绝违反 ECX 限制的脚本：函数有参数或返回值、非全局变量、识图/OCR 等命令。
 /// 下划线 `_NAME` 常量直接内联其值，不导出数值选项和标题段。
 /// </summary>

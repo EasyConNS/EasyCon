@@ -1,9 +1,10 @@
-//! M4 native differential: the C99 lean VM — the only MCU bytecode executor —
-//! must produce the same **events** as the PC TreeWalk for every pure corpus
-//! script. MCU bytecode elides PRINT/ALERT (the MCU has no console), so stdout
-//! and alerts are not part of the MCU observable; computation correctness is
-//! covered by the PC golden tests (corpus.rs). The C VM is compiled on the fly
-//! with the same strict flags as ci/build-vm.sh.
+//! VMN1 execution differential: the standalone VMN CVM
+//! (`src/EasyCon.Vm/native/vmn-vm`, built by `ci/build-vm.sh`) must produce the
+//! same domain events as the PC TreeWalk for every corpus script accepted by the
+//! VMN1 capability gate. VMN1 erases PRINT/ALERT/BEEP (no console opcode), so
+//! stdout/alerts are not part of the VMN observable; computation correctness is
+//! covered by the PC golden tests (`corpus.rs`). ECL2 comparison tests live in
+//! `tests/mcu.rs`.
 
 mod common;
 
@@ -37,32 +38,48 @@ fn corpus_dir() -> PathBuf {
 }
 
 #[test]
-fn c_vm_matches_pc_on_all_corpus() {
-    let work = std::env::temp_dir().join(format!("ecs-cvm-{}", std::process::id()));
+fn vmn_cvm_matches_pc_on_all_corpus() {
+    let work = std::env::temp_dir().join(format!("vmn-cvm-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
     let dir = corpus_dir();
+    let mut checked = 0;
 
     for name in ALL_CORPUS {
         let source = std::fs::read_to_string(dir.join(format!("{name}.ecs"))).expect("script");
         let pc = easycon_ecs_run::run_named(&source, name);
         assert_eq!(pc.error, None, "{name}: PC error {:?}", pc.error);
 
-        let c = common::run_c(&bin, &work, name, &source);
-        // PRINT/ALERT are elided from MCU bytecode: the C VM emits no console
-        // output. The differential compares the observable event stream.
-        assert!(c.stdout.is_empty(), "{name}: MCU must elide PRINT");
-        assert!(c.alerts.is_empty(), "{name}: MCU must elide ALERT");
-        assert_eq!(pc.events, c.events, "{name}: events divergence (C vs PC)");
+        let vmn = match easycon_ecs_run::compile_vmn(&source) {
+            Ok(bytes) => common::run_vmn_bytes(&bytes, &work, name),
+            Err(err) => {
+                let text = err
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                assert!(
+                    text.contains("VMN1") || text.contains("unsupported"),
+                    "{name}: unexpected VMN gate error: {text}"
+                );
+                continue;
+            }
+        };
+        assert!(vmn.stdout.is_empty(), "{name}: VMN must elide PRINT");
+        assert!(vmn.alerts.is_empty(), "{name}: VMN must elide ALERT");
+        assert_eq!(
+            pc.events, vmn.events,
+            "{name}: events divergence (VMN vs PC)"
+        );
+        checked += 1;
     }
     let _ = std::fs::remove_dir_all(&work);
+    assert!(checked > 0, "no corpus scripts passed the VMN1 gate");
 }
 
 #[test]
-fn c_vm_matches_pc_on_multi_module() {
-    let work = std::env::temp_dir().join(format!("ecs-cvm-proj-{}", std::process::id()));
+fn vmn_cvm_matches_pc_on_multi_module() {
+    let work = std::env::temp_dir().join(format!("vmn-cvm-proj-{}", std::process::id()));
     std::fs::create_dir_all(work.join("lib")).unwrap();
-    let bin = common::build_c_vm(&work);
     std::fs::write(
         work.join("lib/utils.ecs"),
         "_scale = 3\nFUNC scale($x:INT):INT\nRETURN $x * _scale\nENDFUNC\n",
@@ -73,33 +90,35 @@ fn c_vm_matches_pc_on_multi_module() {
         "FUNC level($x:INT):INT\nRETURN scale($x) + 1\nENDFUNC\n",
     )
     .unwrap();
-    // WAIT carries the result as an event (PRINT is elided from MCU bytecode).
+    // WAIT carries the result as an event (PRINT is elided from VMN1).
     std::fs::write(work.join("main.ecs"), "$r = level(4)\nWAIT $r\n").unwrap();
 
     let pc = easycon_ecs_run::run_project(&work.join("main.ecs"));
     assert_eq!(pc.error, None);
-    let bytes = easycon_ecs_run::compile_project_mcu_bytes(&work.join("main.ecs")).unwrap();
-    let c = common::run_c_bytes(&bin, &work, "proj", &bytes);
+    let units = easycon_ecs_run::load_project(&work.join("main.ecs")).unwrap();
+    let refs: Vec<_> = units.iter().map(|m| &m.unit).collect();
+    let img = easycon_ecs_run::compile_vmn_units(&refs).expect("compile_vmn_units");
+    let vmn = common::run_vmn_bytes(&img.to_bytes(), &work, "proj");
     let _ = std::fs::remove_dir_all(&work);
-    assert_eq!(pc.events, c.events);
+    assert_eq!(pc.events, vmn.events);
     assert_eq!(pc.events, vec!["WAIT 13"]);
 }
 
 #[test]
-fn c_vm_rejects_truncated_image() {
+fn vmn_cvm_rejects_truncated_image() {
     // Flash-block robustness: a truncated/corrupt image must fail loudly
     // (non-zero exit), never read past the buffer or hang.
-    let work = std::env::temp_dir().join(format!("ecs-cvm-trunc-{}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("vmn-cvm-trunc-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
-    let bytes = easycon_ecs_run::compile_mcu_bytes("FOR $i = 1 TO 3\nPRINT $i\nNEXT").unwrap();
+    let bytes = easycon_ecs_run::compile_vmn("FOR $i = 1 TO 3\nWAIT $i\nNEXT").unwrap();
     for cut in [4usize, bytes.len() / 2, bytes.len() - 1] {
-        let img = work.join(format!("trunc{cut}.ecl"));
+        let img = work.join(format!("trunc{cut}.vmn"));
         std::fs::write(&img, &bytes[..cut]).unwrap();
-        let out = std::process::Command::new(&bin)
+        let out = std::process::Command::new(common::vmn_vm_bin())
+            .args(["run"])
             .arg(&img)
             .output()
-            .expect("run C VM");
+            .expect("run vmn-vm");
         assert!(
             !out.status.success(),
             "cut {cut}: truncated image must be rejected"
@@ -109,21 +128,19 @@ fn c_vm_rejects_truncated_image() {
 }
 
 #[test]
-fn c_vm_matches_pc_on_rand_wait() {
-    // RAND is not sequence-aligned (PC host randomness vs libc rand() on the C
-    // VM), so the differential checks structure: event count, the fixed WAIT
-    // events, and each draw's range. WAIT carries each draw as an event (PRINT
-    // is elided from MCU bytecode).
-    let work = std::env::temp_dir().join(format!("ecs-cvm-rand-{}", std::process::id()));
+fn vmn_cvm_matches_pc_on_rand_wait() {
+    // RAND is not sequence-aligned (PC host randomness vs CVM LCG), so the
+    // differential checks structure: event count, the fixed WAIT events, and
+    // each draw's range. WAIT carries each draw as an event.
+    let work = std::env::temp_dir().join(format!("vmn-cvm-rand-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
     let src = "WAIT 100\nFOR $i = 1 TO 12\n$r = RAND(100)\nWAIT $r\nNEXT\nWAIT(25)\n$s = RAND(7)\nWAIT $s\n$z = RAND(0)\nWAIT $z";
     let pc = easycon_ecs_run::run(src);
     assert_eq!(pc.error, None);
-    let c = common::run_c(&bin, &work, "rand", src);
+    let vmn = common::run_vmn(src, &work, "rand");
     let _ = std::fs::remove_dir_all(&work);
     // 1 + 12 + 1 + 1 + 1 = 16 events; the last is RAND(0) -> WAIT 0 on both.
-    for ev in [&pc.events, &c.events] {
+    for ev in [&pc.events, &vmn.events] {
         assert_eq!(ev.len(), 16);
         assert_eq!(ev[0], "WAIT 100");
         assert_eq!(ev[13], "WAIT 25");

@@ -15,10 +15,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{
-        Arc, Mutex,
-        atomic::Ordering,
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -36,9 +33,9 @@ use tokio_util::sync::CancellationToken;
 use easycon_device::{Delivery, Gamepad, Report, SessionInfo, WriteReceipt};
 use easycon_sense::{
     ir::{
-        Definition, Document, ExecutionLimits, Expr, Flow, FlowOutcome, Literal,
-        NamedExpr, Node, RunControl, RunStopReason, SourceKind, SourceRef, TraceEvent, TraceKind,
-        Type, ValidatedDocument, Value as IrValue,
+        Definition, Document, ExecutionLimits, Expr, Flow, FlowOutcome, Literal, NamedExpr, Node,
+        RunControl, RunStopReason, SourceKind, SourceRef, TraceEvent, TraceKind, Type,
+        ValidatedDocument, Value as IrValue,
     },
     primitives::{Capability, Kind, OutputType, PrimitiveId},
     project::{DocumentHost, HostReport, run_document_blocking},
@@ -48,7 +45,19 @@ use crate::flow::{FlowState, OCR_BACKENDS, get_int, get_str, invalid, parse_body
 
 /// Button vocabulary offered to flow authors (the `easycon_device::Button` set).
 const KEYS: [&str; 14] = [
-    "Y", "B", "A", "X", "L", "R", "ZL", "ZR", "Minus", "Plus", "LeftStick", "RightStick", "Home",
+    "Y",
+    "B",
+    "A",
+    "X",
+    "L",
+    "R",
+    "ZL",
+    "ZR",
+    "Minus",
+    "Plus",
+    "LeftStick",
+    "RightStick",
+    "Home",
     "Capture",
 ];
 
@@ -160,9 +169,9 @@ pub(crate) async fn nodes(State(state): State<FlowState>) -> Json<Value> {
 fn layer_of(capability: Option<Capability>, kind: Kind) -> &'static str {
     match capability {
         Some(Capability::Gamepad | Capability::TextInput) => "actuation",
-        Some(Capability::Video | Capability::Audio | Capability::TemplateMatcher | Capability::Ocr) => {
-            "sense"
-        }
+        Some(
+            Capability::Video | Capability::Audio | Capability::TemplateMatcher | Capability::Ocr,
+        ) => "sense",
         Some(Capability::Meta) => "flow",
         None => match kind {
             Kind::Meta => "flow",
@@ -593,7 +602,10 @@ pub(crate) async fn node_run(State(state): State<FlowState>, bytes: Bytes) -> Re
         return node_error(&format!("未知节点类型: {name}"), 0.0);
     };
     let contract = id.contract();
-    if matches!(contract.capability, Some(Capability::Gamepad | Capability::TextInput)) {
+    if matches!(
+        contract.capability,
+        Some(Capability::Gamepad | Capability::TextInput)
+    ) {
         return node_error(
             &format!("节点类型 {name} 属于 actuation 层（会驱动设备），不支持单节点试跑"),
             0.0,
@@ -709,7 +721,9 @@ fn find_in_node(node: &Node, node_id: &str) -> Option<(String, Value)> {
         Flow::Seq { steps } => steps.iter().find_map(&mut visit),
         Flow::Par { branches, .. } => branches.iter().find_map(&mut visit),
         Flow::Bind { next, .. } => visit(next),
-        Flow::Choose { then, else_, .. } => visit(then).or_else(|| else_.as_deref().and_then(visit)),
+        Flow::Choose { then, else_, .. } => {
+            visit(then).or_else(|| else_.as_deref().and_then(visit))
+        }
         Flow::Retry { body, .. } | Flow::Timeout { body, .. } | Flow::LoopUntil { body, .. } => {
             visit(body)
         }
@@ -894,7 +908,9 @@ fn ir_value_to_json(value: &IrValue) -> Value {
             "sequence": receipt.sequence,
             "delivery": format!("{:?}", receipt.delivery),
         }),
-        IrValue::ErrorRecord(error) => json!({"kind": format!("{:?}", error.kind), "message": error.message}),
+        IrValue::ErrorRecord(error) => {
+            json!({"kind": format!("{:?}", error.kind), "message": error.message})
+        }
         IrValue::Source(s) => json!({"kind": format!("{:?}", s.kind), "binding": s.binding}),
         IrValue::Symbol(s) => json!(format!("{s:?}")),
         IrValue::FlowRef(r) => json!(format!("{r:?}")),
@@ -964,7 +980,11 @@ impl Gamepad for MockPad {
     fn state(&self) -> Option<Report> {
         Some(self.state)
     }
-    fn apply_report(&mut self, report: Report, _token: &CancellationToken) -> easycon_device::Result<WriteReceipt> {
+    fn apply_report(
+        &mut self,
+        report: Report,
+        _token: &CancellationToken,
+    ) -> easycon_device::Result<WriteReceipt> {
         self.state = report;
         Ok(self.receipt())
     }
@@ -1025,7 +1045,11 @@ mod tests {
         let nodes = json["nodes"].as_array().unwrap();
         assert_eq!(nodes.len(), 18);
         assert!(nodes.iter().any(|n| n["type"] == "capture"));
-        assert!(nodes.iter().any(|n| n["type"] == "pad_press" && n["layer"] == "actuation"));
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["type"] == "pad_press" && n["layer"] == "actuation")
+        );
         assert_eq!(json["ocrBackends"], json!(["none", "tesseract", "ppocr"]));
         assert_eq!(json["keys"].as_array().unwrap().len(), 14);
     }
@@ -1046,7 +1070,12 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let json = json_of(response).await;
-        assert!(json["error"].as_str().unwrap().starts_with("图文件不存在: "));
+        assert!(
+            json["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("图文件不存在: ")
+        );
     }
 
     #[tokio::test]
@@ -1120,7 +1149,10 @@ mod tests {
     async fn sleep_trial_runs_to_completion() {
         // A pure-meta primitive needs no hardware; it must complete and report ok.
         let response = app()
-            .oneshot(post("/api/node/run", r#"{"type":"sleep","params":{"duration_ms":1}}"#))
+            .oneshot(post(
+                "/api/node/run",
+                r#"{"type":"sleep","params":{"duration_ms":1}}"#,
+            ))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -1167,7 +1199,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let run_id = json_of(response).await["runId"].as_str().unwrap().to_owned();
+        let run_id = json_of(response).await["runId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         assert!(run_id.starts_with("run-"));
 
         // Poll until the run finishes (post-hoc events appear at completion).
@@ -1187,7 +1222,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(final_status["status"], "completed", "status: {final_status}");
+        assert_eq!(
+            final_status["status"], "completed",
+            "status: {final_status}"
+        );
         assert!(final_status["steps"].as_u64().unwrap() >= 1);
     }
 }

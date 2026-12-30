@@ -1570,7 +1570,7 @@ PRINT $o0
 
 > 表体由同一测试从 `src/EasyCon.Script/Binding/BuiltinFunctions.cs` 的能力清单（`Manifest`）生成并校验：
 > `__` 前缀符号为宿主洞函数（lib-only 或内联打洞），备注「运行时值」为 ABI 运行时值而非脚本可调用函数。
-> 各函数语义见正文「第十部分：内置函数」等章节，路由语义见 docs/VM2.md §7。
+> 各函数语义见正文「第十部分：内置函数」等章节，路由语义见 `Binding/BuiltinFunctions.Manifest`。
 
 ### C. 类型对照表
 

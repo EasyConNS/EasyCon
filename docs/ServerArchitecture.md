@@ -62,7 +62,7 @@
 | `EasyCon.Protocol` | 无 | DTO、路由常量、错误码、`RawFrameCodec`（纯 wire 契约） |
 | `EasyCon.Client` | Schema、Protocol | `IServerClient` 及子客户端接口、连接状态机、快照缓存、SSE、`PadConnection`/`PadSessionHandle`、`IFrameStreamClient`/`FrameLease`、自动拉起与关闭；不含 Avalonia |
 | `EasyCon.Configuration` | Schema | 本地 JSON 配置存储（`ConfigManager`/`AppPaths`）：models/mcp/keymapping/UI 偏好；`Options`/`AlertConfig` 的序列化与读写原语供 server 复用，但所有权归 server |
-| `EasyCon.Script` | Schema | 脚本解析/编译/格式化/ECX 导出/需求分析（纳入原 `ScriptCompileProfiles`、`EcxExportService`、`ScriptHardwareRequirements`） |
+| `EasyCon.Script` | Schema | 脚本解析/编译/格式化/VMN1 与 10B ECX 导出/需求分析（纳入原 `ScriptCompileProfiles`、`ScriptHardwareRequirements`） |
 | `EasyCon.Lsp` | Script | 语言服务 |
 | `EasyCon.SDLInput` | Schema | SDL3 键盘/手柄绑定，仅依赖 Schema 端口与模型 |
 | `EasyCon.Device` | Schema | MCU 串口/TCP 实际设备协议与连接（`System.IO.Ports`） |

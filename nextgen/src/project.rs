@@ -371,9 +371,10 @@ async fn run_document(
     let mut resources = Resources::default();
     let execution = async {
         if host.opencv {
-            resources
-                .matchers
-                .insert("opencv".into(), NativeMatcher::open_opencv(None, control.token()).await?);
+            resources.matchers.insert(
+                "opencv".into(),
+                NativeMatcher::open_opencv(None, control.token()).await?,
+            );
         }
         for (name, config) in host.ocr {
             resources

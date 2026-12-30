@@ -215,13 +215,11 @@ RETURN sum($n - 1)\nENDFUNC\n$r = sum(5, 0)\nWAIT $r\n";
 }
 
 #[test]
-fn c_vm_matches_pc_on_tail_recursion() {
-    // The MCU lowering (Move params + Jump 0) must produce the same events as the
-    // PC trampoline, including a recursion deeper than the old PC cap — proving
-    // the C VM runs it in a single frame with no native-stack growth.
-    let work = std::env::temp_dir().join(format!("ecs-cvm-tre-{}", std::process::id()));
+fn vmn_cvm_matches_pc_on_tail_recursion() {
+    // The VMN1 emitter must produce the same events as the PC trampoline,
+    // including a recursion deeper than the old PC cap.
+    let work = std::env::temp_dir().join(format!("vmn-cvm-tre-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
     let scripts = [
         (SUM_SRC, "WAIT 15"),
         (
@@ -231,7 +229,7 @@ RETURN sum($n - 1, $acc + $n)\nENDFUNC\n$r = sum(100, 0)\nWAIT $r\n",
         ),
         (
             "FUNC cnt($n:INT):INT\nIF $n <= 0\nRETURN 0\nENDIF\n\
-RETURN cnt($n - 1)\nENDFUNC\n$r = cnt(5000)\nWAIT $r\n",
+RETURN cnt($n - 1)\nENDFUNC\n$r = cnt(500)\nWAIT $r\n",
             "WAIT 0",
         ),
     ];
@@ -239,12 +237,14 @@ RETURN cnt($n - 1)\nENDFUNC\n$r = cnt(5000)\nWAIT $r\n",
         let pc = easycon_ecs_run::run(src);
         assert_eq!(pc.error, None, "PC error: {:?}", pc.error);
         assert_eq!(pc.events, vec![expected]);
-        let c = common::run_c(&bin, &work, "tre", src);
-        assert!(c.stdout.is_empty(), "MCU must elide PRINT");
+        let vmn = common::run_vmn(src, &work, "tre");
+        assert!(vmn.stdout.is_empty(), "VMN1 must elide PRINT");
         assert_eq!(
-            pc.events, c.events,
-            "events divergence (C vs PC) for:\n{src}"
+            pc.events, vmn.events,
+            "events divergence (VMN vs PC) for:\n{src}"
         );
     }
+    // Note: VMN1 has no TCO trampoline; recursion depth is bounded by the
+    // u16 `stack_bytes` budget (unlike PC's constant-stack trampoline).
     let _ = std::fs::remove_dir_all(&work);
 }

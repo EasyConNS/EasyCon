@@ -2,8 +2,8 @@
 //! .NET semantics: `WAIT(ms)` emits a wait event (default 50); `RAND(max)` yields
 //! an integer in `[0, max)` (default max 100), `max==0` -> 0, `max<0` errors.
 //! `RAND` is not sequence-aligned across paths (the PC host uses real
-//! randomness, the C VM uses libc `rand()`); the differential checks structure
-//! and range, not exact draws.
+//! randomness, the VMN CVM uses a deterministic LCG); the differential checks
+//! structure and range, not exact draws.
 
 mod common;
 
@@ -74,20 +74,19 @@ fn wait_emits_event_and_default() {
 }
 
 #[test]
-fn rand_wait_pc_mcu_differential() {
-    let work = std::env::temp_dir().join(format!("ecs-randwait-{}", std::process::id()));
+fn rand_wait_pc_vmn_differential() {
+    let work = std::env::temp_dir().join(format!("vmn-randwait-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
-    // WAIT carries each draw as an event (PRINT is elided from MCU bytecode).
+    // WAIT carries each draw as an event (PRINT is elided from VMN1).
     let src =
         "WAIT 100\nFOR $i = 1 TO 8\n$r = RAND(100)\nWAIT $r\nNEXT\nWAIT(25)\n$s = RAND(7)\nWAIT $s";
     let pc = run(src);
-    let c = common::run_c(&bin, &work, "randwait", src);
+    let vmn = common::run_vmn(src, &work, "randwait");
     assert_eq!(pc.error, None);
     // RAND is no longer sequence-aligned: compare structure (event count, the
     // fixed WAIT events, each draw's range) rather than exact draw values.
     // 1 (WAIT 100) + 8 draws + 1 (WAIT 25) + 1 (RAND 7 draw) = 11 events.
-    for ev in [&pc.events, &c.events] {
+    for ev in [&pc.events, &vmn.events] {
         assert_eq!(ev.len(), 11);
         assert_eq!(ev[0], "WAIT 100");
         assert_eq!(ev[9], "WAIT 25");
@@ -98,8 +97,8 @@ fn rand_wait_pc_mcu_differential() {
         let n = wait_ms(&ev[10]);
         assert!((0..7).contains(&n), "RAND(7) draw out of range: {n}");
     }
-    // The MCU path must surface the same negative-argument rejection.
-    common::run_c_expect_failure(&bin, &work, "randneg", "$r = RAND(-1)");
+    // The VMN1 gate rejects a negative upper bound at compile time.
+    assert!(easycon_ecs_run::compile_vmn("$r = RAND(-1)").is_err());
     assert!(run("$r = RAND(-1)").error.is_some());
     let _ = std::fs::remove_dir_all(&work);
 }

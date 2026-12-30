@@ -3,6 +3,7 @@ using EasyCon.Core.Hosting;
 using EasyCon.Script;
 using EasyCon.Script.Binding;
 using EasyCon.Script.Bytecode;
+using EasyCon.Script.Bytecode.Vmn;
 using EasyCon.Script.Modules;
 using EasyCon.Script.Syntax;
 using EasyCon.Script.Text;
@@ -10,10 +11,10 @@ using System.Collections.Immutable;
 
 namespace EasyCon.Core.Script;
 
-/// <summary>统一的 ECX 分发导出结果；CLI 和 GUI 使用同一编译/容器化路径。</summary>
-public sealed class EcxExportResult
+/// <summary>VMN1 镜像导出结果；CLI 使用同一编译/导出路径。</summary>
+public sealed class VmnExportResult
 {
-    internal EcxExportResult(CompileResult compilation, byte[]? bytes, IReadOnlyList<Diagnostic> diagnostics)
+    internal VmnExportResult(CompileResult compilation, byte[]? bytes, IReadOnlyList<Diagnostic> diagnostics)
     {
         Compilation = compilation;
         Bytes = bytes;
@@ -27,15 +28,14 @@ public sealed class EcxExportResult
 }
 
 /// <summary>
-/// 检查链接计划的离线能力需求，再生成单片机可加载的 ECX 容器。
+/// 检查链接计划的离线能力需求，再由主脚本语法树编码为 VMN1 镜像（与 Rust compile_vmn 逐字节一致）。
 /// </summary>
-public static class EcxExportService
+public static class VmnExportService
 {
-    public static EcxExportResult Export(
+    public static VmnExportResult Export(
         string source,
         string? sourcePath,
         IEnumerable<string>? externalLabels = null,
-        bool stripDebug = true,
         Func<string, string?>? labelFormatCheck = null)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -44,26 +44,28 @@ public static class EcxExportService
         CompileResult compilation = string.IsNullOrWhiteSpace(sourcePath)
             ? Compilation.CompileSource(source, options)
             : Compilation.CompileSource(source, Path.GetFullPath(sourcePath), options);
-        return Export(compilation, stripDebug);
+        return Export(compilation);
     }
 
-    public static EcxExportResult Export(CompileResult compilation, bool stripDebug = true)
+    public static VmnExportResult Export(CompileResult compilation)
     {
         List<Diagnostic> diagnostics = compilation.Diagnostics.DistinctStable().ToList();
         if (compilation.Image is not { } image || diagnostics.HasErrors())
-            return new EcxExportResult(compilation, null, diagnostics);
+            return new VmnExportResult(compilation, null, diagnostics);
 
         Diagnostic? offline = OfflineDiagnostic(compilation, image);
         if (offline is not null)
         {
             diagnostics.Add(offline);
-            return new EcxExportResult(compilation, null, diagnostics);
+            return new VmnExportResult(compilation, null, diagnostics);
         }
 
         try
         {
-            byte[] bytes = EcsContainer.WriteImage(image, stripDebug: stripDebug);
-            return new EcxExportResult(compilation, bytes, diagnostics);
+            byte[] bytes = compilation.MainTree is { } tree
+                ? Vmn1AstEmitter.Emit(tree)
+                : throw new InvalidOperationException("缺少主脚本语法树");
+            return new VmnExportResult(compilation, bytes, diagnostics);
         }
         catch (BytecodeException ex)
         {
@@ -75,14 +77,14 @@ public static class EcxExportService
                     : $"模块 '{function.Module}' 的函数 '{function.Name}'：{error.Message}";
                 TextLocation location = (error.StructName is { } name ? LocateStruct(compilation, name) : null)
                     ?? LocationFor(compilation, function, error.Instruction);
-                diagnostics.Add(Diagnostic.Error(location, message, DiagnosticCodes.ContainerImage));
+                diagnostics.Add(Diagnostic.Error(location, message, DiagnosticCodes.VmnImage));
             }
         }
         catch (Exception ex)
         {
-            diagnostics.Add(Diagnostic.Error(LocationFor(compilation, null, -1), ex.Message, DiagnosticCodes.ContainerImage));
+            diagnostics.Add(Diagnostic.Error(LocationFor(compilation, null, -1), ex.Message, DiagnosticCodes.VmnImage));
         }
-        return new EcxExportResult(compilation, null, diagnostics.DistinctStable().ToList());
+        return new VmnExportResult(compilation, null, diagnostics.DistinctStable().ToList());
     }
 
     static TextLocation? LocateStruct(CompileResult compilation, string name)
@@ -128,7 +130,7 @@ public static class EcxExportService
         (TextLocation location, EcsFunction function, _) = dependencies[0];
         string names = string.Join("、", dependencies.Select(d => d.Name).Distinct(StringComparer.Ordinal));
         Diagnostic diagnostic = Diagnostic.Error(location,
-            $"脚本依赖 PC 宿主能力（{names}），无法生成单片机离线字节码。首处依赖位于模块 '{function.Module}' 的函数 '{function.Name}'",
+            $"脚本依赖 PC 宿主能力（{names}），无法生成 VMN1 离线镜像。首处依赖位于模块 '{function.Module}' 的函数 '{function.Name}'",
             DiagnosticCodes.OfflineCapability);
         return diagnostic.WithNotes([.. dependencies.Where(d => d.Location != location).GroupBy(d => d.Location)
             .Select(group => new DiagnosticNote(group.Key, string.Join("；", group.Select(d =>

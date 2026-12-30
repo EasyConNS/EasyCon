@@ -1,14 +1,14 @@
 namespace EasyCon2.Avalonia.Services;
 
-/// <summary>MCU 导出字节码格式：原始 10B 定长 ECX 指令流，或 ECX1 容器（VM2 寄存器计划）。</summary>
+/// <summary>MCU 导出字节码格式：原始 10B 定长 ECX 指令流，或 VMN1 镜像。</summary>
 public enum EcxFormat
 {
     Ecx10B,
-    Ecx1,
+    Vmn1,
 }
 
 /// <summary>双格式导出可行性探测结果（不可生成者置灰，Reason 为首条错误）。</summary>
-public sealed record ExportFormatProbe(bool Can10B, string? Reason10B, bool CanEcx1, string? ReasonEcx1);
+public sealed record ExportFormatProbe(bool Can10B, string? Reason10B, bool CanVmn1, string? ReasonVmn1);
 
 /// <summary>UI 本地脚本编译器端口：编译、格式化、ECX 烧录字节导出与运行需求分析。</summary>
 public interface IScriptCompilerService

@@ -86,7 +86,20 @@ public sealed class CaptureSession : IDisposable
         {
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, ex.Message);
         }
-        if (!_frames.Connect(matches[0], normalization))
+        bool connected;
+        try
+        {
+            connected = _frames.Connect(matches[0], normalization);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // 权限被拒/等待授权超时属于可预期的用户侧失败：写入日志与快照，映射为 422 而非 500。
+            _lastError = ex.Message;
+            _log.AddLog($"视频源连接失败: {ex.Message}");
+            Changed?.Invoke();
+            throw new ApiException(422, ApiErrorCodes.NotConnected, ex.Message);
+        }
+        if (!connected)
         {
             string detail = _frames.LastError ?? "视频源连接失败";
             _lastError = detail;

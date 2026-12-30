@@ -45,21 +45,21 @@
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="CardEcx1"
+                    <Border x:Name="CardVmn1"
                             Grid.Column="1"
                             Padding="14"
                             BorderThickness="2"
                             CornerRadius="{DynamicResource WorkbenchControlRadius}"
                             Background="{DynamicResource WorkbenchInputBrush}"
                             Cursor="Hand"
-                            PointerPressed="OnCardEcx1Pressed">
+                            PointerPressed="OnCardVmn1Pressed">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="ECX1" FontSize="15" FontWeight="SemiBold"
+                            <TextBlock Text="VMN1" FontSize="15" FontWeight="SemiBold"
                                        Foreground="{DynamicResource WorkbenchTextBrush}"/>
-                            <TextBlock Text="寄存器计划容器(开发中)" FontSize="12" TextWrapping="Wrap"
+                            <TextBlock Text="RISC-V 离线字节码镜像" FontSize="12" TextWrapping="Wrap"
                                        Foreground="{DynamicResource WorkbenchMutedTextBrush}"/>
-                            <TextBlock Text="{Binding ReasonEcx1}" FontSize="12" TextWrapping="Wrap"
-                                       IsVisible="{Binding !CanEcx1}"
+                            <TextBlock Text="{Binding ReasonVmn1}" FontSize="12" TextWrapping="Wrap"
+                                       IsVisible="{Binding !CanVmn1}"
                                        Foreground="{DynamicResource WorkbenchDangerBrush}"/>
                         </StackPanel>
                     </Border>

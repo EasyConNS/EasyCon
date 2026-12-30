@@ -1,6 +1,8 @@
-//! End-to-end `ezcon compile` tests (design §3.6): ECL2 export, default output
-//! path, error literals and exit codes, structured JSON diagnostics.
+//! End-to-end tests for `ezcon compile` (VMN1 byte output) and cross-side parity
+//! with the .NET CLI on decompiled `.scs` scripts when `psc_decompiler` is present.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn ezcon(args: &[&str]) -> Output {
@@ -10,100 +12,156 @@ fn ezcon(args: &[&str]) -> Output {
         .expect("spawn ezcon")
 }
 
-fn stdout(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stdout).into_owned()
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "ezcon-compile-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
 }
 
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-fn temp_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("ezcon_compile_{tag}_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
-}
-
-#[test]
-fn missing_file_fails_with_literal() {
-    let o = ezcon(&["compile", "/nonexistent/ezcon_missing.ecs"]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("脚本文件不存在"));
-}
-
-#[test]
-fn exports_ecl2_and_reports_success() {
-    let dir = temp_dir("ok");
-    let script = dir.join("main.ecs");
-    std::fs::write(&script, "A 50\nWAIT 100\nB 30\n").unwrap();
-    let out = dir.join("main.ecx");
-    let o = ezcon(&["compile", script.to_str().unwrap(), "-o", out.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(0), "stderr: {}", stderr(&o));
-    let text = stdout(&o);
-    assert!(text.contains(&format!("已生成 {}", out.display())));
-    assert!(text.contains("函数"));
-    assert!(text.contains(&format!("执行: ecs-vm run {}", out.display())));
-    let bytes = std::fs::read(&out).unwrap();
-    assert_eq!(&bytes[..4], b"ECL2", "product must be the ECL2 wire");
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
-fn default_output_is_same_name_ecx() {
-    let dir = temp_dir("default");
-    let script = dir.join("prog.ecs");
-    std::fs::write(&script, "A 50\n").unwrap();
-    let o = ezcon(&["compile", script.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(0));
-    let expected = dir.join("prog.ecx");
-    assert!(expected.is_file(), "default .ecx must sit beside the script");
-    assert!(stdout(&o).contains(&format!("已生成 {}", expected.display())));
-}
+fn compile_writes_vmn_matching_library_and_default_extension() {
+    let dir = TempDir::new("lib");
+    let src_path = dir.0.join("demo.ecs");
+    let src = "FOR 2\n    A 50\nNEXT\nWAIT 100\nRETURN 0\n";
+    fs::write(&src_path, src).unwrap();
 
-#[test]
-fn parse_error_text_mode_reports_failure() {
-    let dir = temp_dir("texterr");
-    let script = dir.join("bad.ecs");
-    std::fs::write(&script, "FOR\n").unwrap();
-    let o = ezcon(&["compile", script.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("错误:"));
-}
+    let out = ezcon(&["compile", src_path.to_str().unwrap()]);
+    assert!(out.status.success(), "compile failed: {:?}", out);
+    let default_vmn = dir.0.join("demo.vmn");
+    assert!(default_vmn.exists(), "default .vmn not created");
+    let bytes = fs::read(&default_vmn).unwrap();
+    assert_eq!(bytes, easycon_ecs_run::compile_vmn(src).unwrap());
+    assert_eq!(&bytes[0..2], &(bytes.len() as u16 - 8).to_le_bytes());
 
-#[test]
-fn parse_error_json_mode_is_structured() {
-    let dir = temp_dir("jsonerr");
-    let script = dir.join("bad.ecs");
-    std::fs::write(&script, "FOR\n").unwrap();
-    let o = ezcon(&[
+    let custom = dir.0.join("custom.bin");
+    let out2 = ezcon(&[
         "compile",
-        script.to_str().unwrap(),
-        "--diagnostic-format",
-        "json",
+        src_path.to_str().unwrap(),
+        "-o",
+        custom.to_str().unwrap(),
     ]);
-    assert_eq!(o.status.code(), Some(1));
-    // The startup banner precedes the JSON on stdout (matches .NET, where
-    // `compile` is not banner-suppressed); parse from the first array bracket.
-    let text = stdout(&o);
-    let json_start = text.find('[').expect("JSON array present");
-    let value: serde_json::Value =
-        serde_json::from_str(&text[json_start..]).expect("valid JSON array");
-    let arr = value.as_array().expect("array");
-    assert!(!arr.is_empty());
-    let first = &arr[0];
-    assert_eq!(first["severity"], "error");
-    assert!(first["message"].as_str().unwrap().len() > 0);
-    assert!(first.get("line").is_some());
-    assert!(first.get("character").is_some());
-    assert!(first.get("fileName").is_some());
+    assert!(out2.status.success());
+    assert_eq!(fs::read(&custom).unwrap(), bytes);
 }
 
 #[test]
-fn desktop_dependency_is_gated_out() {
-    let dir = temp_dir("gate");
-    let script = dir.join("gate.ecs");
-    // FRAME() is PC-only; the MCU export gate must reject it.
-    std::fs::write(&script, "$x = FRAME()\n").unwrap();
-    let o = ezcon(&["compile", script.to_str().unwrap()]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("MCU-incompatible"));
+fn compile_rejects_unsupported_script_without_output_and_bad_path() {
+    let dir = TempDir::new("err");
+    let bad_path = dir.0.join("bad.ecs");
+    fs::write(&bad_path, "RETURN \"hello\"\n").unwrap();
+
+    let out = ezcon(&["compile", bad_path.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!dir.0.join("bad.vmn").exists());
+
+    let missing = dir.0.join("missing.ecs");
+    let out2 = ezcon(&["compile", missing.to_str().unwrap()]);
+    assert_eq!(out2.status.code(), Some(1));
+}
+
+fn run_cmd(program: &str, args: &[&str]) -> std::io::Result<Output> {
+    Command::new(program).args(args).output()
+}
+
+#[test]
+fn cross_cli_matches_dotnet_ezcon_on_decompiled_scs() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let psc_dir = repo_root.parent().map(|p| p.join("psc_decompiler"));
+    let Some(psc_dir) = psc_dir.filter(|p| p.is_dir()) else {
+        eprintln!("skip: sibling psc_decompiler directory not present");
+        return;
+    };
+    let decomp = ["target/release/psc_decomp", "target/debug/psc_decomp"]
+        .iter()
+        .map(|rel| psc_dir.join(rel))
+        .find(|p| p.is_file())
+        .expect("psc_decomp binary built");
+
+    // Locate or build the .NET CLI.
+    let mut net_dll = ["Debug", "Release"]
+        .iter()
+        .map(|cfg| {
+            repo_root.join(format!(
+                "src/EasyCon2.CLI/bin/{cfg}/net10.0/EasyCon2.CLI.dll"
+            ))
+        })
+        .find(|p| p.is_file());
+    if net_dll.is_none() {
+        let proj = repo_root.join("src/EasyCon2.CLI/EasyCon2.CLI.csproj");
+        let _ = run_cmd("dotnet", &["build", proj.to_str().unwrap(), "--nologo", "-v", "q"]);
+        net_dll = Some(repo_root.join("src/EasyCon2.CLI/bin/Debug/net10.0/EasyCon2.CLI.dll"));
+    }
+    let net_dll = net_dll.unwrap();
+    assert!(net_dll.is_file(), ".NET CLI dll missing: {}", net_dll.display());
+
+    let dir = TempDir::new("parity");
+    for fixture in ["人森自动喂饭.scs", "火叶邮件复制.scs"] {
+        let scs = psc_dir.join("tests/fixtures").join(fixture);
+        assert!(scs.is_file(), "missing fixture {}", scs.display());
+        let ecs = dir.0.join(format!("{fixture}.ecs"));
+        let dec = run_cmd(
+            decomp.to_str().unwrap(),
+            &[scs.to_str().unwrap(), "-o", ecs.to_str().unwrap()],
+        )
+        .expect("run psc_decomp");
+        assert!(dec.status.success(), "decomp failed: {dec:?}");
+
+        let net_vmn = dir.0.join(format!("net_{fixture}.vmn"));
+        let rust_vmn = dir.0.join(format!("rust_{fixture}.vmn"));
+
+        let net = run_cmd(
+            "dotnet",
+            &[
+                "exec",
+                net_dll.to_str().unwrap(),
+                "compile",
+                ecs.to_str().unwrap(),
+                "-o",
+                net_vmn.to_str().unwrap(),
+            ],
+        )
+        .expect("run .NET CLI");
+        assert!(net.status.success(), ".NET compile failed: {net:?}");
+
+        let rust = run_cmd(
+            env!("CARGO_BIN_EXE_ezcon"),
+            &[
+                "compile",
+                ecs.to_str().unwrap(),
+                "-o",
+                rust_vmn.to_str().unwrap(),
+            ],
+        )
+        .expect("run Rust CLI");
+        assert!(rust.status.success(), "Rust compile failed: {rust:?}");
+
+        assert_eq!(
+            fs::read(&net_vmn).unwrap(),
+            fs::read(&rust_vmn).unwrap(),
+            "byte mismatch for {fixture}"
+        );
+    }
 }

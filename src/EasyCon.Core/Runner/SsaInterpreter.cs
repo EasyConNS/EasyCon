@@ -22,7 +22,7 @@ internal struct EvalFrame
 
 /// <summary>
 /// 抽象级脚本虚拟机执行器（PC 侧）：直接消费 SSA IR（<see cref="SsaProgram"/>），
-/// 不经寄存器 lowering / ECX1。遍历基本块 + Phi，类型特化操作码在统一 TaggedValue 缓存上求值；
+/// 不经寄存器 lowering。遍历基本块 + Phi，类型特化操作码在统一 TaggedValue 缓存上求值；
 /// 函数调用走 .NET 调用栈（递归缓存隔离），内建/宿主能力经 <see cref="ICallable"/> + <see cref="CapabilitySet"/>。
 /// 语义与寄存器解释器 <c>EcxInterpreter</c> 逐项对齐（对拍测试锁定）。
 ///

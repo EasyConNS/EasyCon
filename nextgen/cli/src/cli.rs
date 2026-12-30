@@ -30,14 +30,10 @@ pub enum Command {
     Video(VideoArgs),
     /// 格式化 ECS 脚本
     Format(FormatArgs),
-    /// 编译 ECS 脚本为 MCU 字节码
+    /// 编译 ECS 脚本为 VMN1 字节码
     Compile(CompileArgs),
-    /// ECS 语言服务（LSP）
-    Lsp(LspArgs),
     /// AI 代理（延后里程碑）
     Agent(AgentArgs),
-    /// 运行 IR 工作流
-    Flow(FlowArgs),
     /// 旧 IL 标签资源工具（原生盘点/校验）
     Labels(LabelsArgs),
     /// 启动 HTTP 服务
@@ -97,31 +93,17 @@ pub struct FormatArgs {
     pub out: Option<String>,
 }
 
-/// `compile` — design §3.6.
+/// `compile` — ECS → VMN1 字节码导出（对齐 .NET `ezcon compile`）。
 #[derive(Args)]
 pub struct CompileArgs {
     /// 脚本文件路径
     pub file: String,
-    /// 输出 .ecx 路径
-    #[arg(short = 'o', long)]
+    /// 输出路径（缺省 = 脚本同名 .vmn）
+    #[arg(short = 'o', long = "out")]
     pub out: Option<String>,
-    /// 保留调试符号
-    #[arg(long = "no-strip")]
-    pub no_strip: bool,
     /// 诊断输出格式：text（缺省）| json
-    #[arg(long = "diagnostic-format", default_value = "text")]
-    pub diagnostic_format: String,
-}
-
-/// `lsp` — design §3.7 (deferred).
-#[derive(Args)]
-pub struct LspArgs {
-    /// 通过 stdio 通信
-    #[arg(long)]
-    pub stdio: bool,
-    /// 通过 TCP 通信（端口）
-    #[arg(long)]
-    pub tcp: Option<u16>,
+    #[arg(long = "diagnostic-format")]
+    pub diagnostic_format: Option<String>,
 }
 
 /// `agent` — deferred (design decision E).
@@ -129,28 +111,6 @@ pub struct LspArgs {
 pub struct AgentArgs {
     /// 提示词
     pub prompt: Option<String>,
-}
-
-/// `flow` — design §3.9 (IR workflow, decision A2).
-#[derive(Args)]
-pub struct FlowArgs {
-    /// IR 工作流文件（*.ir.json）
-    pub file: String,
-    /// 串口（mock = 虚拟手柄）
-    #[arg(short = 'p', long, default_value = "mock")]
-    pub port: String,
-    /// 手柄设备索引
-    #[arg(short = 'v', long, default_value_t = -1)]
-    pub device: i32,
-    /// 采集设备类型
-    #[arg(long = "videotype", default_value = "ANY")]
-    pub videotype: String,
-    /// 最大步数（0 = 不限）
-    #[arg(long = "max-steps", default_value_t = 0)]
-    pub max_steps: u64,
-    /// 超时秒数（0 = 不限）
-    #[arg(long = "timeout-sec", default_value_t = 0)]
-    pub timeout_sec: u64,
 }
 
 /// `labels` — design §3.5 (native inventory/validation, decision D + labels).

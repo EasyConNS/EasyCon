@@ -342,7 +342,12 @@ fn encode_latest(
         return; // encoder skipped this frame
     }
     if let Some(writer) = rtc.writer(mid) {
-        let _ = writer.write(pt, Instant::now(), MediaTime::from_90khz(st.rtp_ticks), annexb);
+        let _ = writer.write(
+            pt,
+            Instant::now(),
+            MediaTime::from_90khz(st.rtp_ticks),
+            annexb,
+        );
     }
 }
 
@@ -355,7 +360,10 @@ pub(crate) async fn player() -> Html<&'static str> {
 /// `GET /api/webrtc/player.js` — same-origin script (CSP `default-src 'self'`).
 pub(crate) async fn player_js() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "application/javascript; charset=utf-8")],
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
         PLAYER_JS,
     )
 }
@@ -454,11 +462,23 @@ a=recvonly\r\n";
     async fn negotiate_answers_h264_offer_with_ice_lite() {
         let hardware = crate::hardware::Hardware::new();
         let answer = negotiate(&hardware, OFFER).await.expect("accept_offer");
-        assert!(answer.contains("a=ice-lite"), "answer must be ice-lite:\n{answer}");
-        assert!(answer.contains("H264/90000"), "answer must keep H264:\n{answer}");
-        assert!(answer.contains("a=setup:passive"), "ice-lite answerer is DTLS passive:\n{answer}");
+        assert!(
+            answer.contains("a=ice-lite"),
+            "answer must be ice-lite:\n{answer}"
+        );
+        assert!(
+            answer.contains("H264/90000"),
+            "answer must keep H264:\n{answer}"
+        );
+        assert!(
+            answer.contains("a=setup:passive"),
+            "ice-lite answerer is DTLS passive:\n{answer}"
+        );
         // A host candidate for the loopback UDP socket lands in the answer.
-        assert!(answer.contains("a=candidate:"), "answer must carry a host candidate:\n{answer}");
+        assert!(
+            answer.contains("a=candidate:"),
+            "answer must carry a host candidate:\n{answer}"
+        );
     }
 
     #[tokio::test]

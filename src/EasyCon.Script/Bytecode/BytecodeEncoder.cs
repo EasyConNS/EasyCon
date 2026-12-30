@@ -148,7 +148,7 @@ public sealed class ModuleEncodeContext
 }
 
 /// <summary>
-/// SSA → VM2 字节码编码器（docs/VM2.md §5）。
+/// SSA → ECS 编译器中间指令编码器。
 /// </summary>
 public static partial class BytecodeEncoder
 {
@@ -166,7 +166,7 @@ public static partial class BytecodeEncoder
         readonly FunctionSymbol _symbol;
         readonly int _fid;
         readonly ModuleEncodeContext _ctx;
-        /// <summary>唯一指令流（解码形态；线格式只是序列化投影——docs/VM2.md §3.1）。</summary>
+        /// <summary>唯一指令流（解码形态）。</summary>
         readonly List<EcsInstruction> _code = new();
         readonly Dictionary<SsaValue, int> _slots = new();
         /// <summary>存活局部槽位重编号（旧帧槽 → 压缩槽；AssignSlots 步骤 0 构建，SymSlot 消费）。</summary>
@@ -261,7 +261,7 @@ public static partial class BytecodeEncoder
         void Emit(in EcsInstruction ins) => _code.Add(ins);
 
         // 格式感知发射：仍以 EcsFormat 表自检「操作码与发射形态匹配」（漏登 fail-fast 原样保留），
-        // 只是写出的目标从打包字变成解码形态结构体（docs/VM2.md §3.1）。
+        // 写出的目标是解码形态结构体。
         void EmitIabc(EcsOpcode op, int a, int b, int c)
         {
             if (EcsFormat.Get(op) != EcsInsFormat.Iabc)
@@ -288,7 +288,7 @@ public static partial class BytecodeEncoder
             Emit(new EcsInstruction(op, a, sbx));
         }
 
-        // EXT 数据字是指令的一部分（解码形态字段），不再是独立后随字；发射即登记（HasExt 由 EcsFormat 表驱动）。
+        // 扩展数据字是指令内字段；发射即登记（HasExt 由 EcsFormat 表驱动）。
         void EmitExt(EcsOpcode op, int a, int b, int c, uint ext)
         {
             if (EcsFormat.ExtWords(op) != 1)
@@ -363,7 +363,7 @@ public static partial class BytecodeEncoder
         void EmitJump(EcsOpcode op, int cond, int kind, object target)
         {
             _fixups.Add(new Fixup(_code.Count, kind, target));
-            // 偏移占位 0，Patch 统一回填（内存单位 = 相对指令下标；字节换算在 InstructionCodec.Project）
+            // 偏移占位 0，Patch 统一回填（相对指令下标单位）
             Emit(new EcsInstruction(op, cond, 0, 0, 0, 0));
         }
 
@@ -630,7 +630,7 @@ public static partial class BytecodeEncoder
             EmitParallelCopy(moves);
         }
 
-        /// <summary>并行副本（Sessa 算法；交换环经 scratch 槽打破，docs/VM2.md §5.3）。</summary>
+        /// <summary>并行副本（Sessa 算法；交换环经 scratch 槽打破）。</summary>
         void EmitParallelCopy(List<(int Dst, int Src)> moves)
         {
             var pending = new List<(int Dst, int Src)>();

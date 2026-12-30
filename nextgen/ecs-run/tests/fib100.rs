@@ -4,9 +4,9 @@
 //! F(100) = 354224848179261915075 ≈ 3.54e20, far beyond ECS `INT` (i32, which
 //! wraps past F(46)), so the accumulators are `DOUBLE`. The self tail call
 //! `RETURN fib($n-1, $b, $a+$b)` is eliminated by TRE into `Move…; Jump 0`, so
-//! the 100-deep recursion runs in a single frame on both the PC trampoline and
-//! the C VM. `PRINT` is PC-only (elided in MCU bytecode), so the C VM run is
-//! asserted to execute cleanly rather than to echo the value.
+//! the 100-deep recursion runs in a single frame on the PC trampoline.
+//! ECL2 TRE/wire lowering is retained for comparison tests only; VMN1 strictly
+//! rejects the DOUBLE-valued script.
 
 mod common;
 
@@ -71,21 +71,15 @@ fn compiles_to_mcu_with_tail_call_eliminated() {
 }
 
 #[test]
-fn runs_cleanly_on_the_c_vm() {
-    let work = std::env::temp_dir().join("easycon_fib100");
-    std::fs::create_dir_all(&work).unwrap();
-    let bin = common::build_c_vm(&work);
-    let bytes = easycon_ecs_run::compile_mcu_bytes(&source()).expect("compile bytes");
-    let parsed = common::run_c_bytes(&bin, &work, "fib100", &bytes);
-    // PRINT is elided on MCU: no stdout, no events, clean exit (asserted by helper).
+fn vmn1_gate_rejects_double_accumulators() {
+    let errs = easycon_ecs_run::compile_vmn(&source()).expect_err("DOUBLE is outside VMN1 subset");
+    let text = errs
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
     assert!(
-        parsed.stdout.is_empty(),
-        "MCU elides PRINT: {:?}",
-        parsed.stdout
-    );
-    assert!(
-        parsed.events.is_empty(),
-        "no pad/wait events: {:?}",
-        parsed.events
+        text.contains("VMN1") || text.contains("DOUBLE"),
+        "unexpected gate error: {text}"
     );
 }

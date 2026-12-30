@@ -534,11 +534,11 @@ rootCommand.Subcommands.Add(modulesCommand);
 compileCommand.Arguments.Add(scriptOption);
 var outOption = new Option<string>("--out", "-o")
 {
-    Description = "输出 .ecx 路径（内容为 ECX 字节流；缺省 = 脚本同名 .ecx）",
+    Description = "输出 .vmn 路径（内容为 VMN1 字节码；缺省 = 脚本同名 .vmn）",
 };
 var stripOption = new Option<bool>("--no-strip")
 {
-    Description = "兼容保留参数（ECX 为纯指令流，无调试段）",
+    Description = "兼容保留参数（VMN1 为纯字节码镜像）",
 };
 var diagFormatOption = new Option<string>("--diagnostic-format")
 {
@@ -551,7 +551,7 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
 {
     string file = parseResult.GetValue(scriptOption)!;
     bool strip = !parseResult.GetValue(stripOption);
-    string outPath = parseResult.GetValue(outOption) ?? Path.ChangeExtension(file, ".ecx");
+    string outPath = parseResult.GetValue(outOption) ?? Path.ChangeExtension(file, ".vmn");
     bool jsonDiag = parseResult.GetValue(diagFormatOption) == "json";
 
     var (label, _, _) = ECCore.LoadImgLabels(
@@ -561,7 +561,7 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
     _ = strip;
     LabelDiscovery formatDiscovery = LegacyLabelCatalog.FromParents(
         Path.GetDirectoryName(Path.GetFullPath(file)) ?? "", AppDomain.CurrentDomain.BaseDirectory);
-    EcxBytecodeExportResult export = EcxBytecodeExportService.Export(
+    VmnExportResult export = VmnExportService.Export(
         source, file, label.Select(il => il.name), labelFormatCheck: MaaLabelConverter.FormatChecker(formatDiscovery));
     if (jsonDiag)
     {
@@ -588,8 +588,7 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
     if (!jsonDiag)
     {
         int byteCount = export.Bytes!.Length;
-        Console.WriteLine($"已生成 {outPath}（{byteCount} B，{byteCount / 10} 条 ECX 指令，ECX 格式原始指令流）");
-        Console.WriteLine("该文件后缀为 .ecx、内容为 ECX 10 字节大端指令，可直接烧录到 ECX 虚拟机。");
+        Console.WriteLine($"已生成 {outPath}（{byteCount} B，VMN1 字节码）");
     }
     return 0;
 });

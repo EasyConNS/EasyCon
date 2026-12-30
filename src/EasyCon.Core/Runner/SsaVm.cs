@@ -9,7 +9,7 @@ namespace EasyCon.Core.Runner;
 
 /// <summary>
 /// 抽象级执行入口（PC 侧）：把链接序模块产物（<see cref="CompileResult.Artifacts"/>，需 KeepSsa）
-/// 装配为整程序 SSA，交 <see cref="SsaInterpreter"/> 直接解释——不经寄存器 lowering / ECX1。
+/// 装配为整程序 SSA，交 <see cref="SsaInterpreter"/> 直接解释——不经寄存器 lowering。
 /// 入口装配对齐链接器：依赖模块 &lt;init&gt; 按编译序前插，再执行 main（ModuleSystem.md §5.4-4）。
 /// </summary>
 public static class SsaVm

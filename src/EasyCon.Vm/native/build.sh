@@ -1,6 +1,7 @@
 #!/bin/sh
-# ecs-vm 构建脚本（无 cc 时 CI 跳过）
+# VMN1 CVM local build (C99, MCU-port target; docs/VMNext.md).
 set -e
 cd "$(dirname "$0")"
-cc -O2 -std=c99 -Wall -Wextra -o ecs-vm ecs_vm.c ecs_main.c -lm
-echo "built: $(pwd)/ecs-vm"
+CC="${ECSVM_CC:-${CC:-cc}}"
+"$CC" -O2 -std=c99 -Wall -Wextra -Werror -o vmn-vm vmn_vm.c vmn_main.c
+echo "built: $(pwd)/vmn-vm"

@@ -1008,14 +1008,7 @@ impl Parser<'_> {
                         comment: None,
                     }
                 } else {
-                    let duration = self.match_any(
-                        &[TokenKind::Int, TokenKind::Const, TokenKind::Var],
-                        "duration",
-                    );
-                    let duration = match duration {
-                        Some(token) => self.expr_from_token(token),
-                        None => Expr::error(self.eof_span()),
-                    };
+                    let duration = self.parse_expression(0);
                     self.match_eof();
                     Stmt {
                         kind: StmtKind::Wait(duration),
@@ -1129,11 +1122,11 @@ impl Parser<'_> {
     }
 
     fn parse_bare_wait(&mut self) -> Stmt {
-        let token = self.advance().expect("integer");
-        let value = self.int_literal(&token);
+        let span = self.current_span();
+        let duration = self.parse_expression(0);
         Stmt {
-            kind: StmtKind::Wait(value),
-            span: token.span,
+            kind: StmtKind::Wait(duration),
+            span,
             comment: None,
         }
     }
@@ -1572,11 +1565,6 @@ impl Parser<'_> {
             Literal::Float(token.text.parse::<f64>().unwrap_or_default())
         };
         Expr::new(ExprKind::Literal(value), token.span)
-    }
-
-    fn int_literal(&mut self, token: &Token) -> Expr {
-        let value = token.text.parse::<i32>().unwrap_or_default();
-        Expr::new(ExprKind::Literal(Literal::Int(value)), token.span)
     }
 
     fn parse_slice_expression(&mut self, base: Expr) -> Expr {

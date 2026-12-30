@@ -36,7 +36,7 @@ public sealed class EasyScriptEngine : IScriptEngine
         {
             if (result.Image is null)
                 return;
-            // PC 侧只走抽象级 SSA 执行器（不再执行 ECX1 寄存器字节码）
+            // PC 侧只走抽象级 SSA 执行器
             SsaVm.Run(result, capabilities ?? options.Capabilities, cancellationToken, options.Args);
         }
     }

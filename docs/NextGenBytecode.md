@@ -1,6 +1,6 @@
 # NextGen ECS 执行架构设计：PC TreeWalk + MCU 精简字节码
 
-状态：**现状规格（2026-12-17 对齐实现）；M0–M5 软件范围已实施**（`easycon-ecs-run`：PC TreeWalk corpus 13/13 + 多模块；MCU 精简字节码编码器 + C99 lean VM（唯一字节码执行器，Rust 参考 VM 已移除），确定性子集/多模块/400 模糊程序 C-vs-PC 差分一致；能力门禁 + budget 门禁；纯净子集含 nqueens 核心 ≤1024B；110 测试全绿）。C VM 待移植 MCU：从专用 flash 区块读入字节码执行（入口已拆为 load_image(buf,len)+run()）。硬件烧录交付（McuBytecodeDelivery）属设备侧，不在本软件范围。设计日期 2026-12-11，方向修订 + 开放点定稿 2026-12-14，现状对齐 2026-12-17（AST 优化管线 + TRE、PC 视觉端口、TIME/BEEP/JQ/ENCODE、ECL2 syscall 编号重排、RAND/TIME 非逐值对齐）。前置：[ecs 前端](../nextgen/ecs/README.md)（`easycon-ecs`，.NET Syntax 移植，100 测试全绿）。本文**取代**上一版"全移植 .NET 管线到 ECX1"的方案 A/B/C——PC 不再走字节码，MCU 改用全新精简格式。正文已按现状对齐。
+状态：**🗄️ 历史设计存档（ECL2）**。ECL2 已不再作为 MCU 目标格式：.NET 与 Rust 两侧编译器库现均输出 VMN1（见 [VMNext.md](VMNext.md)），ECL2 仅保留在 `nextgen/ecs-run/tests/` 中作为对比测试；原 C99 lean VM 与 CLI compile/lsp/flow 子命令已删除。PC 侧 Rust TreeWalk 与 .NET SSA 解释器不变。下文保留 2026-12-17 时的 ECL2 设计记录。
 
 ## 0. 本轮已定方向（决策记录）
 

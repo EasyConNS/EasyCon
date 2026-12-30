@@ -1,10 +1,10 @@
 # 统一脚本编译链路
 
 > C# 侧单一编译链路：**源码 → Parser → ProjectCompiler（模块图 + lib/ 自动加载）→ 每模块独立编译 →
-> 链接后的完整操作数计划**。PC 直接解释内存指令。离线导出检查计划所需的宿主能力，
-> 通过后编码为 **ECX1/v3**，供单片机 **C VM** 执行。
-> 关联：`docs/ModuleSystem.md`（模块/缓存）、`docs/VM2.md`（双端语义，对拍测试锁定）、
-> 产物容器规格见 `EcsContainer`/链接器测试（`test/EasyCon.Tests/Bytecode/`）。
+> 链接后的完整操作数计划**。桌面 SSA 解释器直接解释内存计划；VMN1 投影器把同一计划
+> 编码为 8B 头 + RV32I+M/PAD/SYS 定长指令流（规格见 [VMNext.md](VMNext.md)），
+> 由独立的 C99 CVM 在执行测试中运行。现行 10B 大端定长 ECX 原始指令流仍由
+> `EcxBytecodeExportService` 单独导出。
 
 ## 1. 架构
 
@@ -15,23 +15,23 @@
               EcxPipeline.Link ─► EcxImage（内存执行计划）
                      ├─ 桌面：IScriptEngine（EasyScriptEngine）→ EcxVm 桥
                      │        （CapabilitySet 能力装配：输入/控制台/环境/文件/采集/视觉/OCR/推理）
-                     │        → EcxInterpreter
-                     └─ MCU ：EcxExportService → EcsContainer → .ecx → C VM（ecs-vm）
+                     │        → SSA 解释器
+                     ├─ MCU ：VMN1 投影器 → .vmn → CVM（仅执行测试，准备移植给 MCU）
+                     └─ MCU ：EcxBytecodeExportService → 10B ECX 原始流 → .ecx
 ```
-执行面（P6 收敛）：GUI/CLI 经 `IScriptEngine.FromSource/LoadFile` 得到 `IScriptSession`
+执行面：GUI/CLI 经 `IScriptEngine.FromSource/LoadFile` 得到 `IScriptSession`
 （`Info` = CompileResult 诊断/镜像/符号），`Run(token, capabilities)` 以**能力集**
 （`EasyCon.Core.Capabilities.CapabilitySet`，宿主 = 能力实例集合，null = 不可用）装配
 `EcxHost` 委托与评估桥——能力模型纯属 PC 装配层，VM 核不感知。
 
-`EcsInstruction` 保留完整的整数槽位编号。`EcxInterpreter` 按函数帧大小分配寄存器，
+`EcsInstruction` 保留完整的整数槽位编号。桌面解释器按函数帧大小分配寄存器，
 直接运行链接后的指令。GUI 烧录和固件封装各自编译一次，从本次请求取得的计划导出。
-CLI `compile` 使用同一套编译选项。
-`EcxExportService` 检查可达的图像标签和宿主调用。系统调用和命名原生调用的 MCU 可用性来自
-`BuiltinFunctions.Manifest`，未知宿主调用会阻止导出。`EcsContainer.WriteImage` 校验每函数的
-255 槽预算，再调用 `InstructionCodec.Project` 生成 ECX。
-离线诊断通过链接计划的模块名和指令行号表定位到本次编译读取的源码，包括命中缓存的模块。
-内嵌库中的宿主调用会尽量定位到用户脚本的调用处。多个依赖汇总为一个错误，其余源码位置作为附注。
-函数声明保留 254 参数限制，常量表和索引继续使用现有约束。
+CLI `compile` 独立使用 10B ECX 原始流导出。
+
+VMN1 导出先做离线诊断，再投影：检查计划可达的图像标签、宿主调用与规格门禁
+（32 位整数标量、无复合类型、512 槽上限、立即数/分支偏移范围）。
+`PRINT`/`ALERT`/`BEEP` 在投影期整句擦除并做不动点死代码消除；不满足门禁的脚本
+返回诊断，不生成字节。桌面执行成功不保证可导出。
 
 入口函数 `<main>` = 依赖模块 `<init:module>` 调用序列按拓扑序前插 `$eval` 本体，
 顶层 RETURN 经 r0 透传；`<init>` 承载各模块顶层语句与模块私有全局初始化。
@@ -42,13 +42,12 @@ CLI `compile` 使用同一套编译选项。
   跳过显式 import）。编译序由显式边层级 + 同层名序决定，自动边不约束层级；完整导入规则
   （R1–R5/R7）见 `docs/ModuleImportRules.md`；`ezcon init` 生成的项目骨架即该规则的参考布局。
 - **同签名跨模块导出**：链接期首匹配遮蔽 + `MD_AMBIGUOUS_EXPORT` 警告（同名同签名函数可共存）。
-- **NeedIL 判定**：链接后扫描可达采集洞和存活的 Img 指令，
-  据此设置镜像 NeedIL 标志。
+- **NeedIL 判定**：链接后扫描可达采集洞和存活的 Img 指令，据此设置镜像 NeedIL 标志。
 - **Link 纯函数化**：在深拷贝副本上重写——不污染调用方产物，`CompileResult.Artifacts` 可安全
   .ecm roundtrip。
 - **FWRITE 句柄 0**：写入 no-op 返回写入长度。
 - **EXT 扫描铁律**：EXT 后随字是「数据」，数值可能恰好等于某个操作码——一切线性扫描必须按
-  `EcsFormat.WordCount` 步进跳过（C 侧 `ecs_op_words`），否则把数据误读为指令。
+  `EcsFormat.WordCount` 步进跳过，否则把数据误读为指令。
 
 ## 3. 链接期行为
 
@@ -56,28 +55,23 @@ CLI `compile` 使用同一套编译选项。
   不污染调用方产物，`CompileResult.Artifacts` 可安全 .ecm roundtrip。
 - **死代码消除**：自入口 BFS 调用图，不可达函数体不进镜像并重映射 fid；常量池/原生名表按
   保留函数实际引用压缩重映射（ECS 无间接调用，编码期闭合矩阵保证消除安全）。
-  效果：nqueens_bitwise 1741→1097 B（−37%），15→6 函数；光速过帧 1273→604 B（−53%）。
-- **死存储清扫**（`DeadStoreSweep`，防线 3；LLVM DeadMachineInstructionElim 的镜像级等价）：
-  SSA φ 降级与变量落槽在块边界留下的死 Move/SetVar、无人读取的常量物化不进最终镜像——
-  反向活跃性数据流（gen/kill 不动点）判定，删除族限无副作用拷贝/物化六指令，use/def 表
-  fail-closed。配套编码期防线 1：死 φ（全函数零读取）不占槽、前驱边不产生副本
-  （`SlotAllocator.AssignSlots` + `EmitEdgeCopies`）。效果：光速过帧 604→548 B（−9%），
-  `<main>` 121→96 字，帧区 704→608 B；万帧解释器 47→30 ms。
+- **死存储清扫**（`DeadStoreSweep`）：SSA φ 降级与变量落槽在块边界留下的死 Move/SetVar、
+  无人读取的常量物化不进最终镜像——反向活跃性数据流（gen/kill 不动点）判定，
+  删除族限无副作用拷贝/物化六指令，use/def 表 fail-closed；配套编码期防线 1：死 φ
+  （全函数零读取）不占槽、前驱边不产生副本（`SlotAllocator.AssignSlots` + `EmitEdgeCopies`）。
 
 ## 4. 单一事实源落点（改对应知识只动一处）
 
 | 知识 | 落点 |
 |------|------|
-| 指令格式/EXT 语义/结果槽 | `Bytecode/EcsFormat.cs`（漏登自检）+ C 侧 `ecs_op_words` |
-| 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（`Routes`/`IsIntrinsic` 派生；链接器消费 `FeatureBit`；离线导出消费 `McuAvailable`；总表见 VM2.md §7.0） |
-| syscall 编号/镜像特征位 | `Bytecode/EcsOpcode.cs`（`EcsSyscall`/`EcsImageFeatures`）+ C 侧 `ECS_SYSCALL_*`/`ECS_FEAT_*` |
+| 指令格式/EXT 语义/结果槽（PC 计划） | `Bytecode/EcsFormat.cs`（漏登自检） |
+| 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（`Routes`/`IsIntrinsic` 派生；链接器消费 `FeatureBit`；离线导出消费 `McuAvailable`） |
+| VMN1 规格（容器/ISA/ABI/门禁） | [VMNext.md](VMNext.md)；CVM 实现 `src/EasyCon.Vm/native/vmn_vm.c` |
 | 代码线性扫描 | `Bytecode/InstructionScanner.cs`（回调式，链接器各 pass 共享） |
-| RC 槽写 | C# `MoveToSlot/StoreFresh/OverwriteItem`（EcxInterpreter.cs）；C `move_to/store_fresh`（ecs_vm.c） |
 | 缓存键选项 | `CompileOptions.ProductFingerprint()`；产物自检 `ModuleArtifact.IntegrityCheck()` |
 | 模块诊断构造 | `DiagnosticBag.FromMessage` |
 | 测试基建 | `test/EasyCon.Tests/Support/`（CvmRunner/EcsTestHost/CorpusAssert） |
 
 ## 5. 后续项
 
-- **设备容量预检**：`docs/McuBytecodeDelivery.md` 记录固件能力查询与资源预算方案，尚未实施。
 - **格式 v2**：调用约定寄存器化、Link 三遍合一、模块并行编译未实施，需双端协商升版本。

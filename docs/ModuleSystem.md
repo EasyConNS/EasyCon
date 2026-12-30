@@ -3,7 +3,7 @@
 > **版本 2.0**。本文档描述模块系统现状：每个 `.ecs` 文件是一个模块（编译单元），
 > 产物为 `.ecm`（接口区 + 代码区）；消费者只读依赖的接口区，接口内容寻址缓存，源码或依赖接口不变则永不重编。
 > 理论对应物：C++20 Named Modules（BMI/IFC）、Rust rmeta、Go build cache、OCaml `.cmi`。
-> 关联：`docs/VM2.md`、`docs/Pipeline.md`（统一链路；.ecm 位级布局见 `EcsContainer`/链接器测试）。
+> 关联：`docs/VMNext.md`、`docs/Pipeline.md`（统一链路；.ecm 位级布局见 `EcsContainer`/链接器测试）。
 
 ## 1. 编译模型
 
@@ -75,7 +75,7 @@ interface_hash = SHA-256(CompilerVersion
 
 ## 5. 缓存系统（`Modules/ModuleCache.cs`）
 
-`ezcon compile` 和 `ezcon modules` 启用脚本目录下的 `obj/` 磁盘缓存。GUI 和 `ezcon run` 使用进程缓存。
+`ezcon modules` 启用脚本目录下的 `obj/` 磁盘缓存。GUI 和 `ezcon run` 使用进程缓存（`ezcon compile` 直接导出主脚本语法树的 VMN1 字节码，不经模块链接缓存）。
 
 - **cacheKey** = SHA256(源码 ⊕ 文件模块的规范化源路径上下文 ⊕ Σ直接依赖接口哈希 ⊕ 编译器版本 ⊕ `CompileOptions.ProductFingerprint()`)。
   影响产物的选项集中在 ProductFingerprint（Optimize / ExtVars / syscall ABI / 产物代数）；其余选项不进键。

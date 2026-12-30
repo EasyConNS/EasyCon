@@ -140,10 +140,10 @@ public class ScriptService : IScriptCompilerService
     {
         IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
         EcxBytecodeExportResult probe10B = await Task.Run(() => EcxBytecodeExportService.Export(scriptText, fileName, labels));
-        EcxExportResult probeEcx1 = await Task.Run(() => EcxExportService.Export(scriptText, fileName, labels));
+        VmnExportResult probeVmn1 = await Task.Run(() => VmnExportService.Export(scriptText, fileName, labels));
         return new ExportFormatProbe(
             probe10B.Success, FirstError(probe10B.Diagnostics),
-            probeEcx1.Success, FirstError(probeEcx1.Diagnostics));
+            probeVmn1.Success, FirstError(probeVmn1.Diagnostics));
     }
 
     public async Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format)
@@ -151,8 +151,8 @@ public class ScriptService : IScriptCompilerService
         CompileResult? compilation = await CompileSessionAsync(scriptText, fileName);
         if (compilation is null)
             return (false, []);
-        byte[] bytes = format == EcxFormat.Ecx1
-            ? await ExportEcx1Async(scriptText, fileName)
+        byte[] bytes = format == EcxFormat.Vmn1
+            ? await ExportVmn1Async(scriptText, fileName)
             : await ExportAsync((scriptText, fileName), stripDebug: true);
         return (true, bytes);
     }
@@ -160,22 +160,22 @@ public class ScriptService : IScriptCompilerService
     private static string? FirstError(IEnumerable<Diagnostic> diagnostics)
         => diagnostics.FirstOrDefault(d => d.IsError)?.Message;
 
-    private async Task<byte[]> ExportEcx1Async(string source, string? fileName)
+    private async Task<byte[]> ExportVmn1Async(string source, string? fileName)
     {
         try
         {
             IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
-            EcxExportResult export = await Task.Run(() => EcxExportService.Export(source, fileName, labels));
+            VmnExportResult export = await Task.Run(() => VmnExportService.Export(source, fileName, labels));
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
-                Log($"ECX1 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
+                Log($"VMN1 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
             if (!export.Success)
                 return [];
-            Log($"ECX1 导出完成: {export.Bytes!.Length} 字节");
+            Log($"VMN1 导出完成: {export.Bytes!.Length} 字节");
             return export.Bytes;
         }
         catch (Exception ex)
         {
-            Log($"ECX1 导出失败: {ex.Message}");
+            Log($"VMN1 导出失败: {ex.Message}");
             return [];
         }
     }

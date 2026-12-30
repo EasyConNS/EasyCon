@@ -4,8 +4,8 @@ using EasyCon.Script.Symbols;
 namespace EasyCon.Script.Bytecode;
 
 /// <summary>
-/// VM2 指令集操作码。与 src/EasyCon.Vm/native/ecs_vm.h 中的枚举一一对应。
-/// 编码格式（见 docs/VM2.md §3.1）：
+/// ECS 编译器中间指令集操作码；投影到目标格式见 Bytecode/Vmn。
+/// 解码形态操作数布局：
 ///   iABC : op:8 | A:8 | B:8 | C:8
 ///   AsBx : op:8 | A:8 | sBx:16（有符号）
 ///   ABx  : op:8 | A:8 | Bx:16（无符号）
@@ -95,7 +95,7 @@ public enum EcsOpcode : byte
 }
 
 /// <summary>
-/// 平台 syscall 编号 ABI（uvm32 式，docs/VM2.md §7.3）：L2 封闭集合全部编号化。
+/// 平台 syscall 编号 ABI：L2 封闭集合全部编号化。
 /// CallN 的 EXT 字带上 0x80000000 旗标时，低 31 位 = 编号，直接双端分发，不经原生名表。
 /// 语义在宿主参考实现（C# EcxHost.Syscall / C harness 桩），引擎只做取号分发；
 /// 文件实现转发宿主时使用 <see cref="Names"/> 中的规范名（宿主委托签名不变）。
@@ -153,7 +153,7 @@ public static class EcsSyscall
 }
 
 /// <summary>
-/// 镜像特征需求掩码（镜像头 feats u16 @0x08，docs/VM2.md §6.3）：表达「本镜像使用到
+/// 镜像特征需求掩码（feats u16 @0x08）：表达「本镜像使用到
 /// 的高级能力」。S-21 起 feats 为<b>元信息</b>——加载器缺省不据此拒跑，能力缺失按
 /// EcsCapabilityDefaults 缺省值表降级；宿主 strict_caps 置位时恢复响亮校验
 /// （IL → ECS_ERR_IL，其余缺位 → ECS_ERR_FEAT）。烧录前预检（McuBytecodeDelivery）仍消费本掩码。
@@ -229,7 +229,7 @@ internal static class EcsJump
 }
 
 /// <summary>
-/// 帧内寄存器布局约定（与 native/ecs_vm.h 的 ECS_REG_* 一一对应，双端手工镜像）。
+/// 帧内寄存器布局约定（ECS 编译器 IR 的帧槽 ABI）。
 /// 帧模型 = Dalvik/Lua 式每函数栈窗口：帧长 = 函数自身寄存器高水位（EcsFunction.NSlots，
 /// ≤ <see cref="MaxRegisters"/>，指令域 u8 是唯一上限——项目增长不再牵动寄存器堆），
 /// 调用时在共享值栈上按被调方帧长开窗、返回时弹出。

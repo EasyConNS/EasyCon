@@ -7,10 +7,9 @@ using System.Collections.Immutable;
 namespace EasyCon.Script.Bytecode;
 
 /// <summary>
-/// 链接器：模块产物（.ecm）合并 → EcxImage（位级规格见 EcsContainerFormat.cs 头注）。
+/// 链接器：模块产物合并 → EcxImage（编译器 IR）。
 /// 类型表合并、导入解析、入口合成、死函数/死表项消除、采集洞可达性、资源需求计算。
-/// 扫描全部经 <see cref="InstructionScanner"/>（解码形态单流——EXT 数据字是指令字段，
-/// 不再有「数据字可能等于操作码」的步进铁律）。模块编码（SsaProgram → ModuleArtifact）
+/// 扫描全部经 <see cref="InstructionScanner"/>。模块编码（SsaProgram → ModuleArtifact）
 /// 见 <see cref="EcxModuleEncoder"/>。
 /// </summary>
 internal static class EcxPipeline
@@ -156,7 +155,7 @@ internal static class EcxPipeline
                     OnCall = ext => (ext & ImportFlag) != 0
                         ? ResolveImport(artifacts, exportIndex, art, ext & ~ImportFlag)
                         : unchecked((uint)(funcBase + (int)ext)),
-                    // CallN 目标：原生名表按名合并；旗标置位 = syscall 编号直传（VM2.md §9.1）
+                    // CallN 目标：原生名表按名合并；旗标置位 = syscall 编号直传
                     OnCallN = oldId =>
                     {
                         if ((oldId & 0x80000000u) != 0)
@@ -248,7 +247,7 @@ internal static class EcxPipeline
         bool reachesHole = ImageReachesCaptureHole(image);
         image.NeedIL = reachesHole || image.Functions.Any(f => f.Instructions.Exists(ins => ins.Op == EcsOpcode.Img));
 
-        // 特征需求掩码（VM2.md §9.1）：文件族 syscall / FFI 动态原生 / 采集洞 / IL（NeedIL 投影）。
+        // 特征需求掩码：文件族 syscall / FFI 动态原生 / 采集洞 / IL（NeedIL 投影）。
         // 死函数消除后扫描 = 入口可达语义；FFI 判据 = 名表含 "库!导出名"（'!' 分隔符）。
         image.Features = ComputeFeatures(image, reachesHole);
         ComputeResourceRequirements(image);

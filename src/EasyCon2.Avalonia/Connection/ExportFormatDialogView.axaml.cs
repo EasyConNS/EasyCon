@@ -54,7 +54,7 @@ public partial class ExportFormatDialogView : UserControl
         if (e.PropertyName is nameof(FlashFirmwareViewModel.IsExportDialogOpen)
             or nameof(FlashFirmwareViewModel.SelectedFormat)
             or nameof(FlashFirmwareViewModel.Can10B)
-            or nameof(FlashFirmwareViewModel.CanEcx1))
+            or nameof(FlashFirmwareViewModel.CanVmn1))
             Dispatcher.UIThread.Post(SyncSelection, DispatcherPriority.Input);
     }
 
@@ -73,7 +73,7 @@ public partial class ExportFormatDialogView : UserControl
         IBrush? accent = this.TryFindResource("WorkbenchAccentBrush", null, out var a) ? a as IBrush : null;
         IBrush? border = this.TryFindResource("WorkbenchBorderBrush", null, out var b) ? b as IBrush : null;
         ApplyCard(this.FindControl<Border>("Card10B"), _viewModel.SelectedFormat == EcxFormat.Ecx10B, _viewModel.Can10B, accent, border);
-        ApplyCard(this.FindControl<Border>("CardEcx1"), _viewModel.SelectedFormat == EcxFormat.Ecx1, _viewModel.CanEcx1, accent, border);
+        ApplyCard(this.FindControl<Border>("CardVmn1"), _viewModel.SelectedFormat == EcxFormat.Vmn1, _viewModel.CanVmn1, accent, border);
     }
 
     private static void ApplyCard(Border? card, bool selected, bool enabled, IBrush? accent, IBrush? border)
@@ -94,11 +94,11 @@ public partial class ExportFormatDialogView : UserControl
         e.Handled = true;
     }
 
-    private void OnCardEcx1Pressed(object? sender, PointerPressedEventArgs e)
+    private void OnCardVmn1Pressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_viewModel is { CanEcx1: true })
+        if (_viewModel is { CanVmn1: true })
         {
-            _viewModel.SelectedFormat = EcxFormat.Ecx1;
+            _viewModel.SelectedFormat = EcxFormat.Vmn1;
             UpdateCards();
         }
         e.Handled = true;

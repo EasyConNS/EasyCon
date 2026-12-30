@@ -54,9 +54,12 @@ fn help_shows_banner_and_all_subcommands() {
     let out = stdout(&o);
     assert!(out.contains(BANNER_FIRST));
     for cmd in [
-        "run", "port", "video", "format", "compile", "lsp", "flow", "serve", "init",
+        "run", "port", "video", "format", "compile", "agent", "labels", "serve", "init",
     ] {
         assert!(out.contains(cmd), "help lists {cmd}: {out}");
+    }
+    for cmd in ["lsp", "flow"] {
+        assert!(!out.contains(cmd), "help hides removed {cmd}: {out}");
     }
 }
 
@@ -111,7 +114,10 @@ fn port_default_list_filters_to_a_subset_of_all() {
     // Default hides phantom ports: it is a subset of --all and never larger.
     assert!(default_names.len() <= all_names.len());
     for name in &default_names {
-        assert!(all_names.contains(name), "default port {name} missing from --all");
+        assert!(
+            all_names.contains(name),
+            "default port {name} missing from --all"
+        );
     }
 }
 
@@ -123,9 +129,9 @@ fn unknown_command_fails() {
 
 #[test]
 fn unimplemented_command_reports_milestone() {
-    // `init` landed in M6; `lsp` is still a pending milestone (M6).
-    let o = ezcon(&["lsp"]);
+    // `agent` is still a deferred milestone.
+    let o = ezcon(&["agent"]);
     assert_eq!(o.status.code(), Some(1));
     assert!(stderr(&o).contains("尚未实现"));
-    assert!(stderr(&o).contains("M6"));
+    assert!(stderr(&o).contains("延后（决策 E）"));
 }

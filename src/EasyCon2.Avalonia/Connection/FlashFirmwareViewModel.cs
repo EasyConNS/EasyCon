@@ -60,11 +60,11 @@ public partial class FlashFirmwareViewModel : ObservableObject
     [ObservableProperty]
     private bool _can10B;
     [ObservableProperty]
-    private bool _canEcx1;
+    private bool _canVmn1;
     [ObservableProperty]
     private string? _reason10B;
     [ObservableProperty]
-    private string? _reasonEcx1;
+    private string? _reasonVmn1;
     [ObservableProperty]
     private EcxFormat _selectedFormat;
 
@@ -95,16 +95,16 @@ public partial class FlashFirmwareViewModel : ObservableObject
     {
         var editorText = _getEditorText();
         ExportFormatProbe probe = await _scriptService.ProbeFormatsAsync(editorText!, _getScriptPath());
-        if (!probe.Can10B && !probe.CanEcx1)
+        if (!probe.Can10B && !probe.CanVmn1)
         {
-            await ShowStatusAsync($"无法导出 MCU 字节码: {probe.Reason10B ?? probe.ReasonEcx1}");
+            await ShowStatusAsync($"无法导出 MCU 字节码: {probe.Reason10B ?? probe.ReasonVmn1}");
             return;
         }
         Can10B = probe.Can10B;
-        CanEcx1 = probe.CanEcx1;
+        CanVmn1 = probe.CanVmn1;
         Reason10B = probe.Reason10B;
-        ReasonEcx1 = probe.ReasonEcx1;
-        SelectedFormat = probe.Can10B ? EcxFormat.Ecx10B : EcxFormat.Ecx1;
+        ReasonVmn1 = probe.ReasonVmn1;
+        SelectedFormat = probe.Can10B ? EcxFormat.Ecx10B : EcxFormat.Vmn1;
         _pendingExport = action;
         IsExportDialogOpen = true;
     }
