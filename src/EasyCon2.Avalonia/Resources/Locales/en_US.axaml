@@ -343,6 +343,7 @@
     <x:String x:Key="Text.DrawingBoard.Interrupted">Interrupted · {0} done</x:String>
     <x:String x:Key="Text.DrawingBoard.Error">Drawing interrupted: {0}</x:String>
     <x:String x:Key="Text.DrawingBoard.Busy">The controller is in use by a script or another task. Stop it first.</x:String>
+    <x:String x:Key="Text.Msg.DeviceBusy">The device is currently in use.</x:String>
     <x:String x:Key="Text.DrawingBoard.Disconnected">Controller disconnected</x:String>
     <!-- Audio label editor -->
     <x:String x:Key="Text.AudioLabel.Title">Audio labels</x:String>

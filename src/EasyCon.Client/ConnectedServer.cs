@@ -2,6 +2,7 @@
 
 using EasyCon.Protocol;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
@@ -22,6 +23,7 @@ public sealed class ConnectedServer : IServerClient
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly List<CancellationTokenSource> _runSources = [];
     private readonly SemaphoreSlim _controlGate = new(1, 1);
+    private readonly SemaphoreSlim _leaseGate = new(1, 1);
     private readonly object _gate = new();
     private Task? _loop;
     private CancellationTokenSource? _runCts;
@@ -29,6 +31,8 @@ public sealed class ConnectedServer : IServerClient
     private ServerSnapshotDto? _snapshot;
     private ServerConnectionState _state = ServerConnectionState.Disconnected;
     private string? _lastError;
+    private string? _ownerId;
+    private bool _hasAcquiredLeaseInProcess;
     private int _everConnected;
     private bool _disposed;
 
@@ -36,6 +40,7 @@ public sealed class ConnectedServer : IServerClient
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _token = options.Token ?? ApiAuth.DefaultToken;
+        _ownerId = options.OwnerId;
         _api = new HttpClient { BaseAddress = options.BaseUri, Timeout = TimeSpan.FromSeconds(30) };
         _stream = new HttpClient { BaseAddress = options.BaseUri, Timeout = Timeout.InfiniteTimeSpan };
         ApplyAuthorization(_api);
@@ -48,7 +53,7 @@ public sealed class ConnectedServer : IServerClient
         Alerts = new AlertClient(this);
         OptionsClient = new ServerOptionsClient(this);
         Pads = new PadClient(this);
-        Frames = new FrameStreamClient(this);
+        Frames = new FrameStreamAdapter(this);
     }
 
     public ServerConnectionOptions Options => _options;
@@ -71,11 +76,17 @@ public sealed class ConnectedServer : IServerClient
 
     public bool IsConnected => State == ServerConnectionState.Connected;
 
+    /// <summary>当前进程内存中的租约 ownerId（首次成功获取租约前为 null 或构造参数中的初始值）。</summary>
+    public string? OwnerId => _ownerId;
+
+    public string? CurrentOwnerId => OwnerId;
+
     public event Action<ServerConnectionState>? StateChanged;
     public event Action<ServerSnapshotDto>? SnapshotChanged;
     public event Action<LogLineDto>? LogReceived;
     public event Action<AlertEventDto>? AlertReceived;
     public event Action<RunRecordDto>? RunReceived;
+    public event Action<string?>? OwnerIdChanged;
 
     public ISnapshotClient Snapshots { get; }
     public IDeviceClient Devices { get; }
@@ -110,6 +121,7 @@ public sealed class ConnectedServer : IServerClient
     {
         bool launched = false;
         int attempt = 0;
+        string? lastServerId = null;
         while (!ct.IsCancellationRequested)
         {
             bool everConnected = Volatile.Read(ref _everConnected) != 0;
@@ -137,14 +149,35 @@ public sealed class ConnectedServer : IServerClient
                     RaiseState(ServerConnectionState.Incompatible, $"服务版本不兼容（service={health.Service}, apiVersion={health.ApiVersion}），需要 apiVersion=1");
                     return;
                 }
+                if (health.SupportsOwner != true)
+                {
+                    RaiseState(ServerConnectionState.Incompatible, "服务端未启用租约 owner 模式（supportsOwner != true），请升级或重启为支持租约的服务端");
+                    return;
+                }
+                bool serverRestarted = lastServerId != null && !string.Equals(lastServerId, health.ServerId, StringComparison.Ordinal);
+                lastServerId = health.ServerId;
                 try
                 {
+                    string? reuse = (!_hasAcquiredLeaseInProcess || serverRestarted || string.IsNullOrEmpty(_ownerId)) ? null : _ownerId;
+                    await AcquireLeaseUnderGateAsync(reuse, ct).ConfigureAwait(false);
                     ServerSnapshotDto snapshot = await GetSnapshotAsync(ct).ConfigureAwait(false);
                     PublishSnapshot(snapshot);
                     Interlocked.Exchange(ref _everConnected, 1);
                     RaiseState(ServerConnectionState.Connected);
                     attempt = 0;
-                    await ReadEventsAsync(ct).ConfigureAwait(false);
+                    using (CancellationTokenSource renewCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    {
+                        Task renewTask = LeaseRenewalLoopAsync(renewCts.Token);
+                        try
+                        {
+                            await ReadEventsAsync(ct).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            renewCts.Cancel();
+                            try { await renewTask.ConfigureAwait(false); } catch (Exception) { }
+                        }
+                    }
                     if (!ct.IsCancellationRequested)
                         lock (_gate) { _lastError = "事件流已断开"; }
                 }
@@ -172,6 +205,27 @@ public sealed class ConnectedServer : IServerClient
         }
     }
 
+    private async Task LeaseRenewalLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
+                string? reuse = OwnerId;
+                await AcquireLeaseUnderGateAsync(reuse, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                lock (_gate) { _lastError = $"租约续期失败：{ex.Message}"; }
+            }
+        }
+    }
+
     private async Task<HealthResponse?> TryHealthAsync(CancellationToken ct)
     {
         try
@@ -194,10 +248,80 @@ public sealed class ConnectedServer : IServerClient
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(ApiAuth.Scheme, _token);
     }
 
+    /// <summary>判断指定 API 路径（与方法）是否必须携带进程 owner 请求头；共享/只读/租约/音频/关机端点一律不带。</summary>
+    internal static bool RequiresOwnerHeader(string path, HttpMethod? method = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        string pathOnly = path;
+        if (Uri.TryCreate(path, UriKind.Absolute, out Uri? absolute))
+            pathOnly = absolute.AbsolutePath;
+        else
+        {
+            int queryIndex = pathOnly.IndexOf('?');
+            if (queryIndex >= 0) pathOnly = pathOnly[..queryIndex];
+        }
+        HttpMethod verb = method ?? HttpMethod.Get;
+
+        if (string.Equals(pathOnly, ApiRoutes.Events, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.Snapshot, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.Recognize, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.Eval, StringComparison.Ordinal)) return true;
+        string mcuPrefix = $"{ApiRoutes.Prefix}/devices/mcu";
+        if (string.Equals(pathOnly, mcuPrefix, StringComparison.Ordinal)
+            || pathOnly.StartsWith(mcuPrefix + "/", StringComparison.Ordinal)) return true;
+        if (string.Equals(pathOnly, ApiRoutes.CaptureSources, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.CaptureConnect, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.CaptureDisconnect, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.CaptureStream, StringComparison.Ordinal)) return true;
+        if (string.Equals(pathOnly, ApiRoutes.PadSessions, StringComparison.Ordinal)
+            || pathOnly.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal)) return true;
+        if (string.Equals(pathOnly, ApiRoutes.AlertsStream, StringComparison.Ordinal)
+            || pathOnly.StartsWith(ApiRoutes.AlertsStream + "/", StringComparison.Ordinal)) return true;
+        if (verb == HttpMethod.Delete
+            && pathOnly.StartsWith(ApiRoutes.Leases + "/", StringComparison.Ordinal)) return true;
+        if (verb == HttpMethod.Post)
+        {
+            if (string.Equals(pathOnly, ApiRoutes.Runs, StringComparison.Ordinal)) return true;
+            if (pathOnly.StartsWith(ApiRoutes.Runs + "/", StringComparison.Ordinal)
+                && pathOnly.EndsWith("/stop", StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>在单个请求上设置 Bearer 鉴权头，并按端点矩阵条件附加 owner 头（不修改 DefaultRequestHeaders）。</summary>
+    private void PrepareRequest(HttpRequestMessage request, string? ownerOverride = null)
+    {
+        request.Headers.Remove(ApiAuth.HeaderName);
+        request.Headers.TryAddWithoutValidation(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
+        request.Headers.Remove(ApiAuth.OwnerHeaderName);
+        string target = request.RequestUri is { IsAbsoluteUri: true } absolute
+            ? absolute.PathAndQuery
+            : (request.RequestUri?.OriginalString ?? string.Empty);
+        if (RequiresOwnerHeader(target, request.Method))
+        {
+            string? owner = ownerOverride ?? _ownerId;
+            if (!string.IsNullOrEmpty(owner))
+                request.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, owner);
+        }
+    }
+
+    /// <summary>为 WebSocket 握手设置 Bearer 鉴权与当前进程 owner 请求头。</summary>
+    public void ConfigureOwnerWebSocket(ClientWebSocketOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
+        string? owner = OwnerId;
+        if (!string.IsNullOrEmpty(owner))
+            options.SetRequestHeader(ApiAuth.OwnerHeaderName, owner);
+    }
+
+    /// <summary>把路径或 http(s)/ws(s) URL 转换为指向当前 BaseUri 端口的 WebSocket URI。</summary>
+    public Uri BuildWebSocketUri(string pathAndQuery) => ResolveWebSocketUri(pathAndQuery);
+
     /// <summary>建立带鉴权头的 WebSocket 连接：ClientWebSocket 不继承 HttpClient 默认头，必须显式设置请求头。</summary>
     public async Task ConnectWebSocketAsync(ClientWebSocket socket, Uri uri, CancellationToken ct = default)
     {
-        socket.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
+        ConfigureOwnerWebSocket(socket.Options);
         await socket.ConnectAsync(uri, ct).ConfigureAwait(false);
     }
 
@@ -220,15 +344,43 @@ public sealed class ConnectedServer : IServerClient
 
     private async Task ReadEventsAsync(CancellationToken ct)
     {
-        using HttpRequestMessage request = new(HttpMethod.Get, ApiRoutes.Events);
+        using HttpResponseMessage response = await OpenEventStreamAsync(null, ct).ConfigureAwait(false);
+        await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await ConsumeEventStreamAsync(stream, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>打开携带 owner 头与鉴权头的 SSE 事件流（调用方负责释放返回的响应）。</summary>
+    public async Task<HttpResponseMessage> OpenEventStreamAsync(string? lastEventId = null, CancellationToken ct = default)
+    {
+        using CancellationTokenSource linked = LinkLifecycle(ct);
+        HttpRequestMessage request = new(HttpMethod.Get, ApiRoutes.Events);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-        using HttpResponseMessage response = await _stream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(lastEventId))
+            request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
+        PrepareRequest(request);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _stream.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            request.Dispose();
+            throw;
+        }
+        request.Dispose();
         if (!response.IsSuccessStatusCode)
         {
+            HttpStatusCode statusCode = response.StatusCode;
             string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            throw ServerApiException.FromResponse(response.StatusCode, body);
+            response.Dispose();
+            throw ServerApiException.FromResponse(statusCode, body);
         }
-        await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        return response;
+    }
+
+    private async Task ConsumeEventStreamAsync(Stream stream, CancellationToken ct)
+    {
         using StreamReader reader = new(stream, Encoding.UTF8);
         string? eventName = null;
         StringBuilder? data = null;
@@ -267,6 +419,8 @@ public sealed class ConnectedServer : IServerClient
             case "state":
                 {
                     ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
+                    if (envelope?.OwnerId is { Length: > 0 } eventOwner && eventOwner != _ownerId)
+                        break;
                     ServerSnapshotDto? snapshot = envelope?.Snapshot ?? TryDeserialize<ServerSnapshotDto>(payload);
                     if (snapshot != null) PublishSnapshot(snapshot);
                     break;
@@ -351,23 +505,181 @@ public sealed class ConnectedServer : IServerClient
 
     // ---------- API：统一 JSON 调用 ----------
 
-    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendRequestAsync(
+        HttpMethod method,
+        string path,
+        byte[]? bodyBytes,
+        HttpClient client,
+        HttpCompletionOption completionOption,
+        CancellationToken ct,
+        string? ownerOverride = null,
+        bool allowOwnerRefresh = true)
     {
-        using CancellationTokenSource linked = LinkLifecycle(ct);
-        using HttpRequestMessage request = new(method, path);
-        if (body != null)
-            request.Content = new StringContent(JsonSerializer.Serialize(body, ApiJson.Options), Encoding.UTF8, "application/json");
+        bool canRefresh = allowOwnerRefresh
+            && ownerOverride == null
+            && !path.StartsWith(ApiRoutes.Leases, StringComparison.Ordinal)
+            && RequiresOwnerHeader(path, method);
+        string? attemptedOwner = _ownerId;
+
+        for (int attempt = 0; ; attempt++)
+        {
+            using HttpRequestMessage request = new(method, path);
+            if (bodyBytes != null)
+            {
+                ByteArrayContent content = new(bodyBytes);
+                content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+                request.Content = content;
+            }
+            PrepareRequest(request, ownerOverride);
+            using CancellationTokenSource linked = LinkLifecycle(ct);
+            HttpResponseMessage response = await client.SendAsync(request, completionOption, linked.Token).ConfigureAwait(false);
+            if (!canRefresh || attempt > 0 || response.StatusCode != HttpStatusCode.Conflict)
+                return response;
+
+            string errorBody = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            ApiErrorEnvelope? envelope = TryDeserialize<ApiErrorEnvelope>(errorBody);
+            string? code = envelope?.Error?.Code;
+            if (code != ApiErrorCodes.OwnerExpired && code != ApiErrorCodes.OwnerMissing)
+                return response;
+            response.Dispose();
+            await RefreshLeaseAfterRejectionAsync(attemptedOwner, ct).ConfigureAwait(false);
+            attemptedOwner = _ownerId;
+        }
+    }
+
+    private async Task RefreshLeaseAfterRejectionAsync(string? staleOwner, CancellationToken ct)
+    {
+        await _leaseGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // 其他并发请求若已刷新过租约，直接复用新 owner，避免重复签发额外租约。
+            if (!string.IsNullOrEmpty(_ownerId) && !string.Equals(_ownerId, staleOwner, StringComparison.Ordinal))
+                return;
+            await AcquireLeaseCoreLockedAsync(null, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _leaseGate.Release();
+        }
+    }
+
+    private async Task<LeaseDto> AcquireLeaseUnderGateAsync(string? reuse, CancellationToken ct)
+    {
+        await _leaseGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await AcquireLeaseCoreLockedAsync(reuse, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _leaseGate.Release();
+        }
+    }
+
+    private async Task<LeaseDto> AcquireLeaseCoreLockedAsync(string? reuse, CancellationToken ct)
+    {
+        LeaseDto lease;
+        try
+        {
+            lease = await PostLeaseAsync(reuse, ct).ConfigureAwait(false);
+        }
+        catch (ServerApiException ex) when (reuse != null
+            && ex.StatusCode == HttpStatusCode.Conflict
+            && (string.Equals(ex.Code, ApiErrorCodes.OwnerExpired, StringComparison.Ordinal)
+                || string.Equals(ex.Code, ApiErrorCodes.OwnerMissing, StringComparison.Ordinal)))
+        {
+            lease = await PostLeaseAsync(null, ct).ConfigureAwait(false);
+        }
+
+        _ownerId = lease.OwnerId;
+        _options.OwnerId = lease.OwnerId;
+        _hasAcquiredLeaseInProcess = true;
+        try { OwnerIdChanged?.Invoke(lease.OwnerId); } catch (Exception) { }
+        Func<string?, CancellationToken, Task>? callback = _options.OwnerIdChanged;
+        if (callback != null)
+        {
+            try { await callback(lease.OwnerId, ct).ConfigureAwait(false); } catch (Exception) { }
+        }
+        return lease;
+    }
+
+    private async Task<LeaseDto> PostLeaseAsync(string? reuse, CancellationToken ct)
+    {
+        byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new LeaseAcquireRequest(reuse), ApiJson.Options));
+        using HttpResponseMessage response = await SendRequestAsync(
+            HttpMethod.Post, ApiRoutes.Leases, payload, _api, HttpCompletionOption.ResponseContentRead, ct,
+            allowOwnerRefresh: false).ConfigureAwait(false);
+        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw ServerApiException.FromResponse(response.StatusCode, text);
+        return JsonSerializer.Deserialize<LeaseDto>(text, ApiJson.Options)
+            ?? throw new ServerApiException("internal", "服务端返回了空租约响应", response.StatusCode);
+    }
+
+    private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, string? ownerOverride = null)
+    {
+        byte[]? payload = body != null
+            ? Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body, ApiJson.Options))
+            : null;
         // 烧录、画板及排在它们之后的命令可能超过普通 API 的 30 秒超时。
         HttpClient client = path == ApiRoutes.McuCommand ? _stream : _api;
-        using HttpResponseMessage response = await client.SendAsync(request, linked.Token).ConfigureAwait(false);
-        string text = await response.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+        using HttpResponseMessage response = await SendRequestAsync(
+            method, path, payload, client, HttpCompletionOption.ResponseContentRead, ct, ownerOverride).ConfigureAwait(false);
+        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw ServerApiException.FromResponse(response.StatusCode, text);
         T? result = JsonSerializer.Deserialize<T>(text, ApiJson.Options);
         if (result == null)
+        {
+            if (typeof(T) == typeof(OkResponse)) return (T)(object)new OkResponse();
             throw new ServerApiException("internal", "服务端返回了空响应", response.StatusCode);
+        }
         return result;
     }
+
+    // ---------- 租约与音频 API ----------
+
+    public async Task<LeaseDto> AcquireLeaseAsync(string? reuse = null, CancellationToken ct = default)
+        => await AcquireLeaseUnderGateAsync(reuse, ct).ConfigureAwait(false);
+
+    public Task<LeaseListDto> GetLeasesAsync(CancellationToken ct = default) =>
+        SendJsonAsync<LeaseListDto>(HttpMethod.Get, ApiRoutes.Leases, null, ct);
+
+    public async Task ReleaseLeaseAsync(string ownerId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
+        await SendJsonAsync<OkResponse>(HttpMethod.Delete, ApiRoutes.LeasePath(ownerId), null, ct, ownerOverride: ownerId).ConfigureAwait(false);
+    }
+
+    public Task<AudioDevicesDto> GetAudioDevicesAsync(CancellationToken ct = default) =>
+        SendJsonAsync<AudioDevicesDto>(HttpMethod.Get, ApiRoutes.AudioDevices, null, ct);
+
+    public async Task<ServerSnapshotDto> ConnectAudioAsync(AudioConnectRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ServerSnapshotDto snapshot = await SendJsonAsync<ServerSnapshotDto>(HttpMethod.Post, ApiRoutes.AudioConnect, request, ct).ConfigureAwait(false);
+        PublishSnapshot(snapshot);
+        return snapshot;
+    }
+
+    public async Task<ServerSnapshotDto> DisconnectAudioAsync(CancellationToken ct = default)
+    {
+        ServerSnapshotDto snapshot = await SendJsonAsync<ServerSnapshotDto>(HttpMethod.Post, ApiRoutes.AudioDisconnect, new OkResponse(), ct).ConfigureAwait(false);
+        PublishSnapshot(snapshot);
+        return snapshot;
+    }
+
+    public Task<AudioRecognizeResultDto> RecognizeAudioAsync(AudioRecognizeRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return SendJsonAsync<AudioRecognizeResultDto>(HttpMethod.Post, ApiRoutes.AudioRecognize, request, ct);
+    }
+
+    public Task<AudioLabelsDto> GetAudioLabelsAsync(CancellationToken ct = default) =>
+        SendJsonAsync<AudioLabelsDto>(HttpMethod.Get, ApiRoutes.AudioLabels, null, ct);
+
+    public Task<AlertsStreamDto> OpenAlertsStreamAsync(CancellationToken ct = default) =>
+        SendJsonAsync<AlertsStreamDto>(HttpMethod.Post, ApiRoutes.AlertsStream, new OkResponse(), ct);
 
     public Task<HealthResponse> GetHealthAsync(CancellationToken ct = default) =>
         SendJsonAsync<HealthResponse>(HttpMethod.Get, ApiRoutes.Health, null, ct);
@@ -602,7 +914,7 @@ public sealed class ConnectedServer : IServerClient
         public IPadInputSink CreateSink(string sourceId = "ui") => new PadSessionHandle(server, sourceId);
     }
 
-    private sealed class FrameStreamClient(ConnectedServer server) : IFrameStreamClient
+    private sealed class FrameStreamAdapter(ConnectedServer server) : IFrameStreamClient
     {
         public Task ReadFramesAsync(Action<FrameLease> onFrame, CancellationToken ct) => server.ReadFramesAsync(onFrame, ct);
     }
@@ -687,6 +999,8 @@ public sealed class ConnectedServer : IServerClient
 
     private async Task StopCoreAsync(CancellationToken ct, bool stopExternalServer, ServerConnectionState? finalState)
     {
+        await ReleaseOwnLeaseSafeAsync().ConfigureAwait(false);
+
         CancellationTokenSource? run;
         Task? loop;
         lock (_gate)
@@ -724,6 +1038,25 @@ public sealed class ConnectedServer : IServerClient
             RaiseState(state);
     }
 
+    private async Task ReleaseOwnLeaseSafeAsync()
+    {
+        string? owner = _ownerId;
+        _ownerId = null;
+        _options.OwnerId = null;
+        if (string.IsNullOrEmpty(owner)) return;
+        try
+        {
+            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(2));
+            using HttpRequestMessage request = new(HttpMethod.Delete, ApiRoutes.LeasePath(owner));
+            request.Headers.TryAddWithoutValidation(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
+            request.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, owner);
+            using HttpResponseMessage response = await _api.SendAsync(request, cts.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
     private async Task RequestShutdownAsync(CancellationToken ct)
     {
         try
@@ -731,6 +1064,7 @@ public sealed class ConnectedServer : IServerClient
             using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
             cts.CancelAfter(TimeSpan.FromSeconds(2));
             using HttpRequestMessage request = new(HttpMethod.Post, ApiRoutes.Shutdown);
+            PrepareRequest(request);
             using HttpResponseMessage response = await _stream.SendAsync(request, cts.Token).ConfigureAwait(false);
         }
         catch (Exception)

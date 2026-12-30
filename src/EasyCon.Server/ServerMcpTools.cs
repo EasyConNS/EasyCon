@@ -3,6 +3,7 @@
 using EasyCon.Core.Capabilities;
 using EasyCon.Core.LLM.Agent.Tools;
 using EasyCon.Core.LLM.Tools;
+using EasyCon.Core.Maa;
 using EasyCon.Core.Media;
 using EasyCon.Core.Scripting;
 using EasyCon.Protocol;
@@ -38,15 +39,28 @@ public static class ServerMcp
 /// <summary>服务端工具端口：状态与日志从运行时快照/日志缓冲读取；视觉能力来自当前采集帧。</summary>
 internal sealed class ServerToolPorts(ServerRuntime runtime) : IObservabilityPort
 {
-    public DeviceStatusInfo GetDeviceStatus() => new(
-        runtime.Mcu.State().Connected,
-        runtime.Capture.State().Connected,
-        runtime.Pad.State().Connected,
-        runtime.Scripts.Snapshot.State == "running");
+    private string? ActiveOwnerId =>
+        runtime.Scripts.Snapshot is { State: "running", OwnerId: { Length: > 0 } runOwner }
+            ? runOwner
+            : runtime.ActiveLeases().FirstOrDefault(l => l.HeldDevices is { Count: > 0 })?.OwnerId
+              ?? runtime.ActiveLeases().FirstOrDefault()?.OwnerId;
+
+    public DeviceStatusInfo GetDeviceStatus()
+    {
+        ServerSnapshotDto? snapshot = ActiveOwnerId is { } owner ? runtime.Snapshot(owner) : null;
+        return new DeviceStatusInfo(
+            snapshot?.Mcu.Connected ?? false,
+            snapshot?.Capture.Connected ?? false,
+            snapshot?.Pad.Connected ?? false,
+            runtime.Scripts.Snapshot.State == "running");
+    }
 
     public string GetRecentLogs(int maxLines) => runtime.Log.GetRecentText(maxLines);
 
-    public ICaptureSource? GetCaptureSource() => runtime.Capture.State().Connected ? runtime.FrameSource : null;
+    public ICaptureSource? GetCaptureSource() =>
+        ActiveOwnerId is { } owner && runtime.TryGetOwnerCaptureSession(owner, out CaptureSession? session) && session.State().Connected
+            ? new FrameHubCaptureSource(session.Frames)
+            : null;
 }
 
 /// <summary>旧工具集的运行端口适配（仅 stop_script 使用；run_script 由 <see cref="ServerRunScriptTool"/> 带参数提供）。</summary>

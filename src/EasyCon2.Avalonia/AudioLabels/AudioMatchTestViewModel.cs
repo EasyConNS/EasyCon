@@ -1,6 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using EasyCon.Capture.Audio;
+using EasyCon.Client;
+using EasyCon.Protocol;
+using EasyCon2.Avalonia.Connection;
 using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Models;
 using EasyCon2.Avalonia.Services;
@@ -17,7 +20,9 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
     private readonly IUiDispatcher _ui;
     private readonly Func<string?> _scriptPath;
     private AudioMatchTemplate? _template;
-    private AudioMatchMonitor? _monitor;
+    private AudioTemplateListener? _monitor;
+    private byte[]? _templatePcm;
+    private int? _templateSampleRate;
     private CancellationTokenSource? _listening;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _disposed;
@@ -125,10 +130,12 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
                 return;
             // A failed replacement must not leave the previous label armed under the new selection.
             _template = null;
+            _templatePcm = null;
+            _templateSampleRate = null;
             LabelName = "";
             ClearResults();
             RefreshTemplate();
-            (AudioMatchTemplate? template, string name, bool validDuration) = await Task.Run(() =>
+            (AudioMatchTemplate? template, string name, bool validDuration, byte[]? pcm, int sampleRate) = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
                 string path = files[0];
@@ -146,11 +153,14 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
                     name = label.Metadata.Name;
                 }
                 bool duration = clip.DurationSeconds is >= AudioMatchTemplate.MinimumSeconds and <= AudioMatchTemplate.MaximumSeconds;
-                return (duration ? AudioMatchTemplate.Create(clip, token) : null, name, duration);
+                bool usable = duration;
+                return (usable ? AudioMatchTemplate.Create(clip, token) : null, name, duration, usable ? clip.Pcm.ToArray() : null, clip.Format.SampleRate);
             }, token);
             if (_disposed)
                 return;
             _template = template;
+            _templatePcm = template != null ? pcm : null;
+            _templateSampleRate = template != null ? sampleRate : null;
             LabelName = template == null ? "" : name;
             RefreshTemplate();
             SetStatus(!validDuration ? "Text.AudioMatch.InvalidDuration"
@@ -174,14 +184,20 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
         if (_disposed || IsListening || IsBusy || _template == null || !IsSupported)
             return;
         using CancellationTokenSource listening = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        using AudioMatchMonitor monitor = new(_source, _template) { Settings = new AudioMatchSettings(Threshold, CooldownSeconds) };
-        _monitor = monitor;
         _listening = listening;
         ClearResults();
         IsListening = true;
         SetStatus("Text.AudioMatch.WaitingForAudio");
         try
         {
+            if (_source is IRemoteAudioCaptureSource remoteSource)
+            {
+                await RunRemoteRecognitionAsync(remoteSource.ServerClient, listening.Token);
+                return;
+            }
+
+            using AudioTemplateListener monitor = new(_source, _template) { Settings = new AudioMatchSettings(Threshold, CooldownSeconds) };
+            _monitor = monitor;
             await Task.Run(async () =>
             {
                 using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(100));
@@ -201,7 +217,7 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
         {
             SetStatus("Text.AudioMatch.Stopped");
         }
-        catch (Exception ex) { SetStatus("Text.AudioLabel.Error", ex.Message); }
+        catch (Exception ex) { SetStatus("Text.AudioLabel.Error", SafeErrorText(ex)); }
         finally
         {
             _monitor = null;
@@ -210,6 +226,60 @@ public partial class AudioMatchTestViewModel : ObservableObject, IDisposable
             IsListening = false;
         }
     }
+
+    private async Task RunRemoteRecognitionAsync(IServerClient server, CancellationToken token)
+    {
+        AudioRecognizeRequest request = new(
+            "template",
+            LabelName: string.IsNullOrWhiteSpace(LabelName) ? null : LabelName,
+            SampleSeconds: 0.5,
+            TemplatePcm: _templatePcm,
+            TemplateSampleRate: _templateSampleRate,
+            Threshold: Threshold);
+        DateTimeOffset lastHitAt = DateTimeOffset.MinValue;
+        try
+        {
+            using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(300));
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                AudioRecognizeResultDto result = await server.RecognizeAudioAsync(request, token);
+                await _ui.InvokeAsync(() =>
+                {
+                    if (_disposed || token.IsCancellationRequested)
+                        return;
+                    Score = result.Score;
+                    PeakScore = Math.Max(PeakScore, result.Score);
+                    DateTimeOffset now = DateTimeOffset.UtcNow;
+                    if (result.Score >= Threshold && (now - lastHitAt).TotalSeconds >= CooldownSeconds)
+                    {
+                        lastHitAt = now;
+                        HitCount++;
+                        Hits.Insert(0, new AudioMatchHitRow(now.ToLocalTime().ToString("HH:mm:ss.fff"), result.Score, Threshold));
+                        if (Hits.Count > 100)
+                            Hits.RemoveAt(Hits.Count - 1);
+                    }
+                    SetStatus("Text.AudioMatch.Listening");
+                });
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            SetStatus("Text.AudioMatch.Stopped");
+        }
+        catch (ServerApiException ex) when (ex.Code is ApiErrorCodes.DeviceBusy or ApiErrorCodes.AudioBusy or ApiErrorCodes.RunBusy)
+        {
+            SetStatus("Text.AudioMatch.Stopped");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Text.AudioLabel.Error", SafeErrorText(ex));
+        }
+    }
+
+    private static string SafeErrorText(Exception ex) =>
+        ex is ServerApiException api
+            ? (api.Code is ApiErrorCodes.DeviceBusy or ApiErrorCodes.AudioBusy or ApiErrorCodes.RunBusy ? RemotePadCommandChannel.BusyText() : "音频识别服务暂时不可用")
+            : ex.Message;
 
     private void ApplyUpdate(AudioMatchUpdate update)
     {

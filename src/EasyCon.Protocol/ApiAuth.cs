@@ -15,6 +15,9 @@ public static class ApiAuth
     /// <summary>鉴权方案名（标准 Bearer）。</summary>
     public const string Scheme = "Bearer";
 
+    /// <summary>租约身份请求头：携带已激活的 ownerId（easycon-owner-&lt;32hex&gt;）。</summary>
+    public const string OwnerHeaderName = "X-EasyCon-Owner";
+
     /// <summary>临时固定 token；仅用于本地联调，不代表任何安全强度。</summary>
     public const string DefaultToken = "easycon-token-test";
 

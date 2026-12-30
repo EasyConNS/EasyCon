@@ -12,12 +12,12 @@ using System.Collections.Concurrent;
 namespace EasyCon.Server;
 
 /// <summary>
-/// 服务端单片机会话：拥有唯一 <see cref="IControllerSession"/>，负责连接/断开、遗留命令与外部断线识别。
+/// 服务端单片机会话：拥有独立的 <see cref="IControllerSession"/> 与命令队列，负责连接/断开、遗留命令与外部断线识别。
 /// 与 GUI 的 DeviceService 语义一致（自动连接逐个端口重试、失败日志、支持能力检查）。
 /// </summary>
 public sealed class McuSession : IAsyncDisposable
 {
-    internal McuCommandQueue Commands { get; } = new();
+    internal McuCommandQueue Commands { get; }
     private readonly ConcurrentDictionary<string, InputCommandSession> _inputs = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Func<IReadOnlyList<string>> _ports;
@@ -37,9 +37,12 @@ public sealed class McuSession : IAsyncDisposable
     {
         _controller = controller;
         _log = log;
+        Commands = new McuCommandQueue();
         _ports = ports ?? (() => ECCore.GetDeviceNames());
         _controller.StatusChanged += OnStatusChanged;
     }
+
+    public IControllerSession Controller => _controller;
 
     public IReadOnlyList<string> GetPorts() => _ports();
 
@@ -162,6 +165,15 @@ public sealed class McuSession : IAsyncDisposable
             ? "自动连接失败：未枚举到可用串口"
             : $"自动连接失败：{ports.Count} 个端口均未连接成功（{lastError}）");
         return null;
+    }
+
+    /// <summary>脚本自动连接：调用方已持有脚本输入预约，不再重复进入命令队列。</summary>
+    internal string? AutoConnectForScript(CancellationToken token)
+    {
+        _mock = false;
+        string? port = AutoConnectReserved(token);
+        Changed?.Invoke();
+        return port;
     }
 
     private bool TryConnectCore(string port, CancellationToken token, out string? error)

@@ -19,35 +19,35 @@ namespace EasyCon.Server;
 /// </summary>
 public sealed class RecognitionService : IDisposable
 {
-    private readonly FrameHub _frames;
     private readonly Func<string?> _ocrProfilePath;
     private readonly object _gate = new();
     private CapabilityLease? _ocrLease;
     private string? _ocrLeaseProfile;
 
-    public RecognitionService(FrameHub frames, Func<string?> ocrProfilePath)
+    public RecognitionService(Func<string?> ocrProfilePath)
     {
-        _frames = frames;
         _ocrProfilePath = ocrProfilePath;
     }
 
-    public Task<RecognizeResultDto> RecognizeAsync(RecognizeRequestDto request, CancellationToken ct = default)
+    public Task<RecognizeResultDto> RecognizeAsync(RecognizeRequestDto request, FrameHub? frames, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        if (frames == null)
+            throw new ApiException(409, ApiErrorCodes.CaptureNotFound, "当前 owner 租约未连接采集源，无法识别");
         string type = string.IsNullOrWhiteSpace(request.Type)
             ? throw new ApiException(400, ApiErrorCodes.InvalidRequest, "type 不能为空（template-match | ocr | crop）")
             : request.Type.Trim().ToLowerInvariant();
         return type switch
         {
-            "template-match" or "match" => Task.FromResult(MatchLabel(request)),
-            "ocr" => Task.FromResult(Ocr(request, ct)),
-            "crop" => Task.FromResult(Crop(request)),
+            "template-match" or "match" => Task.FromResult(MatchLabel(request, frames)),
+            "ocr" => Task.FromResult(Ocr(request, frames, ct)),
+            "crop" => Task.FromResult(Crop(request, frames)),
             _ => throw new ApiException(400, ApiErrorCodes.InvalidRequest, $"未知识别类型: {request.Type}（应为 template-match | ocr | crop）"),
         };
     }
 
     /// <summary>标签模板匹配：按客户端提交的 ImgLabel JSON 在服务端最新帧上匹配，可附带命中的 ROI 小图。</summary>
-    private RecognizeResultDto MatchLabel(RecognizeRequestDto request)
+    private RecognizeResultDto MatchLabel(RecognizeRequestDto request, FrameHub frames)
     {
         if (string.IsNullOrWhiteSpace(request.LabelJson))
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, "template-match 需要 labelJson");
@@ -72,7 +72,7 @@ public sealed class RecognitionService : IDisposable
         if (string.IsNullOrWhiteSpace(label.name))
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, "标签名称不能为空（labelName 或 labelJson.name）");
 
-        using FrameLease lease = AcquireFrame();
+        using FrameLease lease = AcquireFrame(frames);
         string content = request.LabelJson;
         LegacyLabelSource source = new(label.name, Path.Combine(AppPaths.DataDir, "preview.IL"), content,
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(content))), 0);
@@ -105,7 +105,7 @@ public sealed class RecognitionService : IDisposable
     }
 
     /// <summary>OCR：不传 imageBase64 时取服务端最新帧；与脚本运行共用 ScriptHostAssembler 装配的 OCR 能力。</summary>
-    private RecognizeResultDto Ocr(RecognizeRequestDto request, CancellationToken ct)
+    private RecognizeResultDto Ocr(RecognizeRequestDto request, FrameHub frames, CancellationToken ct)
     {
         byte[]? png = null;
         long? frameId = null, sourceEpoch = null;
@@ -116,7 +116,7 @@ public sealed class RecognitionService : IDisposable
         }
         else
         {
-            using FrameLease lease = AcquireFrame();
+            using FrameLease lease = AcquireFrame(frames);
             png = lease.EncodedPng.ToArray();
             frameId = lease.Metadata.FrameId;
             sourceEpoch = lease.Metadata.SourceEpoch;
@@ -138,7 +138,7 @@ public sealed class RecognitionService : IDisposable
     }
 
     /// <summary>区域裁剪：返回 base64 PNG 小图（用于客户端取局部画面而不传整帧）。</summary>
-    private RecognizeResultDto Crop(RecognizeRequestDto request)
+    private RecognizeResultDto Crop(RecognizeRequestDto request, FrameHub frames)
     {
         RecognizeRoiDto roi = request.Roi ?? throw new ApiException(400, ApiErrorCodes.InvalidRequest, "crop 需要 roi");
         byte[]? png = null;
@@ -150,7 +150,7 @@ public sealed class RecognitionService : IDisposable
         }
         else
         {
-            using FrameLease lease = AcquireFrame();
+            using FrameLease lease = AcquireFrame(frames);
             png = lease.EncodedPng.ToArray();
             frameId = lease.Metadata.FrameId;
             sourceEpoch = lease.Metadata.SourceEpoch;
@@ -170,8 +170,8 @@ public sealed class RecognitionService : IDisposable
             RoiPng: Convert.ToBase64String(cropped.ToBytes(".png")), FrameId: frameId, SourceEpoch: sourceEpoch);
     }
 
-    private FrameLease AcquireFrame() =>
-        _frames.AcquireLatest() ?? throw new ApiException(409, ApiErrorCodes.CaptureNotFound, "没有可用的视频帧");
+    private static FrameLease AcquireFrame(FrameHub frames) =>
+        frames.AcquireLatest() ?? throw new ApiException(409, ApiErrorCodes.CaptureNotFound, "没有可用的视频帧");
 
     /// <summary>供服务端 MCP/工具层复用同一份 OCR 能力（解码与模型初始化仍在服务端）。</summary>
     public IOcrService GetOcr() => AcquireOcr();

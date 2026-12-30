@@ -18,8 +18,9 @@ namespace EasyCon.Server;
 
 /// <summary>
 /// v1 HTTP 宿主：loopback HttpListener，承载 REST（/api/v1）、SSE（/api/v1/events）、
-/// 采集帧流（/api/v1/capture/stream：WebSocket 升级=原始像素，否则回退 MJPEG）、pad WebSocket（/api/v1/pad/sessions/{id}/ws）
-/// 与同端口 MCP（/mcp）。所有错误统一为 <see cref="ApiErrorEnvelope"/>。
+/// 采集帧流（/api/v1/capture/stream：仅 WebSocket 升级且按 owner 会话提供原始像素）、pad WebSocket（/api/v1/pad/sessions/{id}/ws）、
+/// 告警 WebSocket（/api/v1/alerts/stream/{id}/ws）、音频流（/api/v1/audio/stream）与同端口 MCP（/mcp）。
+/// 所有错误统一为 <see cref="ApiErrorEnvelope"/>。
 /// </summary>
 public sealed class ApiHost : IAsyncDisposable
 {
@@ -127,6 +128,7 @@ public sealed class ApiHost : IAsyncDisposable
         try
         {
             string path = ctx.Request.Url?.AbsolutePath ?? "/";
+            string method = ctx.Request.HttpMethod;
             // 鉴权闸门：在任何路由/端点处理之前统一校验（SSE 与 WebSocket 握手同样适用）。
             if (_auth.RequiresAuth(path) && !_auth.IsAuthorized(ctx.Request.Headers[ApiAuth.HeaderName]))
             {
@@ -140,26 +142,76 @@ public sealed class ApiHost : IAsyncDisposable
                 await _mcp.HandleAsync(ctx, ct).ConfigureAwait(false);
                 return;
             }
+
+            // owner 租约闸门：Bearer 鉴权之后、SSE/WS 提前分支之前统一校验。
+            string ownerHeader = ctx.Request.Headers[ApiAuth.OwnerHeaderName] ?? "";
+            string? ownerId = null;
+            if (method == "DELETE" && IsLeaseItemPath(path, out string? pathOwner))
+            {
+                if (ownerHeader.Length > 0)
+                {
+                    if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
+                        return;
+                    if (!string.Equals(ownerId, pathOwner, StringComparison.Ordinal))
+                    {
+                        WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "只能释放与当前 owner 请求头一致的租约");
+                        return;
+                    }
+                }
+            }
+            else if (_auth.RequiresOwner(path, method))
+            {
+                if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
+                    return;
+            }
+            else if (method == "POST" && IsRunStopPath(path) && !string.IsNullOrWhiteSpace(ownerHeader))
+            {
+                if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
+                    return;
+                string? runOwner = _runtime.Scripts.Snapshot.OwnerId;
+                if (!string.IsNullOrEmpty(runOwner) && !string.Equals(runOwner, ownerId, StringComparison.Ordinal))
+                {
+                    WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "脚本由其他 owner 运行中，当前 owner 无权停止");
+                    return;
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(ownerHeader) && _runtime.Leases.Touch(ownerHeader))
+            {
+                ownerId = ownerHeader;
+            }
+
             if (path == ApiRoutes.Events)
             {
-                await HandleSseAsync(ctx, ct).ConfigureAwait(false);
+                await HandleSseAsync(ctx, ownerId, ct).ConfigureAwait(false);
                 return;
             }
             if (path == ApiRoutes.CaptureStream)
             {
+                if (!_runtime.TryGetOwnerCaptureSession(ownerId!, out CaptureSession ownerCapture))
+                    throw new ApiException(409, ApiErrorCodes.NotConnected, "当前 owner 未连接采集设备，无法拉取视频流");
                 if (ctx.Request.IsWebSocketRequest)
-                    await HandleCaptureRawWebSocketAsync(ctx, ct).ConfigureAwait(false);
+                    await HandleCaptureRawWebSocketAsync(ctx, ownerCapture, ct).ConfigureAwait(false);
                 else
-                    await HandleMjpegAsync(ctx, ct).ConfigureAwait(false);
+                    WriteJson(ctx, 200, new { ok = true, message = "capture/stream 仅通过 WebSocket 升级提供当前 owner 的原始帧流。" });
+                return;
+            }
+            if (path == ApiRoutes.AudioStream)
+            {
+                await HandleAudioStreamAsync(ctx, ct).ConfigureAwait(false);
                 return;
             }
             string padPrefix = ApiRoutes.PadSessions + "/";
             if (path.StartsWith(padPrefix, StringComparison.Ordinal) && path.EndsWith("/ws", StringComparison.Ordinal))
             {
-                await HandlePadWebSocketAsync(ctx, path, ct).ConfigureAwait(false);
+                await HandlePadWebSocketAsync(ctx, path, ownerId!, ct).ConfigureAwait(false);
                 return;
             }
-            await DispatchAsync(ctx, path, ct).ConfigureAwait(false);
+            if (ApiRoutes.IsAlertsStreamWsPath(path, out string alertsStreamId))
+            {
+                await HandleAlertsStreamWebSocketAsync(ctx, alertsStreamId, ownerId!, ct).ConfigureAwait(false);
+                return;
+            }
+            await DispatchAsync(ctx, path, ownerId, ct).ConfigureAwait(false);
         }
         catch (ApiException ex)
         {
@@ -187,7 +239,49 @@ public sealed class ApiHost : IAsyncDisposable
         }
     }
 
-    private async Task DispatchAsync(HttpListenerContext ctx, string path, CancellationToken ct)
+    private static bool IsLeaseItemPath(string path, out string? ownerId)
+    {
+        string prefix = ApiRoutes.Leases + "/";
+        if (path.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            string tail = path[prefix.Length..];
+            if (tail.Length > 0 && !tail.Contains('/'))
+            {
+                ownerId = Uri.UnescapeDataString(tail);
+                return true;
+            }
+        }
+        ownerId = null;
+        return false;
+    }
+
+    private static bool IsRunStopPath(string path)
+    {
+        string prefix = ApiRoutes.Runs + "/";
+        return path.StartsWith(prefix, StringComparison.Ordinal)
+            && path.EndsWith("/stop", StringComparison.Ordinal)
+            && path.Length > prefix.Length + "/stop".Length;
+    }
+
+    private bool TryRequireActiveOwner(HttpListenerContext ctx, string ownerHeader, out string? ownerId)
+    {
+        if (string.IsNullOrWhiteSpace(ownerHeader))
+        {
+            WriteError(ctx, 409, ApiErrorCodes.OwnerMissing, $"缺少 {ApiAuth.OwnerHeaderName} 请求头，请先获取 owner 租约");
+            ownerId = null;
+            return false;
+        }
+        if (!_runtime.Leases.Touch(ownerHeader))
+        {
+            WriteError(ctx, 409, ApiErrorCodes.OwnerExpired, "owner 租约不存在或已过期，请重新获取租约");
+            ownerId = null;
+            return false;
+        }
+        ownerId = ownerHeader;
+        return true;
+    }
+
+    private async Task DispatchAsync(HttpListenerContext ctx, string path, string? ownerId, CancellationToken ct)
     {
         string method = ctx.Request.HttpMethod;
         if (method == "GET" && path == "/")
@@ -198,36 +292,61 @@ public sealed class ApiHost : IAsyncDisposable
         if (method == "GET" && path == ApiRoutes.Health)
         {
             ServerInfoDto info = _runtime.Info;
-            WriteJson(ctx, 200, new HealthResponse(true, "easycon", info.Version, info.ApiVersion, info.Id, info.StartedAt));
+            WriteJson(ctx, 200, new HealthResponse(true, "easycon", info.Version, info.ApiVersion, info.Id, info.StartedAt, SupportsOwner: true));
+            return;
+        }
+        if (method == "POST" && path == ApiRoutes.Leases)
+        {
+            string body = await ReadBodyAsync(ctx, ct).ConfigureAwait(false);
+            LeaseAcquireRequest request = string.IsNullOrWhiteSpace(body)
+                ? new LeaseAcquireRequest()
+                : JsonSerializer.Deserialize<LeaseAcquireRequest>(body, ApiJson.Options) ?? new LeaseAcquireRequest();
+            if (!_runtime.Leases.TryAcquire(request.Reuse, out LeaseDto lease, out string? errorCode))
+            {
+                WriteError(ctx, 409, errorCode ?? ApiErrorCodes.OwnerExpired, "指定的 owner 租约不存在或已过期");
+                return;
+            }
+            WriteJson(ctx, 200, _runtime.GetLease(lease.OwnerId) ?? lease);
+            return;
+        }
+        if (method == "GET" && path == ApiRoutes.Leases)
+        {
+            WriteJson(ctx, 200, new LeaseListDto(_runtime.ActiveLeases()));
+            return;
+        }
+        if (method == "DELETE" && IsLeaseItemPath(path, out string? releaseOwner))
+        {
+            _runtime.Leases.Release(releaseOwner!);
+            WriteJson(ctx, 200, new OkResponse());
             return;
         }
         if (method == "GET" && path == ApiRoutes.Snapshot)
         {
-            WriteJson(ctx, 200, _runtime.Snapshot());
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
             return;
         }
         if (method == "GET" && path == ApiRoutes.McuPorts)
         {
-            WriteJson(ctx, 200, new PortsDto(_runtime.Mcu.GetPorts()));
+            WriteJson(ctx, 200, new PortsDto(_runtime.GetOwnerMcu(ownerId!).GetPorts()));
             return;
         }
         if (method == "POST" && path == ApiRoutes.McuConnect)
         {
             ConnectMcuRequest request = await ReadJsonAsync<ConnectMcuRequest>(ctx, ct).ConfigureAwait(false);
-            _runtime.Mcu.Connect(request.Endpoint, ct);
-            WriteJson(ctx, 200, _runtime.Snapshot());
+            _runtime.ConnectMcuForOwner(ownerId!, request, ct);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
             return;
         }
         if (method == "POST" && path == ApiRoutes.McuDisconnect)
         {
-            _runtime.Mcu.Disconnect();
-            WriteJson(ctx, 200, _runtime.Snapshot());
+            _runtime.DisconnectMcuForOwner(ownerId!);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
             return;
         }
         if (method == "POST" && path == ApiRoutes.McuCommand)
         {
             DeviceCommandRequest request = await ReadJsonAsync<DeviceCommandRequest>(ctx, ct).ConfigureAwait(false);
-            WriteJson(ctx, 200, await _runtime.Mcu.ExecuteAsync(request, ct).ConfigureAwait(false));
+            WriteJson(ctx, 200, await _runtime.ExecuteMcuCommandForOwner(ownerId!, request, ct).ConfigureAwait(false));
             return;
         }
         if (method == "PUT" && path == ApiRoutes.McuDebug)
@@ -236,33 +355,33 @@ public sealed class ApiHost : IAsyncDisposable
             bool enabled = document.RootElement.ValueKind == JsonValueKind.Object
                 && document.RootElement.TryGetProperty("enabled", out JsonElement value)
                 && value.ValueKind == JsonValueKind.True;
-            _runtime.Mcu.SetDebug(enabled);
+            _runtime.GetOwnerMcu(ownerId!).SetDebug(enabled);
             WriteJson(ctx, 200, new OkResponse());
             return;
         }
         if (method == "GET" && path == ApiRoutes.CaptureSources)
         {
             string? backend = ctx.Request.QueryString["backend"];
-            WriteJson(ctx, 200, new CaptureSourcesDto(_runtime.Capture.GetSources(string.IsNullOrWhiteSpace(backend) ? null : backend)));
+            WriteJson(ctx, 200, new CaptureSourcesDto(_runtime.GetCaptureSources(ownerId!, string.IsNullOrWhiteSpace(backend) ? null : backend)));
             return;
         }
         if (method == "POST" && path == ApiRoutes.CaptureConnect)
         {
             CaptureConnectRequest request = await ReadJsonAsync<CaptureConnectRequest>(ctx, ct).ConfigureAwait(false);
-            _runtime.Capture.Connect(request);
-            WriteJson(ctx, 200, _runtime.Snapshot());
+            _runtime.ConnectCaptureForOwner(ownerId!, request);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
             return;
         }
         if (method == "POST" && path == ApiRoutes.CaptureDisconnect)
         {
-            _runtime.Capture.Disconnect();
-            WriteJson(ctx, 200, _runtime.Snapshot());
+            _runtime.DisconnectCaptureForOwner(ownerId!);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
             return;
         }
         if (method == "POST" && path == ApiRoutes.Recognize)
         {
             RecognizeRequestDto request = await ReadJsonAsync<RecognizeRequestDto>(ctx, ct).ConfigureAwait(false);
-            RecognizeResultDto result = await _runtime.Recognition.RecognizeAsync(request, ct).ConfigureAwait(false);
+            RecognizeResultDto result = await _runtime.Recognition.RecognizeAsync(request, _runtime.GetOwnerCaptureHub(ownerId), ct).ConfigureAwait(false);
             WriteJson(ctx, 200, result);
             return;
         }
@@ -273,7 +392,7 @@ public sealed class ApiHost : IAsyncDisposable
                 throw new ApiException(400, ApiErrorCodes.InvalidRequest, "缺少 code");
             ToolResult result = await EvalEcsRuntime.ExecuteAsync(
                 request.Code,
-                _runtime.Capture.State().Connected ? _runtime.FrameSource : null,
+                _runtime.GetOwnerCaptureSource(ownerId),
                 _runtime.Recognition.GetOcr(),
                 ct).ConfigureAwait(false);
             WriteJson(ctx, 200, new EvalResultDto(result.Status == ToolResultStatus.Success, result.Content));
@@ -282,12 +401,12 @@ public sealed class ApiHost : IAsyncDisposable
         if (method == "POST" && path == ApiRoutes.Runs)
         {
             ScriptRunRequestDto request = await ReadJsonAsync<ScriptRunRequestDto>(ctx, ct).ConfigureAwait(false);
-            WriteJson(ctx, 202, _runtime.StartRun(request));
+            WriteJson(ctx, 202, _runtime.StartRun(request, ownerId));
             return;
         }
         if (method == "GET" && path == ApiRoutes.RunsCurrent)
         {
-            WriteJson(ctx, 200, _runtime.Snapshot().Script);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
             return;
         }
         if (method == "GET" && path == ApiRoutes.Runs)
@@ -307,16 +426,22 @@ public sealed class ApiHost : IAsyncDisposable
             {
                 string runId = tail[..^"/stop".Length];
                 if (string.IsNullOrEmpty(runId)) throw new ApiException(404, ApiErrorCodes.RunNotFound, "找不到指定的运行");
+                if (!string.IsNullOrEmpty(ownerId))
+                {
+                    string? runOwner = _runtime.Scripts.Snapshot.OwnerId;
+                    if (!string.IsNullOrEmpty(runOwner) && runOwner != ownerId)
+                        throw new ApiException(403, ApiErrorCodes.OwnerMismatch, "脚本由其他 owner 运行中，当前 owner 无权停止");
+                }
                 string? current = _runtime.Scripts.Snapshot.RunId;
                 if (current == runId)
                 {
                     _runtime.StopRun(runId);
-                    WriteJson(ctx, 200, _runtime.Snapshot().Script);
+                    WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
                     return;
                 }
                 bool known = _runtime.GetRuns().Runs.Any(run => run.RunId == runId);
                 if (!known) throw new ApiException(404, ApiErrorCodes.RunNotFound, $"找不到运行: {runId}");
-                WriteJson(ctx, 200, _runtime.Snapshot().Script);
+                WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
                 return;
             }
             if (method == "GET" && tail.Length > 0 && !tail.Contains('/'))
@@ -389,13 +514,47 @@ public sealed class ApiHost : IAsyncDisposable
                 return;
             }
         }
+        if (method == "GET" && path == ApiRoutes.AudioDevices)
+        {
+            WriteJson(ctx, 200, _runtime.Audio.GetDevices());
+            return;
+        }
+        if (method == "POST" && path == ApiRoutes.AudioConnect)
+        {
+            AudioConnectRequest request = await ReadJsonAsync<AudioConnectRequest>(ctx, ct).ConfigureAwait(false);
+            _runtime.Audio.Connect(request.DeviceId, request.SampleRate, ct);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
+            return;
+        }
+        if (method == "POST" && path == ApiRoutes.AudioDisconnect)
+        {
+            await _runtime.Audio.DisconnectAsync(ct).ConfigureAwait(false);
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId));
+            return;
+        }
+        if (method == "POST" && path == ApiRoutes.AudioRecognize)
+        {
+            AudioRecognizeRequest request = await ReadJsonAsync<AudioRecognizeRequest>(ctx, ct).ConfigureAwait(false);
+            WriteJson(ctx, 200, await _runtime.Audio.RecognizeAsync(request, ct).ConfigureAwait(false));
+            return;
+        }
+        if (method == "GET" && path == ApiRoutes.AudioLabels)
+        {
+            WriteJson(ctx, 200, _runtime.Audio.GetLabels());
+            return;
+        }
+        if (method == "POST" && path == ApiRoutes.AlertsStream)
+        {
+            WriteJson(ctx, 200, _runtime.CreateAlertsStream(ownerId!, _port));
+            return;
+        }
         if (method == "POST" && path == ApiRoutes.PadSessions)
         {
             PadSessionRequest? request = null;
             string body = await ReadBodyAsync(ctx, ct).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(body))
                 request = JsonSerializer.Deserialize<PadSessionRequest>(body, ApiJson.Options);
-            WriteJson(ctx, 200, _runtime.Pad.Create(request));
+            WriteJson(ctx, 200, _runtime.Pad.Create(request, ownerId!));
             return;
         }
         if (path.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal))
@@ -404,6 +563,9 @@ public sealed class ApiHost : IAsyncDisposable
             if (tail.EndsWith("/ws", StringComparison.Ordinal)) return;
             if (method == "DELETE" && tail.Length > 0 && !tail.Contains('/'))
             {
+                if (_runtime.Pad.TryGetOwner(tail, out string sessionOwner)
+                    && !string.IsNullOrEmpty(sessionOwner) && sessionOwner != ownerId)
+                    throw new ApiException(403, ApiErrorCodes.OwnerMismatch, "该手柄会话属于其他 owner");
                 _runtime.Pad.Remove(tail);
                 WriteJson(ctx, 200, new OkResponse());
                 return;
@@ -430,7 +592,7 @@ public sealed class ApiHost : IAsyncDisposable
         }
     }
 
-    private async Task HandleSseAsync(HttpListenerContext ctx, CancellationToken ct)
+    private async Task HandleSseAsync(HttpListenerContext ctx, string? ownerId, CancellationToken ct)
     {
         long? lastEventId = null;
         string? header = ctx.Request.Headers["Last-Event-ID"];
@@ -439,7 +601,7 @@ public sealed class ApiHost : IAsyncDisposable
         else if (!string.IsNullOrWhiteSpace(ctx.Request.QueryString["lastEventId"]) && long.TryParse(ctx.Request.QueryString["lastEventId"], out long parsedQuery))
             lastEventId = parsedQuery;
 
-        SseSubscription subscription = _runtime.Events.OpenSse(lastEventId);
+        SseSubscription subscription = _runtime.Events.OpenSse(lastEventId, ownerId);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
@@ -451,7 +613,7 @@ public sealed class ApiHost : IAsyncDisposable
             Stream output = ctx.Response.OutputStream;
             if (subscription.NeedsSnapshot)
             {
-                string snapshotJson = JsonSerializer.Serialize(new ServerEventEnvelope("state", Snapshot: _runtime.Snapshot()), ApiJson.Options);
+                string snapshotJson = JsonSerializer.Serialize(new ServerEventEnvelope("state", Snapshot: _runtime.Snapshot(ownerId), OwnerId: string.IsNullOrEmpty(ownerId) ? null : ownerId), ApiJson.Options);
                 await WriteFrameAsync(output, $"event: state\ndata: {snapshotJson}\n\n", linked.Token).ConfigureAwait(false);
             }
             foreach (string frame in subscription.Replay)
@@ -480,54 +642,11 @@ public sealed class ApiHost : IAsyncDisposable
         await output.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    private async Task HandleMjpegAsync(HttpListenerContext ctx, CancellationToken ct)
-    {
-        ctx.Response.StatusCode = 200;
-        ctx.Response.ContentType = "multipart/x-mixed-replace; boundary=frame";
-        ctx.Response.Headers["Cache-Control"] = "no-store";
-        ctx.Response.SendChunked = true;
-        Stream output = ctx.Response.OutputStream;
-        long lastFrameKey = long.MinValue;
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                bool wrote = false;
-                using (FrameLease? lease = _runtime.Capture.Frames.AcquireLatest())
-                {
-                    if (lease != null)
-                    {
-                        long key = lease.Metadata.SourceEpoch * 1_000_000L + lease.Metadata.FrameId;
-                        if (key != lastFrameKey)
-                        {
-                            lastFrameKey = key;
-                            Cv2.ImEncode(".jpg", lease.Mat, out byte[] jpeg, new[] { new ImageEncodingParam(ImwriteFlags.JpegQuality, 85) });
-                            byte[] header = Encoding.ASCII.GetBytes($"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {jpeg.Length}\r\n\r\n");
-                            await output.WriteAsync(header, ct).ConfigureAwait(false);
-                            await output.WriteAsync(jpeg, ct).ConfigureAwait(false);
-                            await output.WriteAsync("\r\n"u8.ToArray(), ct).ConfigureAwait(false);
-                            await output.FlushAsync(ct).ConfigureAwait(false);
-                            wrote = true;
-                        }
-                    }
-                }
-                await Task.Delay(wrote ? 33 : 10, ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (IOException) { }
-        catch (HttpListenerException) { }
-        finally
-        {
-            try { ctx.Response.Close(); } catch { }
-        }
-    }
-
     /// <summary>
-    /// 原始帧 WebSocket 流：服务端统一归一化为 BGR3 后直接拷贝 Mat 像素（跳过 JPEG 编解码），
-    /// 按帧去重、~30fps 节流。线格式见 <see cref="RawFrameCodec"/>。仅在客户端以 WebSocket 升级请求 /capture/stream 时走此路径。
+    /// 原始帧 WebSocket 流：仅服务当前 owner 已连接的 <paramref name="ownerSession"/>，
+    /// 服务端统一归一化为 BGR3 后直接拷贝 Mat 像素（跳过 JPEG 编解码），按帧去重、~30fps 节流。线格式见 <see cref="RawFrameCodec"/>。
     /// </summary>
-    private async Task HandleCaptureRawWebSocketAsync(HttpListenerContext ctx, CancellationToken ct)
+    private async Task HandleCaptureRawWebSocketAsync(HttpListenerContext ctx, CaptureSession ownerSession, CancellationToken ct)
     {
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         HttpListenerWebSocketContext wsContext = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
@@ -539,7 +658,7 @@ public sealed class ApiHost : IAsyncDisposable
             while (!linked.Token.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
                 bool wrote = false;
-                using (FrameLease? lease = _runtime.Capture.Frames.AcquireLatest())
+                using (FrameLease? lease = ownerSession.Frames.AcquireLatest())
                 {
                     if (lease != null && !lease.Mat.Empty())
                     {
@@ -595,12 +714,18 @@ public sealed class ApiHost : IAsyncDisposable
         return bgr;
     }
 
-    private async Task HandlePadWebSocketAsync(HttpListenerContext ctx, string path, CancellationToken ct)
+    private async Task HandlePadWebSocketAsync(HttpListenerContext ctx, string path, string ownerId, CancellationToken ct)
     {
-        string id = path[(ApiRoutes.PadSessions.Length + 1)..^"/ws".Length];
-        if (!_runtime.Pad.Contains(id))
+        string id = Uri.UnescapeDataString(path[(ApiRoutes.PadSessions.Length + 1)..^"/ws".Length]);
+        if (!_runtime.Pad.TryGetOwner(id, out string sessionOwner))
         {
             WriteError(ctx, 404, ApiErrorCodes.PadSessionNotFound, $"找不到手柄会话: {id}");
+            try { ctx.Response.Close(); } catch { }
+            return;
+        }
+        if (!string.IsNullOrEmpty(sessionOwner) && !string.Equals(sessionOwner, ownerId, StringComparison.Ordinal))
+        {
+            WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "该手柄会话属于其他 owner");
             try { ctx.Response.Close(); } catch { }
             return;
         }
@@ -614,12 +739,102 @@ public sealed class ApiHost : IAsyncDisposable
         try
         {
             HttpListenerWebSocketContext wsContext = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
-            await _runtime.Pad.HandleSocketAsync(id, wsContext.WebSocket, linked.Token).ConfigureAwait(false);
+            await _runtime.Pad.HandleSocketAsync(id, wsContext.WebSocket, linked.Token, ownerId).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (WebSocketException) { }
         finally
         {
+            try { ctx.Response.Close(); } catch { }
+        }
+    }
+
+    private async Task HandleAlertsStreamWebSocketAsync(HttpListenerContext ctx, string streamId, string ownerId, CancellationToken ct)
+    {
+        if (!_runtime.TryGetAlertsStreamOwner(streamId, out string boundOwner))
+        {
+            WriteError(ctx, 404, ApiErrorCodes.InvalidRequest, $"找不到告警流: {streamId}");
+            try { ctx.Response.Close(); } catch { }
+            return;
+        }
+        if (!string.Equals(boundOwner, ownerId, StringComparison.Ordinal))
+        {
+            WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "告警流属于其他 owner");
+            try { ctx.Response.Close(); } catch { }
+            return;
+        }
+        if (!ctx.Request.IsWebSocketRequest)
+        {
+            WriteError(ctx, 400, ApiErrorCodes.InvalidRequest, "告警流需要 WebSocket 升级请求");
+            try { ctx.Response.Close(); } catch { }
+            return;
+        }
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            HttpListenerWebSocketContext wsContext = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
+            await _runtime.HandleAlertsStreamWebSocketAsync(streamId, wsContext.WebSocket, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        finally
+        {
+            try { ctx.Response.Close(); } catch { }
+        }
+    }
+
+    private async Task HandleAudioStreamAsync(HttpListenerContext ctx, CancellationToken ct)
+    {
+        if (!ctx.Request.IsWebSocketRequest)
+        {
+            WriteJson(ctx, 200, new { ok = true, message = "Use WebSocket upgrade for raw PCM16 LE stream (AudioFrameCodec 64-byte header)." });
+            return;
+        }
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        HttpListenerWebSocketContext wsContext = await ctx.AcceptWebSocketAsync(null).ConfigureAwait(false);
+        WebSocket socket = wsContext.WebSocket;
+        System.Threading.Channels.Channel<byte[]> channel = System.Threading.Channels.Channel.CreateBounded<byte[]>(
+            new System.Threading.Channels.BoundedChannelOptions(64)
+            {
+                FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+        long sequence = 0;
+        void OnChunk(byte[] pcm, int sampleRate, int channels, long timestampNs)
+        {
+            if (pcm.Length == 0) return;
+            int safeChannels = Math.Max(1, channels);
+            byte[] packet = new byte[AudioFrameCodec.HeaderSize + pcm.Length];
+            AudioFrameCodec.WriteHeader(packet, sampleRate, safeChannels, 16, pcm.Length / (2 * safeChannels),
+                pcm.Length, timestampNs, Interlocked.Increment(ref sequence));
+            pcm.CopyTo(packet, AudioFrameCodec.HeaderSize);
+            channel.Writer.TryWrite(packet);
+        }
+
+        _runtime.Audio.Pcm16Available += OnChunk;
+        try
+        {
+            while (!linked.Token.IsCancellationRequested && socket.State == WebSocketState.Open)
+            {
+                byte[] packet = await channel.Reader.ReadAsync(linked.Token).ConfigureAwait(false);
+                await socket.SendAsync(new ArraySegment<byte>(packet), WebSocketMessageType.Binary,
+                    endOfMessage: true, linked.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException) { }
+        catch (IOException) { }
+        finally
+        {
+            _runtime.Audio.Pcm16Available -= OnChunk;
+            try
+            {
+                if (socket.State == WebSocketState.Open)
+                    await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "audio-stream-end", CancellationToken.None).ConfigureAwait(false);
+            }
+            catch { }
+            socket.Dispose();
             try { ctx.Response.Close(); } catch { }
         }
     }

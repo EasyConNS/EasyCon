@@ -10,9 +10,9 @@ public sealed record ApiErrorEnvelope(ApiError Error);
 
 public sealed record OkResponse(bool Ok = true);
 
-public sealed record HealthResponse(bool Ok, string Service, string ServiceVersion, int ApiVersion, string ServerId, DateTimeOffset StartedAt);
+public sealed record HealthResponse(bool Ok, string Service, string ServiceVersion, int ApiVersion, string ServerId, DateTimeOffset StartedAt, bool SupportsOwner = false);
 
-public sealed record ServerInfoDto(string Id, string Version, int ApiVersion, DateTimeOffset StartedAt);
+public sealed record ServerInfoDto(string Id, string Version, int ApiVersion, DateTimeOffset StartedAt, bool SupportsOwner = false);
 
 public sealed record McuStateDto(
     bool Connected,
@@ -22,7 +22,10 @@ public sealed record McuStateDto(
     bool? ConsoleConnected,
     bool SupportsLegacyCommands,
     long ConnectionEpoch,
-    string? LastError);
+    string? LastError,
+    McuFlashProgressDto? FlashProgress = null);
+
+public sealed record McuFlashProgressDto(string? Owner, int Percent, string? LastError = null);
 
 public sealed record CaptureStateDto(
     bool Connected,
@@ -37,6 +40,18 @@ public sealed record CaptureStateDto(
 
 public sealed record PadStateDto(bool Connected, string? SourceId, int Clients);
 
+public sealed record LeaseDto(
+    string OwnerId,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset LastSeenAt,
+    long TtlMs,
+    IReadOnlyList<string>? HeldDevices = null,
+    IReadOnlyList<string>? HeldPadSessions = null);
+
+public sealed record LeaseListDto(IReadOnlyList<LeaseDto> Active);
+
+public sealed record LeaseAcquireRequest(string? Reuse = null);
+
 public sealed record ScriptLastResultDto(string RunId, string Outcome, string? ErrorCode, long ElapsedMs, string Cleanup, string? DiagnosticPath);
 
 public sealed record ScriptStateDto(
@@ -45,7 +60,8 @@ public sealed record ScriptStateDto(
     string? Name,
     DateTimeOffset? StartedAt,
     bool StopRequested,
-    ScriptLastResultDto? LastResult);
+    ScriptLastResultDto? LastResult,
+    string? OwnerId = null);
 
 public sealed record ServerOptionsDto(string? OcrProfile);
 
@@ -55,7 +71,17 @@ public sealed record ServerSnapshotDto(
     CaptureStateDto Capture,
     PadStateDto Pad,
     ScriptStateDto Script,
-    ServerOptionsDto Options);
+    ServerOptionsDto Options,
+    LeaseListDto? Leases = null,
+    AudioStateDto? Audio = null);
+
+public sealed record AudioStateDto(
+    bool Connected,
+    string? SourceId = null,
+    double Level = 0,
+    string? DeviceName = null,
+    string? Status = null,
+    string? Error = null);
 
 public sealed record LogLineDto(string Level, string Text, string? Color);
 
@@ -70,7 +96,8 @@ public sealed record AlertEventDto(
     string? Provider = null,
     bool? Ok = null,
     string? Detail = null,
-    DateTimeOffset? OccurredAt = null);
+    DateTimeOffset? OccurredAt = null,
+    string? OwnerId = null);
 
 /// <summary>SSE 事件信封；Kind: state / log / run / alert。未用字段为 null 且不序列化。</summary>
 public sealed record ServerEventEnvelope(
@@ -86,7 +113,8 @@ public sealed record ServerEventEnvelope(
     string? Provider = null,
     bool? Ok = null,
     string? Detail = null,
-    DateTimeOffset? OccurredAt = null);
+    DateTimeOffset? OccurredAt = null,
+    string? OwnerId = null);
 
 public sealed record ScriptRunRequestDto(
     string SourceKind,
@@ -152,6 +180,23 @@ public sealed record PadSessionRequest(string? SourceId);
 
 public sealed record PadSessionDto(string SessionId, string WsUrl);
 
+public sealed record AlertsStreamDto(string WsUrl);
+
+public sealed record AudioDeviceDto(string DeviceId, string Name);
+
+public sealed record AudioDevicesDto(IReadOnlyList<AudioDeviceDto> Devices);
+
+public sealed record AudioConnectRequest(string DeviceId, int? SampleRate = null);
+
+public sealed record AudioRecognizeRequest(string Mode, string? LabelName = null, double? SampleSeconds = null,
+    byte[]? TemplatePcm = null, int? TemplateSampleRate = null, int? Threshold = null);
+
+public sealed record AudioRecognizeResultDto(int Score, string? LabelName = null, int FrameCount = 0, double SampleSeconds = 0);
+
+public sealed record AudioLabelItemDto(string Name, string MetadataPath);
+
+public sealed record AudioLabelsDto(IReadOnlyList<AudioLabelItemDto> Labels);
+
 /// <summary>识别 ROI（相对源图像坐标；Width/Height &lt;= 0 表示取到边界）。</summary>
 public sealed record RecognizeRoiDto(int X, int Y, int Width, int Height);
 
@@ -186,14 +231,32 @@ public sealed record OptionsPatch(string? OcrProfile);
 
 public sealed record PadReportDto(int Button, int Hat, int Lx, int Ly, int Rx, int Ry);
 
-/// <summary>pad WebSocket 帧。Type: key / direction / hat / report / reset。</summary>
+/// <summary>pad WebSocket 帧。Type: key / direction / hat / report / reset / cmd / keepalive。</summary>
 public sealed record PadFrameDto(
     string Type,
     int? KeyCode = null,
     bool? Down = null,
     string? Side = null,
     string? Direction = null,
-    PadReportDto? Report = null);
+    PadReportDto? Report = null,
+    string? OwnerId = null,
+    string? Cmd = null,
+    int? ChunkSeq = null,
+    byte[]? Bytes = null,
+    string? SessionId = null,
+    string? Key = null,
+    int? Duration = null,
+    int? TotalChunks = null,
+    int? X = null,
+    int? Y = null);
+
+/// <summary>pad WebSocket 下行命令/错误回执（非手柄输入帧）。</summary>
+public sealed record PadCommandResultDto(
+    string Type,
+    string? Cmd = null,
+    string? Message = null,
+    bool? Ok = null,
+    string? SessionId = null);
 
 /// <summary>告警配置（server 所有）；字段名与 server <c>alert.json</c> 一致。</summary>
 public sealed record AlertConfigDto(

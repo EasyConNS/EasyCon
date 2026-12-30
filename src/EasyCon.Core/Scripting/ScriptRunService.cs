@@ -22,7 +22,7 @@ public sealed record ScriptRunRequest(string? FilePath, string? Content, string?
 public sealed record ScriptRunResultInfo(string RunId, string Outcome, string? ErrorCode, long ElapsedMs, string Cleanup, string? DiagnosticPath);
 
 /// <summary>脚本运行状态快照；Idle 时 RunId 为空，lastResult 保留上一次结果。</summary>
-public sealed record ScriptRunStateSnapshot(string State, string? RunId, string? Name, DateTimeOffset? StartedAt, bool StopRequested, ScriptRunResultInfo? LastResult);
+public sealed record ScriptRunStateSnapshot(string State, string? RunId, string? Name, DateTimeOffset? StartedAt, bool StopRequested, ScriptRunResultInfo? LastResult, string? OwnerId = null);
 
 public sealed record ScriptStartResult(bool Started, string? RunId, string? BusyRunId, string? ErrorCode, string? Message);
 
@@ -40,14 +40,20 @@ public sealed class ScriptRunService
     private readonly Func<CancellationToken, string?> _autoConnectMcu;
     private readonly Func<IDisposable>? _reserveInput;
     private readonly Func<bool>? _isMockMcu;
+    private readonly Func<string?, FrameHub?>? _frameHubForOwner;
+    private readonly Func<string?, bool>? _isMcuConnectedForOwner;
+    private readonly Func<string?, bool>? _isMockMcuForOwner;
+    private readonly Func<string?, CancellationToken, string?>? _autoConnectMcuForOwner;
+    private readonly Func<string?, IControllerSession?>? _controllerForOwner;
+    private readonly Func<string?, IDisposable?>? _reserveInputForOwner;
     private readonly LegacyCompatibilityProfile _compatibility;
-    private readonly HostRunCoordinator _runs;
     private readonly IScriptEngine _engine = new EasyScriptEngine();
     private readonly object _gate = new();
 
     private CancellationTokenSource? _cts;
     private Task? _runTask;
     private string? _runId;
+    private string? _runOwnerId;
     private string? _runName;
     private DateTimeOffset? _startedAt;
     private bool _stopRequested;
@@ -59,7 +65,10 @@ public sealed class ScriptRunService
     public ScriptRunService(IControllerSession controller, FrameHub frames, ILogService log,
         IAlertService? alert, IAudioCaptureSource? audio, Func<CancellationToken, string?> autoConnectMcu,
         LegacyCompatibilityProfile compatibility = LegacyCompatibilityProfile.LegacyGui,
-        string? ocrProfilePath = null, Func<bool>? isMockMcu = null, Func<IDisposable>? reserveInput = null)
+        string? ocrProfilePath = null, Func<bool>? isMockMcu = null, Func<IDisposable>? reserveInput = null,
+        Func<string?, FrameHub?>? frameHubForOwner = null, Func<string?, bool>? isMcuConnectedForOwner = null,
+        Func<string?, bool>? isMockMcuForOwner = null, Func<string?, CancellationToken, string?>? autoConnectMcuForOwner = null,
+        Func<string?, IControllerSession?>? controllerForOwner = null, Func<string?, IDisposable?>? reserveInputForOwner = null)
     {
         _controller = controller;
         _frames = frames;
@@ -69,9 +78,14 @@ public sealed class ScriptRunService
         _autoConnectMcu = autoConnectMcu;
         _reserveInput = reserveInput;
         _isMockMcu = isMockMcu;
+        _frameHubForOwner = frameHubForOwner;
+        _isMcuConnectedForOwner = isMcuConnectedForOwner;
+        _isMockMcuForOwner = isMockMcuForOwner;
+        _autoConnectMcuForOwner = autoConnectMcuForOwner;
+        _controllerForOwner = controllerForOwner;
+        _reserveInputForOwner = reserveInputForOwner;
         _compatibility = compatibility;
         OcrProfilePath = ocrProfilePath;
-        _runs = new HostRunCoordinator(controller, frames);
     }
 
     /// <summary>Maa OCR 参数映射 JSON；为空则用默认 OCR 引擎（Tesseract）。</summary>
@@ -89,12 +103,12 @@ public sealed class ScriptRunService
         {
             lock (_gate)
                 return new ScriptRunStateSnapshot(_runId == null ? "idle" : "running", _runId, _runName, _startedAt,
-                    _stopRequested, _lastResult);
+                    _stopRequested, _lastResult, _runOwnerId);
         }
     }
 
     /// <summary>启动一次运行；文件在接收请求时读取。异常（文件不存在/内容互斥）向上抛出由 API 映射。</summary>
-    public ScriptStartResult Start(ScriptRunRequest request)
+    public ScriptStartResult Start(ScriptRunRequest request, string? ownerId = null)
     {
         string? scriptDir = null;
         string? logicalPath = null;
@@ -143,6 +157,7 @@ public sealed class ScriptRunService
             if (_runId != null)
                 return new ScriptStartResult(false, null, _runId, "run-busy", "脚本已在运行中");
             _runId = Guid.NewGuid().ToString("N");
+            _runOwnerId = ownerId;
             _runName = displayName;
             _startedAt = DateTimeOffset.UtcNow;
             _stopRequested = false;
@@ -150,7 +165,7 @@ public sealed class ScriptRunService
             _cts = new CancellationTokenSource();
             CancellationToken token = _cts.Token;
             string runId = _runId;
-            _runTask = Task.Run(() => Execute(runId, token, content, logicalPath, scriptDir, labelRoot, sourcePath, request.Args ?? [], displayName));
+            _runTask = Task.Run(() => Execute(runId, token, ownerId, content, logicalPath, scriptDir, labelRoot, sourcePath, request.Args ?? [], displayName));
             _log.AddLog($"开始运行脚本: {displayName}");
             StateChanged?.Invoke();
             return new ScriptStartResult(true, runId, null, null, null);
@@ -175,6 +190,20 @@ public sealed class ScriptRunService
         return true;
     }
 
+    /// <summary>仅当当前运行属于指定 owner 租约时停止该运行（租约释放时联动终止）。</summary>
+    public bool StopForOwner(string? ownerId, string? reason = null)
+    {
+        if (string.IsNullOrEmpty(ownerId)) return false;
+        string? runId;
+        lock (_gate)
+        {
+            if (_runId == null || !string.Equals(_runOwnerId, ownerId, StringComparison.Ordinal)) return false;
+            runId = _runId;
+        }
+        if (!string.IsNullOrWhiteSpace(reason)) _log.AddLog(reason);
+        return Stop(runId);
+    }
+
     /// <summary>等待当前运行结束（无运行则立即完成）；超时返回 false。</summary>
     public async Task<bool> WaitForIdleAsync(TimeSpan timeout)
     {
@@ -185,11 +214,13 @@ public sealed class ScriptRunService
         return finished == task;
     }
 
-    private void Execute(string runId, CancellationToken token, string? content, string? logicalPath,
+    private void Execute(string runId, CancellationToken token, string? ownerId, string? content, string? logicalPath,
         string? scriptDir, string? labelRoot, string? sourcePath, string[] args, string name)
     {
         string outcome = "failed";
+        HostRunCoordinator? runHost = null;
         string? errorCode = null;
+        FrameHub? runFrames = _frameHubForOwner != null ? _frameHubForOwner(ownerId) : _frames;
         bool pythonRun = IsPythonScript(logicalPath ?? sourcePath ?? name);
         string? pythonErrorCode = null;
         try
@@ -197,7 +228,7 @@ public sealed class ScriptRunService
             token.ThrowIfCancellationRequested();
             if (pythonRun)
             {
-                ExecutePython(runId, token, content!, logicalPath ?? sourcePath ?? name, scriptDir, args, out pythonErrorCode);
+                ExecutePython(runId, token, ownerId, content!, logicalPath ?? sourcePath ?? name, scriptDir, args, out pythonErrorCode);
                 outcome = pythonErrorCode != null ? "failed" : "succeeded";
                 errorCode = pythonErrorCode;
                 _log.AddLog("Python 脚本运行结束");
@@ -234,14 +265,15 @@ public sealed class ScriptRunService
 
             bool hasKeyAction = session.Info.KeyAction;
             bool needImageRecognition = ScriptHardwareRequirements.RequiresLiveCapture(session.Info);
-            using IDisposable? reservation = hasKeyAction ? _reserveInput?.Invoke() : null;
-            bool mock = _isMockMcu?.Invoke() == true;
+            using IDisposable? reservation = hasKeyAction ? ReserveInputForOwner(ownerId) : null;
+            bool mock = ResolveMockForOwner(ownerId);
+            token.ThrowIfCancellationRequested();
 
-            if (hasKeyAction && !mock && !_controller.InputConnected)
+            if (hasKeyAction && !mock && !ResolvePadConnectedForOwner(ownerId))
             {
                 _log.AddLog("脚本需要单片机，尝试自动连接...");
                 // 连接结果（成功的端口/协议、失败汇总）由自动连接委托方记录，此处不重复写日志。
-                string? connected = _autoConnectMcu(token);
+                string? connected = _autoConnectMcuForOwner != null ? _autoConnectMcuForOwner(ownerId, token) : _autoConnectMcu(token);
                 token.ThrowIfCancellationRequested();
                 if (connected == null)
                 {
@@ -250,31 +282,34 @@ public sealed class ScriptRunService
                 }
             }
 
-            if (hasKeyAction && !mock && !_controller.InputConnected)
+            if (hasKeyAction && !mock && !ResolvePadConnectedForOwner(ownerId))
             {
                 _log.AddLog("❌ 脚本包含按键操作，需要连接单片机");
                 errorCode = "device-not-connected";
                 return;
             }
-            if (needImageRecognition && !_frames.CaptureConnected)
+            if (needImageRecognition && runFrames?.CaptureConnected != true)
             {
-                _log.AddLog("❌ 脚本包含图像识别操作，需要连接视频源");
+                _log.AddLog("❌ 脚本包含图像识别操作，需要当前 owner 租约连接视频源");
                 errorCode = "capture-not-connected";
                 return;
             }
 
-            _runs.Run("ecs", sourcePath ?? logicalPath, hasKeyAction && !mock, token, scope =>
+            runHost = new HostRunCoordinator(ResolveControllerForOwner(ownerId), runFrames);
+            runHost.RunWithFrames("ecs", sourcePath ?? logicalPath, hasKeyAction && !mock, token, scope =>
             {
-                var frameDelegate = FrameDelegateFactory.CreateFrame(() => scope.AcquireFrame(_frames.AcquireLatest));
+                var frameDelegate = FrameDelegateFactory.CreateFrame(() => runFrames != null ? scope.AcquireFrame(runFrames.AcquireLatest) : null);
                 using MaaVisionService? vision = generation == null ? null : new MaaVisionService(generation,
-                    () => scope.AcquireFrame(_frames.AcquireLatest), scope.Token);
+                    () => runFrames != null ? scope.AcquireFrame(runFrames.AcquireLatest) : null, scope.Token);
 
                 using CapabilityLease lease = ScriptHostAssembler.Assemble(new ScriptHostContext
                 {
                     PadInput = hasKeyAction
                         ? mock
                             ? new PadInputAdapter(new MockPad())
-                            : scope.CreatePad(DelayType.HighResolution)
+                            : ResolvePadConnectedForOwner(ownerId)
+                                ? scope.CreatePad(DelayType.HighResolution)
+                                : null
                         : null,
                     Console = new ConsoleIoAdapter(_log, _alert),
                     Frame = frameDelegate,
@@ -291,7 +326,7 @@ public sealed class ScriptRunService
                     throw new InvalidOperationException("脚本包含按键操作，但运行能力中未装配输入设备");
 
                 session.Run(scope.Token, lease.Capabilities);
-            }, requiresCapture: needImageRecognition, compatibilityProfile: nameof(LegacyCompatibilityProfile.LegacyGui),
+            }, runFrames, requiresCapture: needImageRecognition, compatibilityProfile: nameof(LegacyCompatibilityProfile.LegacyGui),
                 resourceGeneration: generation?.Id, runId: runId);
             _log.AddLog("脚本运行完成");
         }
@@ -321,7 +356,7 @@ public sealed class ScriptRunService
         }
         finally
         {
-            HostRunResult? native = _runs.LastResult;
+            HostRunResult? native = runHost?.LastResult;
             if (native != null && native.RunId != runId)
                 native = null;
             if (native != null)
@@ -348,6 +383,7 @@ public sealed class ScriptRunService
                 if (_runId == runId)
                 {
                     _runId = null;
+                    _runOwnerId = null;
                     _runTask = null;
                     _cts?.Dispose();
                     _cts = null;
@@ -358,31 +394,45 @@ public sealed class ScriptRunService
         }
     }
 
-    private void ExecutePython(string runId, CancellationToken token, string content, string? logicalPath,
+    private bool ResolveMockForOwner(string? ownerId)
+        => (_isMockMcuForOwner != null ? _isMockMcuForOwner(ownerId) : _isMockMcu?.Invoke()) == true;
+
+    private bool ResolvePadConnectedForOwner(string? ownerId)
+        => _isMcuConnectedForOwner != null ? _isMcuConnectedForOwner(ownerId) : _controller.InputConnected;
+
+    private IControllerSession ResolveControllerForOwner(string? ownerId) =>
+        (_controllerForOwner?.Invoke(ownerId)) ?? _controller;
+
+    private IDisposable? ReserveInputForOwner(string? ownerId) =>
+        _reserveInputForOwner != null ? _reserveInputForOwner(ownerId) : _reserveInput?.Invoke();
+
+    private void ExecutePython(string runId, CancellationToken token, string? ownerId, string content, string? logicalPath,
         string? scriptDir, string[] args, out string? errorCode)
     {
         errorCode = null;
-        using IDisposable? reservation = _reserveInput?.Invoke();
-        bool mock = _isMockMcu?.Invoke() == true;
+        using IDisposable? reservation = ReserveInputForOwner(ownerId);
+        bool mock = ResolveMockForOwner(ownerId);
 
         // Python 脚本可动态调用手柄：若已自动连接成功则注入真实输入，否则不注入以免误报未连接；显式 mock 模式注入虚拟手柄。
-        bool padReady = _controller.InputConnected || mock;
+        bool padReady = ResolvePadConnectedForOwner(ownerId) || mock;
         if (!padReady)
         {
-            string? connected = _autoConnectMcu(token);
+            string? connected = _autoConnectMcuForOwner != null ? _autoConnectMcuForOwner(ownerId, token) : _autoConnectMcu(token);
             token.ThrowIfCancellationRequested();
-            padReady = connected != null || _controller.InputConnected;
+            padReady = connected != null || ResolvePadConnectedForOwner(ownerId);
         }
 
-        bool captureReady = _frames.CaptureConnected;
-        _runs.Run("python", logicalPath, padReady && !mock, token, scope =>
+        FrameHub? runFrames = _frameHubForOwner != null ? _frameHubForOwner(ownerId) : _frames;
+        bool captureReady = runFrames?.CaptureConnected == true;
+        HostRunCoordinator runHost = new(ResolveControllerForOwner(ownerId), runFrames);
+        runHost.RunWithFrames("python", logicalPath, padReady && !mock, token, scope =>
         {
-            var frameDelegate = FrameDelegateFactory.CreateFrame(() => scope.AcquireFrame(_frames.AcquireLatest));
+            var frameDelegate = FrameDelegateFactory.CreateFrame(() => runFrames != null ? scope.AcquireFrame(runFrames.AcquireLatest) : null);
             using CapabilityLease lease = ScriptHostAssembler.Assemble(new ScriptHostContext
             {
                 PadInput = mock
                     ? new PadInputAdapter(new MockPad())
-                    : _controller.InputConnected
+                    : ResolvePadConnectedForOwner(ownerId)
                         ? scope.CreatePad(DelayType.HighResolution)
                         : null,
                 Console = new ConsoleIoAdapter(_log, _alert),
@@ -418,10 +468,10 @@ public sealed class ScriptRunService
                 _log.AddLog($"Python 运行出错: {detail}");
                 throw new ControllerOperationException("python-script-error", pyEx.Message);
             }
-        }, requiresCapture: false, compatibilityProfile: nameof(LegacyCompatibilityProfile.LegacyGui),
+        }, runFrames, requiresCapture: false, compatibilityProfile: nameof(LegacyCompatibilityProfile.LegacyGui),
             resourceGeneration: null, runId: runId);
 
-        HostRunResult? native = _runs.LastResult;
+        HostRunResult? native = runHost.LastResult;
         if (native != null && native.RunId == runId && native.BusinessStatus is not "Succeeded")
         {
             errorCode = native.BusinessStatus == "Cancelled" || token.IsCancellationRequested

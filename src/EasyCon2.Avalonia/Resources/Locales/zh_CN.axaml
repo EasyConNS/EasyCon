@@ -343,6 +343,7 @@
     <x:String x:Key="Text.DrawingBoard.Interrupted">已中断 · 完成 {0}</x:String>
     <x:String x:Key="Text.DrawingBoard.Error">画图中断: {0}</x:String>
     <x:String x:Key="Text.DrawingBoard.Busy">手柄正被脚本或其他任务占用，请先停止后再画</x:String>
+    <x:String x:Key="Text.Msg.DeviceBusy">设备被占用</x:String>
     <x:String x:Key="Text.DrawingBoard.Disconnected">手柄连接已断开</x:String>
     <!-- Audio label editor -->
     <x:String x:Key="Text.AudioLabel.Title">声音标签</x:String>

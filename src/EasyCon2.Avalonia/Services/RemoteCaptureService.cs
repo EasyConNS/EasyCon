@@ -186,12 +186,15 @@ public sealed class RemoteCaptureService : ICaptureService, IDisposable
             {
                 try
                 {
-                    await _server.Frames.ReadFramesAsync(lease =>
+                    using FrameStreamClient stream = new(_server);
+                    await stream.ConnectAsync(cts.Token).ConfigureAwait(false);
+                    await foreach (RawCaptureFrame frame in stream.StreamAsync(cts.Token).WithCancellation(cts.Token).ConfigureAwait(false))
                     {
-                        _store.Publish(lease);
+                        _store.Publish(FrameLease.Create(frame.Width, frame.Height, frame.Channels, frame.Pixels, frame.FrameId, frame.SourceEpoch));
                         first.TrySetResult();
                         cts.Cancel();
-                    }, cts.Token).ConfigureAwait(false);
+                        break;
+                    }
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception) { }
@@ -285,12 +288,16 @@ public sealed class RemoteCaptureService : ICaptureService, IDisposable
             {
                 try
                 {
-                    await _server.Frames.ReadFramesAsync(lease => _store.Publish(lease), token).ConfigureAwait(false);
+                    using FrameStreamClient stream = new(_server);
+                    await stream.ConnectAsync(token).ConfigureAwait(false);
+                    await foreach (RawCaptureFrame frame in stream.StreamAsync(token).WithCancellation(token).ConfigureAwait(false))
+                        _store.Publish(FrameLease.Create(frame.Width, frame.Height, frame.Channels, frame.Pixels, frame.FrameId, frame.SourceEpoch));
                 }
-                catch (OperationCanceledException) { break; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
                 catch (Exception) { }
                 if (token.IsCancellationRequested || !IsConnected || !_server.IsConnected) break;
-                await Task.Delay(200, token).ConfigureAwait(false);
+                try { await Task.Delay(TimeSpan.FromSeconds(2), token).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
             }
         }
         catch (OperationCanceledException) { }

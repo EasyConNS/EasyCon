@@ -13,6 +13,19 @@ public sealed class ServerApiException : Exception
     public HttpStatusCode? StatusCode { get; }
     public JsonElement? Details { get; }
 
+    /// <summary>错误详情 <c>details.heldBy</c> 中的当前持有方标识；不存在或类型不符时返回 null。</summary>
+    public string? HeldBy
+    {
+        get
+        {
+            if (Details is { ValueKind: JsonValueKind.Object } details
+                && details.TryGetProperty("heldBy", out JsonElement value)
+                && value.ValueKind == JsonValueKind.String)
+                return value.GetString();
+            return null;
+        }
+    }
+
     public ServerApiException(string code, string message, HttpStatusCode? statusCode = null, JsonElement? details = null)
         : base(message)
     {

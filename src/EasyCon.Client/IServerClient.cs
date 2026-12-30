@@ -42,6 +42,44 @@ public interface IServerClient : IAsyncDisposable
     Uri ResolveWebSocketUri(string wsUrl);
     Task ConnectWebSocketAsync(ClientWebSocket socket, Uri uri, CancellationToken ct = default);
     Task ShutdownAsync();
+
+    /// <summary>当前进程内存中的租约 ownerId（尚未获取租约时为 null）。</summary>
+    string? CurrentOwnerId => null;
+
+    /// <summary>进程内租约 ownerId 变更时触发（事件参数为新 ownerId，可能为 null）。</summary>
+    event Action<string?>? OwnerIdChanged { add { } remove { } }
+
+    Task<LeaseDto> AcquireLeaseAsync(string? reuse = null, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<LeaseListDto> GetLeasesAsync(CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task ReleaseLeaseAsync(string ownerId, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    Task<AudioDevicesDto> GetAudioDevicesAsync(CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<ServerSnapshotDto> ConnectAudioAsync(AudioConnectRequest request, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<ServerSnapshotDto> DisconnectAudioAsync(CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<AudioRecognizeResultDto> RecognizeAudioAsync(AudioRecognizeRequest request, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+    Task<AudioLabelsDto> GetAudioLabelsAsync(CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    /// <summary>申请告警分发 WebSocket 流地址（携带 owner 头，由服务端按 owner 隔离）。</summary>
+    Task<AlertsStreamDto> OpenAlertsStreamAsync(CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    /// <summary>打开携带 owner 头与鉴权头的 SSE 事件流（调用方负责释放返回的响应）。</summary>
+    Task<HttpResponseMessage> OpenEventStreamAsync(string? lastEventId = null, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    /// <summary>把 <c>/api/v1/...</c> 路径或 ws/http(s) URL 解析为 WebSocket URI。</summary>
+    Uri BuildWebSocketUri(string pathAndQuery) => ResolveWebSocketUri(pathAndQuery);
+
+    /// <summary>为 WebSocket 握手设置 Bearer 鉴权与当前进程 owner 请求头。</summary>
+    void ConfigureOwnerWebSocket(ClientWebSocketOptions options) { }
 }
 
 public interface ISnapshotClient

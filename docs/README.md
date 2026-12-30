@@ -24,6 +24,7 @@
 | [Framework.md](Framework.md) | 工程依赖图、宿主能力装配与资源所有权、统一编译、桌面执行和单片机导出 |
 | [Maa.md](Maa.md) | Maa 架构：组合根、模块独立性、输入/采集/运行协调、标签转换、识别、OCR 试点、CLI 命令 |
 | [ServerArchitecture.md](ServerArchitecture.md) | 前台 UI + 后台 server 架构：进程边界、HTTP/SSE/WS/MJPEG 协议、脚本运行模型 |
+| [OwnerLeaseArchitecture.md](OwnerLeaseArchitecture.md) | 多前端 GUI owner 临时租约契约：双因子鉴权、按 owner 设备分片、pad WS 命令帧、远端音频识别与流通道 |
 | [Pipeline.md](Pipeline.md) | 源码 → EcxImage 统一编译链路、链接期行为、单一事实源落点表 |
 | [ModuleImportRules.md](ModuleImportRules.md) | 模块导入规则 R1–R5/R7、自动边收敛、编译序与常见误区 |
 | [ModuleSystem.md](ModuleSystem.md) | 接口式独立编译、Merkle 缓存键、接口完备性清单、缓存 GC |

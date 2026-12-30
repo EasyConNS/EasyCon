@@ -495,7 +495,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _updateService = updateService ?? new GiteeUpdateService();
         _fileStorage = fileStorage ?? new LocalFileStorage();
         _fileSystem = fileSystem ?? LocalFileSystem.Instance;
-        _audioCaptureSource = audioSource ?? new WasapiAudioCapture();
+        _audioCaptureSource = audioSource ?? new UnavailableAudioCaptureSource();
         ServerStatus = serverStatus ?? new ServerStatusViewModel(null, uiDispatcher);
 
         // 连接编排子 ViewModel（Switch 必须先于 Controller：后者依赖前者的连接状态）

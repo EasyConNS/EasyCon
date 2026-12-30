@@ -86,7 +86,8 @@ public sealed class PadSessionHandle : IPadInputSink, IAsyncDisposable
 
     private async Task SendCoreAsync(PadFrameDto frame, CancellationToken ct)
     {
-        string json = JsonSerializer.Serialize(frame, ApiJson.Options);
+        PadFrameDto effective = frame.OwnerId != null ? frame : frame with { OwnerId = _server.CurrentOwnerId };
+        string json = JsonSerializer.Serialize(effective, ApiJson.Options);
         byte[] bytes = Encoding.UTF8.GetBytes(json);
         await _socket!.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
     }

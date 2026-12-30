@@ -278,6 +278,99 @@ public class RepoContractTests
     }
 
     [Test]
+    public void OwnerLease_SourceBoundaries_Enforced()
+    {
+        string srcRoot = Path.Combine(RepoRoot, "src");
+        string avalonia = Path.Combine(srcRoot, "EasyCon2.Avalonia");
+        List<string> violations = [];
+
+        foreach (string file in RepoFiles(srcRoot, "*.cs"))
+        {
+            string relative = Path.GetRelativePath(RepoRoot, file).Replace('\\', '/');
+            string text = File.ReadAllText(file);
+            if (text.Contains("__server__", StringComparison.Ordinal))
+                violations.Add($"{relative}: 禁止保留 owner 名 __server__");
+            if (file.Contains($"{Path.DirectorySeparatorChar}{"EasyCon2.Avalonia"}{Path.DirectorySeparatorChar}")
+                || file.Contains($"{Path.DirectorySeparatorChar}{"EasyCon.Client"}{Path.DirectorySeparatorChar}"))
+            {
+                if (text.Contains("\"X-EasyCon-Owner\"", StringComparison.Ordinal))
+                    violations.Add($"{relative}: 头名字面量只允许集中在 EasyCon.Protocol/ApiAuth.cs（请用 ApiAuth.OwnerHeaderName）");
+                if (text.Contains("LeaseTable", StringComparison.Ordinal))
+                    violations.Add($"{relative}: 非 Server 工程不得引用 LeaseTable");
+            }
+        }
+
+        Assert.That(Directory.GetFiles(avalonia, "*", SearchOption.AllDirectories), Is.Not.Empty);
+        string runtimeSource = Path.Combine(srcRoot, "EasyCon.Server", "ServerRuntime.cs");
+        string runtimeText = File.ReadAllText(runtimeSource);
+        Assert.That(runtimeText, Does.Contain("ConcurrentDictionary<string, McuSession>")
+            .And.Contain("ConcurrentDictionary<string, CaptureSession>"), "MCU/采集必须按 owner 分片");
+        Assert.That(runtimeText, Does.Not.Contain("public McuSession Mcu")
+            .And.Not.Contain("public CaptureSession Capture")
+            .And.Not.Contain("MaaHostSession")
+            .And.Not.Contain("_mcuOwnerId")
+            .And.Not.Contain("PerOwner"),
+            "ServerRuntime 不得持有全局共享 MCU/采集会话或全局连接归属指针");
+        Assert.That(File.Exists(Path.Combine(srcRoot, "EasyCon.Server", "LeaseTable.cs")), Is.True);
+        Assert.That(File.ReadAllText(Path.Combine(srcRoot, "EasyCon.Server", "ApiAuthGate.cs")), Does.Contain("RequiresOwner"));
+        string configStateSource = File.ReadAllText(Path.Combine(srcRoot, "EasyCon.Configuration", "ConfigState.cs"));
+        Assert.That(configStateSource, Does.Not.Contain("OwnerId").And.Not.Contain("owner_id"),
+            "owner 是每次 GUI 启动申请的临时租约，严禁持久化到 ConfigState/config.json");
+
+        Assert.That(violations, Is.Empty, "owner 租约源码边界违规：\n" + string.Join("\n", violations));
+    }
+
+    [Test]
+    public void OwnerLease_UiAndAudioBoundaries_Enforced()
+    {
+        string avalonia = Path.Combine(RepoRoot, "src", "EasyCon2.Avalonia");
+        string client = Path.Combine(RepoRoot, "src", "EasyCon.Client");
+        HashSet<string> bannedGuiAudio = new(StringComparer.Ordinal)
+        {
+            "WasapiAudioCapture", "AudioRecognition", "AudioMatchMonitor", "LeaseTable", "OwnerHeaderName",
+        };
+        List<string> violations = [];
+
+        foreach (string file in RepoFiles(avalonia, "*.cs"))
+        {
+            string relative = Path.GetRelativePath(RepoRoot, file).Replace('\\', '/');
+            SyntaxNode root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
+            foreach (SimpleNameSyntax name in root.DescendantNodes().OfType<SimpleNameSyntax>())
+            {
+                if (bannedGuiAudio.Contains(name.Identifier.ValueText))
+                    violations.Add($"{relative}: GUI 不得引用 {name.Identifier.ValueText}");
+            }
+
+            if (!file.EndsWith("ViewModel.cs", StringComparison.Ordinal))
+                continue;
+            foreach (PropertyDeclarationSyntax property in root.DescendantNodes().OfType<PropertyDeclarationSyntax>())
+            {
+                if (!property.Modifiers.Any(SyntaxKind.PublicKeyword))
+                    continue;
+                string propName = property.Identifier.ValueText;
+                if (propName.Contains("Owner", StringComparison.Ordinal)
+                    || propName.Contains("Lease", StringComparison.Ordinal))
+                {
+                    violations.Add($"{relative}: ViewModel 不得暴露 owner/租约展示属性 {propName}");
+                }
+            }
+        }
+
+        foreach (string file in RepoFiles(client, "*.cs"))
+        {
+            SyntaxNode root = CSharpSyntaxTree.ParseText(File.ReadAllText(file)).GetRoot();
+            if (root.DescendantNodes().OfType<SimpleNameSyntax>().Any(n => n.Identifier.ValueText == "AudioRecognition"))
+                violations.Add($"{Path.GetRelativePath(RepoRoot, file)}: Client 不得调用本地 AudioRecognition");
+        }
+
+        string serverAudio = Path.Combine(RepoRoot, "src", "EasyCon.Server", "ServerAudioService.cs");
+        Assert.That(File.Exists(serverAudio), Is.True, "server 端音频识别服务 ServerAudioService.cs 必须存在");
+        Assert.That(File.ReadAllText(serverAudio), Does.Contain("AudioRecognition"), "server 端必须复用 AudioRecognition");
+
+        Assert.That(violations, Is.Empty, "GUI 音频/owner 展示边界违规：\n" + string.Join("\n", violations));
+    }
+
+    [Test]
     public void UiBuildArtifacts_ExcludeHostDependenciesAndNativeLibraries()
     {
 #if DEBUG

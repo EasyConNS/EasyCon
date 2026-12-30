@@ -37,11 +37,16 @@ public static class ServeCommand
         {
             Description = "CPython 共享库路径（server 运行 .py 脚本时使用）",
         };
+        Option<string?> ownerTtlOption = new Option<string?>("--owner-ttl")
+        {
+            Description = "owner 租约闲置超时（分钟数如 30，或 hh:mm:ss 时长；默认 30 分钟）",
+        };
         command.Options.Add(portOption);
         command.Options.Add(mcpOption);
         command.Options.Add(parentOption);
         command.Options.Add(ocrOption);
         command.Options.Add(pythonDllOption);
+        command.Options.Add(ownerTtlOption);
         command.SetAction((parseResult, cancellationToken) =>
             RunAsync(
                 parseResult.GetValue(portOption),
@@ -49,13 +54,15 @@ public static class ServeCommand
                 parseResult.GetValue(parentOption),
                 parseResult.GetValue(ocrOption),
                 parseResult.GetValue(pythonDllOption),
+                parseResult.GetValue(ownerTtlOption),
                 cancellationToken));
         return command;
     }
 
     private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, int? parentPid, string? ocrProfile,
-        string? pythonDllPath, CancellationToken ct)
+        string? pythonDllPath, string? ownerTtlText, CancellationToken ct)
     {
+        TimeSpan? ownerTtl = ParseOwnerTtl(ownerTtlText);
         using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ConsoleCancelEventHandler onCancel = (_, e) =>
         {
@@ -68,7 +75,7 @@ public static class ServeCommand
             _ = WatchParentAsync(parentPid.Value, cts);
         }
 
-        ServerRuntime runtime = new(ocrProfile, pythonDllPath: pythonDllPath);
+        ServerRuntime runtime = new(ocrProfile, pythonDllPath: pythonDllPath, ownerTtl: ownerTtl);
         int actualPort = port;
         try
         {
@@ -159,5 +166,25 @@ public static class ServeCommand
         {
             cts.Cancel();
         }
+    }
+
+    private static TimeSpan? ParseOwnerTtl(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double minutes))
+        {
+            return minutes > 0 ? TimeSpan.FromMinutes(minutes) : throw new ArgumentException("--owner-ttl 必须大于 0 分钟");
+        }
+
+        if (TimeSpan.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out TimeSpan span) && span > TimeSpan.Zero)
+        {
+            return span;
+        }
+
+        throw new ArgumentException($"无效的 --owner-ttl 值: {text}（示例: 30 或 00:30:00）");
     }
 }

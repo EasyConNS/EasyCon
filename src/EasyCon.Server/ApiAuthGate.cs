@@ -57,6 +57,46 @@ public sealed class ApiAuthGate
         return CryptographicOperations.FixedTimeEquals(expected, actual);
     }
 
+    /// <summary>
+    /// 路径维度 owner 白名单（不含方法限定的特例时按宽松口径返回）。
+    /// 需要带 owner 的精确 HTTP 方法组合（POST /runs、DELETE /leases/{id}）在
+    /// <see cref="RequiresOwner(string, string?)"/> 或 ApiHost 中结合方法判定。
+    /// </summary>
+    public bool RequiresOwner(string path) => RequiresOwner(path, null);
+
+    /// <summary>结合 HTTP 方法判定是否需要 <c>X-EasyCon-Owner</c> 头。</summary>
+    public bool RequiresOwner(string path, string? method = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.Equals(ApiRoutes.Events, StringComparison.Ordinal)) return true;
+        if (path.Equals(ApiRoutes.McuPorts, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.McuConnect, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.McuDisconnect, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.McuCommand, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.McuDebug, StringComparison.Ordinal))
+            return true;
+        if (path.Equals(ApiRoutes.CaptureSources, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.CaptureConnect, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.CaptureDisconnect, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.CaptureStream, StringComparison.Ordinal))
+            return true;
+        if (path.Equals(ApiRoutes.PadSessions, StringComparison.Ordinal)
+            || path.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal))
+            return true;
+        if (path.Equals(ApiRoutes.AlertsStream, StringComparison.Ordinal)
+            || path.StartsWith(ApiRoutes.AlertsStream + "/", StringComparison.Ordinal))
+            return true;
+        if (path.Equals(ApiRoutes.Leases, StringComparison.Ordinal)) return false;
+        if (path.StartsWith(ApiRoutes.Leases + "/", StringComparison.Ordinal))
+        {
+            string tail = path[(ApiRoutes.Leases.Length + 1)..];
+            return tail.Length > 0 && !tail.Contains('/') && (method == null || string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase));
+        }
+        if (path.Equals(ApiRoutes.Runs, StringComparison.Ordinal))
+            return method == null || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
     private static bool IsMcpPath(string path)
         => path.Equals(ApiRoutes.Mcp, StringComparison.OrdinalIgnoreCase)
             || path.StartsWith(ApiRoutes.Mcp + "/", StringComparison.OrdinalIgnoreCase);

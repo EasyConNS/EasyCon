@@ -175,22 +175,59 @@ public sealed class McuCommandTests
     [Test]
     public async Task Busy_UsesHttpConflictAndStableCode()
     {
-        await using ServerRuntime runtime = new();
+        string dir = Path.Combine(Path.GetTempPath(), "easycon-busy-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        await using ServerRuntime runtime = new(optionsPath: Path.Combine(dir, "options.json"),
+            alertConfigPath: Path.Combine(dir, "alert.json"));
         await using ApiHost host = new(runtime, 0);
         await host.StartAsync(default);
         using HttpClient client = new() { BaseAddress = new Uri(host.BaseUrl) };
         client.DefaultRequestHeaders.Authorization = new(ApiAuth.Scheme, ApiAuth.DefaultToken);
-        using (runtime.Mcu.ReserveScriptInput())
+        try
         {
-            foreach (string path in new[] { ApiRoutes.McuCommand, ApiRoutes.McuDisconnect, ApiRoutes.McuConnect })
+            using (HttpResponseMessage missingOwner = await client.PostAsJsonAsync(ApiRoutes.McuCommand, new { op = "get-version" }))
             {
-                using HttpResponseMessage response = await client.PostAsJsonAsync(path, new { op = "reset", endpoint = "mock" });
-                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
-                Assert.That((await response.Content.ReadFromJsonAsync<ApiErrorEnvelope>())!.Error.Code, Is.EqualTo(ApiErrorCodes.DeviceBusy));
+                Assert.That(missingOwner.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+                Assert.That((await missingOwner.Content.ReadFromJsonAsync<ApiErrorEnvelope>())!.Error.Code, Is.EqualTo(ApiErrorCodes.OwnerMissing));
             }
+
+            string ownerId = "";
+            using (HttpResponseMessage acquired = await client.PostAsync(ApiRoutes.Leases, new StringContent("{}", System.Text.Encoding.UTF8, "application/json")))
+            {
+                Assert.That(acquired.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+                ownerId = (await acquired.Content.ReadFromJsonAsync<LeaseDto>())!.OwnerId;
+                client.DefaultRequestHeaders.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, ownerId);
+            }
+
+            using (HttpResponseMessage disallowedOp = await client.PostAsJsonAsync(ApiRoutes.McuCommand, new { op = "reset" }))
+            {
+                Assert.That(disallowedOp.StatusCode, Is.EqualTo(HttpStatusCode.BadRequest));
+                Assert.That((await disallowedOp.Content.ReadFromJsonAsync<ApiErrorEnvelope>())!.Error.Code, Is.EqualTo(ApiErrorCodes.InvalidRequest));
+            }
+
+            McuSession ownerMcu = runtime.GetOwnerMcu(ownerId);
+            using (ownerMcu.ReserveScriptInput())
+            {
+                foreach ((string Path, object Body) in new (string, object)[]
+                {
+                    (ApiRoutes.McuCommand, new { op = "get-version" }),
+                    (ApiRoutes.McuDisconnect, new { }),
+                    (ApiRoutes.McuConnect, new { endpoint = "mock" }),
+                })
+                {
+                    using HttpResponseMessage response = await client.PostAsJsonAsync(Path, Body);
+                    Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+                    Assert.That((await response.Content.ReadFromJsonAsync<ApiErrorEnvelope>())!.Error.Code, Is.EqualTo(ApiErrorCodes.DeviceBusy));
+                }
+            }
+            ownerMcu.Connect("mock");
+            Assert.That((await ownerMcu.ExecuteAsync(new("reset"))).Ok, Is.True);
+            Assert.That(runtime.Snapshot(ownerId).Mcu.Connected, Is.True, "owner 自己的快照应看到其已连接的 mock MCU");
         }
-        runtime.Mcu.Connect("mock");
-        Assert.That((await runtime.Mcu.ExecuteAsync(new("reset"))).Ok, Is.True);
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
 }

@@ -135,13 +135,13 @@ public sealed class ApiAuthTests
     }
 
     [Test]
-    public async Task Sse_WithoutToken_Returns401_AndWithToken_OpensEventStream()
+    public async Task Sse_WithoutToken_Returns401_AndWithTokenAndOwner_OpensEventStream()
     {
         string dir = TempDir();
         try
         {
             await using ServerRuntime runtime = new(optionsPath: Path.Combine(dir, "options.json"),
-                alertConfigPath: Path.Combine(dir, "alert.json"));
+                alertConfigPath: Path.Combine(dir, "alert.json"), ownerTtl: TimeSpan.FromMinutes(30));
             await using ApiHost host = new(runtime, 0);
             await host.StartAsync(CancellationToken.None);
 
@@ -151,11 +151,20 @@ public sealed class ApiAuthTests
                 Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             }
 
+            using (HttpClient noOwner = CreateClient(host, ApiAuth.DefaultToken))
+            {
+                using HttpResponseMessage response = await noOwner.GetAsync(ApiRoutes.Events).ConfigureAwait(false);
+                Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+                Assert.That((await ReadErrorAsync(response).ConfigureAwait(false)).Error.Code, Is.EqualTo(ApiErrorCodes.OwnerMissing));
+            }
+
+            string ownerId = await AcquireOwnerAsync(host).ConfigureAwait(false);
             using (HttpClient authorized = CreateClient(host, ApiAuth.DefaultToken))
             using (CancellationTokenSource cts = new(TimeSpan.FromSeconds(10)))
             {
                 using HttpRequestMessage request = new(HttpMethod.Get, ApiRoutes.Events);
                 request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+                request.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, ownerId);
                 using HttpResponseMessage response = await authorized
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
                     .ConfigureAwait(false);
@@ -170,28 +179,62 @@ public sealed class ApiAuthTests
     }
 
     [Test]
-    public async Task WebSocketHandshake_WithoutToken_IsRejected_AndWithToken_Connects()
+    public async Task WebSocketHandshake_RequiresBearerAndValidOwner_AndRejectsCrossOwnerStream()
     {
         string dir = TempDir();
         try
         {
             await using ServerRuntime runtime = new(optionsPath: Path.Combine(dir, "options.json"),
-                alertConfigPath: Path.Combine(dir, "alert.json"));
+                alertConfigPath: Path.Combine(dir, "alert.json"), ownerTtl: TimeSpan.FromMinutes(30));
             await using ApiHost host = new(runtime, 0);
             await host.StartAsync(CancellationToken.None);
-            Uri wsUri = new($"ws://127.0.0.1:{host.Port}{ApiRoutes.CaptureStream}");
+            string ownerA = await AcquireOwnerAsync(host).ConfigureAwait(false);
+            string ownerB = await AcquireOwnerAsync(host).ConfigureAwait(false);
+            Uri captureWsUri = new($"ws://127.0.0.1:{host.Port}{ApiRoutes.CaptureStream}");
 
-            using (ClientWebSocket rejected = new())
+            // 1. 无 Bearer：401。
+            using (ClientWebSocket noToken = new())
             using (CancellationTokenSource rejectCts = new(TimeSpan.FromSeconds(15)))
             {
                 await Assert.ThrowsAsync<WebSocketException>(async () =>
-                    await rejected.ConnectAsync(wsUri, rejectCts.Token).ConfigureAwait(false));
+                    await noToken.ConnectAsync(captureWsUri, rejectCts.Token).ConfigureAwait(false));
+            }
+
+            // 2. 有 Bearer 无 owner：409 owner-missing。
+            using (ClientWebSocket noOwner = new())
+            using (CancellationTokenSource rejectCts = new(TimeSpan.FromSeconds(15)))
+            {
+                noOwner.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(ApiAuth.DefaultToken));
+                await Assert.ThrowsAsync<WebSocketException>(async () =>
+                    await noOwner.ConnectAsync(captureWsUri, rejectCts.Token).ConfigureAwait(false));
+            }
+
+            // 3. 有 owner 但未连采集卡：409 not-connected。
+            using (ClientWebSocket notConnected = new())
+            using (CancellationTokenSource rejectCts = new(TimeSpan.FromSeconds(15)))
+            {
+                notConnected.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(ApiAuth.DefaultToken));
+                notConnected.Options.SetRequestHeader(ApiAuth.OwnerHeaderName, ownerA);
+                await Assert.ThrowsAsync<WebSocketException>(async () =>
+                    await notConnected.ConnectAsync(captureWsUri, rejectCts.Token).ConfigureAwait(false));
+            }
+
+            // 4. 告警 WS：创建者本人可连，其他 owner 拒绝。
+            string wsUrl = await CreateAlertsStreamAsync(host, ownerA).ConfigureAwait(false);
+            using (ClientWebSocket wrongOwner = new())
+            using (CancellationTokenSource rejectCts = new(TimeSpan.FromSeconds(15)))
+            {
+                wrongOwner.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(ApiAuth.DefaultToken));
+                wrongOwner.Options.SetRequestHeader(ApiAuth.OwnerHeaderName, ownerB);
+                await Assert.ThrowsAsync<WebSocketException>(async () =>
+                    await wrongOwner.ConnectAsync(new Uri(wsUrl), rejectCts.Token).ConfigureAwait(false));
             }
 
             using ClientWebSocket accepted = new();
             using CancellationTokenSource acceptCts = new(TimeSpan.FromSeconds(15));
             accepted.Options.SetRequestHeader(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(ApiAuth.DefaultToken));
-            await accepted.ConnectAsync(wsUri, acceptCts.Token).ConfigureAwait(false);
+            accepted.Options.SetRequestHeader(ApiAuth.OwnerHeaderName, ownerA);
+            await accepted.ConnectAsync(new Uri(wsUrl), acceptCts.Token).ConfigureAwait(false);
             Assert.That(accepted.State, Is.EqualTo(WebSocketState.Open));
             // 服务端只单向推帧，不回握手关闭帧：用 CloseOutputAsync 避免等待对端响应。
             using CancellationTokenSource closeCts = new(TimeSpan.FromSeconds(15));
@@ -201,6 +244,26 @@ public sealed class ApiAuthTests
         {
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
+    }
+
+    private static async Task<string> AcquireOwnerAsync(ApiHost host)
+    {
+        using HttpClient client = CreateClient(host, ApiAuth.DefaultToken);
+        using HttpResponseMessage response = await client.PostAsync(ApiRoutes.Leases, new StringContent("{}", Encoding.UTF8, "application/json")).ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        LeaseDto lease = JsonSerializer.Deserialize<LeaseDto>(await response.Content.ReadAsStringAsync(), ApiJson.Options)!;
+        return lease.OwnerId;
+    }
+
+    private static async Task<string> CreateAlertsStreamAsync(ApiHost host, string ownerId)
+    {
+        using HttpClient client = CreateClient(host, ApiAuth.DefaultToken);
+        using HttpRequestMessage request = new(HttpMethod.Post, ApiRoutes.AlertsStream);
+        request.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, ownerId);
+        using HttpResponseMessage response = await client.SendAsync(request).ConfigureAwait(false);
+        Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+        AlertsStreamDto stream = JsonSerializer.Deserialize<AlertsStreamDto>(await response.Content.ReadAsStringAsync(), ApiJson.Options)!;
+        return stream.WsUrl;
     }
 
     [Test]

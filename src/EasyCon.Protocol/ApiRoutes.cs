@@ -28,8 +28,50 @@ public static class ApiRoutes
     public const string AlertsQqVerify = "/api/v1/alerts/qq/verify";
     public const string AlertsQqBind = "/api/v1/alerts/qq/bind";
     public const string PadSessions = "/api/v1/pad/sessions";
+    public const string Leases = "/api/v1/leases";
+    public const string AudioDevices = "/api/v1/audio/devices";
+    public const string AudioConnect = "/api/v1/audio/connect";
+    public const string AudioDisconnect = "/api/v1/audio/disconnect";
+    public const string AudioStream = "/api/v1/audio/stream";
+    public const string AudioRecognize = "/api/v1/audio/recognize";
+    public const string AudioLabels = "/api/v1/audio/labels";
+    public const string AlertsStream = "/api/v1/alerts/stream";
     public const string Shutdown = "/api/v1/shutdown";
     public const string Mcp = "/mcp";
+
+    public static string LeasePath(string ownerId) => $"{Leases}/{Uri.EscapeDataString(ownerId)}";
+
+    public static string PadSessionPath(string sessionId) => $"{PadSessions}/{Uri.EscapeDataString(sessionId)}";
+
+    public static string PadSessionWsPath(string sessionId) => $"{PadSessions}/{Uri.EscapeDataString(sessionId)}/ws";
+
+    public static string AlertsStreamWsPath(string streamId) => $"{AlertsStream}/{Uri.EscapeDataString(streamId)}/ws";
+
+    public static bool IsPadSessionWsPath(string path, out string sessionId)
+    {
+        sessionId = string.Empty;
+        if (!path.StartsWith(PadSessions + "/", StringComparison.OrdinalIgnoreCase) ||
+            !path.EndsWith("/ws", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string middle = path[(PadSessions.Length + 1)..^3];
+        if (middle.Length == 0 || middle.Contains('/'))
+            return false;
+        sessionId = Uri.UnescapeDataString(middle);
+        return true;
+    }
+
+    public static bool IsAlertsStreamWsPath(string path, out string streamId)
+    {
+        streamId = string.Empty;
+        if (!path.StartsWith(AlertsStream + "/", StringComparison.OrdinalIgnoreCase) ||
+            !path.EndsWith("/ws", StringComparison.OrdinalIgnoreCase))
+            return false;
+        string middle = path[(AlertsStream.Length + 1)..^3];
+        if (middle.Length == 0 || middle.Contains('/'))
+            return false;
+        streamId = Uri.UnescapeDataString(middle);
+        return true;
+    }
 }
 
 /// <summary>稳定错误码（程序逻辑只用 code；message 是 UI 展示文案）。</summary>
@@ -46,6 +88,11 @@ public static class ApiErrorCodes
     public const string CapabilityMissing = "capability-missing";
     public const string CaptureBusy = "capture-busy";
     public const string CaptureNotFound = "capture-not-found";
+    public const string AudioBusy = "audio-busy";
+    public const string AudioNotFound = "audio-not-found";
+    public const string OwnerMissing = "owner-missing";
+    public const string OwnerExpired = "owner-expired";
+    public const string OwnerMismatch = "owner-mismatch";
     public const string Unsupported = "unsupported";
     public const string Unauthorized = "unauthorized";
     public const string Internal = "internal";

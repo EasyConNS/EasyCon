@@ -27,8 +27,12 @@ public sealed class HostRunCoordinator(IControllerSession controller, FrameHub? 
 
     public HostRunResult Run(string entryKind, string? source, bool requiresInput, CancellationToken token,
         Action<HostRunScope> execute, bool requiresCapture = false, string compatibilityProfile = "EasyCon.Legacy", string? resourceGeneration = null, string? runId = null)
+        => RunWithFrames(entryKind, source, requiresInput, token, execute, frames, requiresCapture, compatibilityProfile, resourceGeneration, runId);
+
+    public HostRunResult RunWithFrames(string entryKind, string? source, bool requiresInput, CancellationToken token,
+        Action<HostRunScope> execute, FrameHub? runFrames, bool requiresCapture = false, string compatibilityProfile = "EasyCon.Legacy", string? resourceGeneration = null, string? runId = null)
     {
-        using HostRunScope scope = new(controller, frames, token, requiresInput, requiresCapture, runId);
+        using HostRunScope scope = new(controller, runFrames, token, requiresInput, requiresCapture, runId);
         Stopwatch elapsed = Stopwatch.StartNew();
         string status = "Succeeded";
         string? error = null;

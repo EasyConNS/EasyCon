@@ -19,16 +19,18 @@ public sealed class RemoteControllerSession : IControllerDevice
     private readonly ConnectedServer _server;
     private readonly ILogService _log;
     private readonly PadConnection _pad;
+    private readonly RemotePadCommandChannel? _commands;
     private readonly Channel<PadFrameDto> _frames;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _writer;
     private readonly object _reportGate = new();
     private readonly SwitchReport _report = new();
 
-    public RemoteControllerSession(ConnectedServer server, ILogService log)
+    public RemoteControllerSession(ConnectedServer server, ILogService log, RemotePadCommandChannel? commands = null)
     {
         _server = server;
         _log = log;
+        _commands = commands;
         _pad = new PadConnection(server, "ui");
         _frames = Channel.CreateBounded<PadFrameDto>(new BoundedChannelOptions(512)
         {
@@ -61,16 +63,21 @@ public sealed class RemoteControllerSession : IControllerDevice
 
     public IPadInput CreatePad() => new RemotePadInput(this);
 
-    /// <summary>手柄控制抽象的串口命令通道：经 server 的 MCU 命令端点下发（异步，失败记录日志）。</summary>
+    /// <summary>手柄控制抽象的命令通道：允许的指令走 HTTP，其余走手柄 WS 命令帧（失败返回 Ok=false 并记日志）。</summary>
     public async Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default)
     {
         try
         {
+            if (_commands != null)
+                return await _commands.SendAsync(request, token).ConfigureAwait(false);
             return await _server.McuCommandAsync(request, token).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.AddLog($"设备操作失败: {ex.Message}");
+            string detail = ex is ServerApiException api && RemotePadCommandChannel.IsBusyCode(api.Code)
+                ? RemotePadCommandChannel.BusyText()
+                : "设备命令未完成";
+            _log.AddLog($"设备操作失败: {detail}");
             return new DeviceCommandResultDto(false, null, null);
         }
     }

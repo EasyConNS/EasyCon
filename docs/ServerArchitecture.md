@@ -118,7 +118,7 @@
 - 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
 - 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项（`serve --ocr-profile` 或 `PATCH /api/v1/options`）。
 - server 重启会丢掉进行中的运行（进程内 CTS 不可恢复）；重启后状态空闲、设备断开，历史以 run-report 为准。
-- **UI 断连/关闭不停止运行**；需要停止时由客户端显式调用 stop。
+- **脚本归属启动它的 owner 租约**：owner 租约释放（显式 `DELETE /leases/{owner}` 或 TTL 过期）会立即停止该租约名下运行中的脚本（结果 `cancelled`），脚本按键与取帧只使用该租约持有的 MCU 与采集会话；租约仍在线保活的一般连接抖动不停止脚本，需要主动停止时也可由客户端显式调用 stop。
 
 ## 4. 通信规范
 
@@ -132,26 +132,38 @@
 { "error": { "code": "run-busy", "message": "脚本已在运行中", "details": { "currentRunId": "…" } } }
 ```
 
-状态码：401 未鉴权（`unauthorized`）；400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
+状态码：401 未鉴权（`unauthorized`）；400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；403 跨 owner 越权（`owner-mismatch`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`、`owner-missing`、`owner-expired`、`audio-busy`、`audio-not-found`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
+
+owner 临时租约鉴权（`POST/GET/DELETE /api/v1/leases`、`X-EasyCon-Owner` 头、`owner-missing`/`owner-expired` 白名单、owner 分片设备会话与 `owner-mismatch`）的完整契约见 [OwnerLeaseArchitecture.md](OwnerLeaseArchitecture.md)。owner 为 GUI 每次启动在内存中申请的临时租约（不落盘）。
 
 ### 4.1 端点（v1）
 
 | 方法/路径 | 用途 | 说明 |
 |---|---|---|
-| `GET /api/v1/health` | 存活与版本 | `{ok, service:"easycon", serviceVersion, apiVersion:1, serverId, startedAt}` |
+| `GET /api/v1/health` | 存活与版本 | `{ok, service:"easycon", serviceVersion, apiVersion:1, serverId, startedAt, supportsOwner:true}`；不支持租约的旧 server 会被新版客户端拒绝（`Incompatible`） |
+| `POST /api/v1/leases` | 申请/续签租约 | `{reuse?}` → `LeaseDto`；不带 `reuse` 发新 token，带有效 `reuse` 续签，过期 `reuse` 返回 `409 owner-expired`；**不需要 owner 头** |
+| `GET /api/v1/leases` | 租约审计列表 | `{active:[…]}` |
+| `DELETE /api/v1/leases/{owner}` | 释放租约 | `X-EasyCon-Owner` 头可选（带头时须与路径 owner 一致，否则 403 `owner-mismatch`）；**先终止该 owner 名下运行中的脚本**，再释放该 owner 的 MCU（属主持有者）/采集/pad 会话与 alerts WS（音频为全局共享资源不受影响） |
 | `GET /api/v1/snapshot` | 全量状态 | 重连/首次连接获取 |
-| `GET /api/v1/events` | SSE 事件流 | 首事件 `snapshot`，随后 `state`/`log`/`alert`；支持 `Last-Event-ID` |
-| `GET /api/v1/devices/mcu/ports` | 枚举串口 | `{ports:[…]}` |
-| `POST /api/v1/devices/mcu/connect` | 连接 MCU | `{endpoint:"COM22"|"mock"|"auto"}`；幂等；不同端点已连返回 `409 device-busy`；失败 `422` + `not-connected`（state.lastError） |
-| `POST /api/v1/devices/mcu/disconnect` | 断开 MCU | 幂等 → 快照 |
-| `POST /api/v1/devices/mcu/command` | 烧录、清除、远程启停、输入会话、设备配置、录制 | `{op, text?, index?, value?, mode?, bytes?, sessionId?, key?, duration?, x?, y?}` → `{ok, value?, text?}`，见 §4.4 |
-| `GET /api/v1/capture/sources?backend=` | 枚举视频源 | `{sources:[{sourceId,name,backend}]}` |
-| `POST /api/v1/capture/connect` | 连接采集 | `{sourceId, backend, normalization?}` → 快照；失败带 lastError |
-| `POST /api/v1/capture/disconnect` | 断开采集 | 幂等；等待旧 Read 退出时 `409 capture-busy` |
-| `GET /api/v1/capture/stream` | 采集帧流 | 原始帧 WebSocket 升级（服务端统一归一化 BGR3，~30fps）；供 UI Monitor/AI/帧获取使用；`CaptureStateDto.Normalization` 回报当前归一化 |
+| `GET /api/v1/events` | SSE 事件流（需 owner） | 首事件 `snapshot`，随后 `state`/`log`/`alert`；支持 `Last-Event-ID`；事件信封含可空 `ownerId` |
+| `GET /api/v1/devices/mcu/ports` | 枚举串口（需 owner） | `{ports:[…]}` |
+| `POST /api/v1/devices/mcu/connect` | 连接 MCU（需 owner） | `{endpoint:"COM22"|"mock"|"auto"}`；按 owner 分片；跨 owner 占用返回 `409 device-busy` + `details.heldBy`；失败 `422` + `not-connected`（state.lastError） |
+| `POST /api/v1/devices/mcu/disconnect` | 断开 MCU（需 owner） | 释放本 owner 的 MCU 会话 → 快照 |
+| `POST /api/v1/devices/mcu/command` | 有限配置类命令（需 owner） | 仅允许 `get-version`、`unpair`、`change-amiibo-index`、`change-controller-mode`、`change-controller-color`、`save-amiibo`、`record`；烧录/远程启停/输入会话全部走 pad WS cmd 帧（§4.5），经 HTTP 提交一律 400 `invalid-request` |
+| `GET /api/v1/capture/sources?backend=` | 枚举视频源（需 owner） | `{sources:[{sourceId,name,backend}]}` |
+| `POST /api/v1/capture/connect` | 连接采集（需 owner） | `{sourceId, backend, normalization?}` → 快照；按 owner 分片，跨 owner 冲突 `409 device-busy` + `details.heldBy` |
+| `POST /api/v1/capture/disconnect` | 断开采集（需 owner） | 释放本 owner 的采集会话 → 快照 |
+| `GET /api/v1/capture/stream` | 采集帧流（需 owner） | 仅原始帧 WebSocket 升级（服务端统一归一化 BGR3，~30fps）；**取消 MJPEG 回退**；owner 未连接采集时升级前返回 `409 not-connected` |
+| `GET /api/v1/audio/devices` | 音频设备枚举（空 owner 全局态） | `{devices:[{deviceId,name}]}` |
+| `POST /api/v1/audio/connect` | 连接全局音频源（空 owner） | `{deviceId, sampleRate?}`；已连其他源 `409 audio-busy` |
+| `POST /api/v1/audio/disconnect` | 断开全局音频源（空 owner） | 幂等 → `{connected, sourceId, level}` |
+| `GET /api/v1/audio/stream` | 全局音频 PCM 流（空 owner） | WebSocket 升级推送带 64 字节头的 PCM16 帧；非 WS 请求返回 200 说明 |
+| `POST /api/v1/audio/recognize` | server 端音频识别（空 owner） | `{mode:"live"\|"template", labelName?, sampleSeconds?}` → `{score, labelName, frameCount, sampleSeconds}`；无音频源 `409 audio-not-found` |
+| `GET /api/v1/audio/labels` | 音频标签列表（空 owner） | 服务端 `audiolabel` 目录标签列表 |
+| `POST /api/v1/alerts/stream` | 申请资金流 WS（需 owner） | 返回 `{wsUrl}`，指向 `/api/v1/alerts/stream/{streamId}/ws`（连接需 owner 头） |
 | `POST /api/v1/recognize` | 识别（上移） | `{type:"template-match"\|"ocr"\|"crop", …}`；不传 `imageBase64` 时直接取服务端最新帧，返回 `{match, matchInteger, box, route, roiPng, text, confidence, backend, frameId, sourceEpoch}`；无帧 `409 capture-not-found`；客户端经 `ConnectedServer.RecognizeAsync` 调用 |
-| `POST /api/v1/runs` | 启动脚本 | 见 §3；`202` 或 `409 run-busy` |
-| `POST /api/v1/runs/{runId}/stop` | 停止指定运行 | 幂等；已结束返回 200 当前状态；未知 runId 404 |
+| `POST /api/v1/runs` | 启动脚本（需 owner） | 见 §3；`202` 或 `409 run-busy`（带 `details.currentRunId`/`details.heldBy`） |
+| `POST /api/v1/runs/{runId}/stop` | 停止指定运行 | 幂等；仅运行属主 owner 或空 owner 可停（其他 owner `403 owner-mismatch`）；未知 runId 404 |
 | `GET /api/v1/runs/current` | 当前运行简要 | 与快照 `script` 相同 |
 | `GET /api/v1/runs/{runId}` | 运行记录 | `RunRecordDto`；未知 404 |
 | `GET /api/v1/runs?limit=20` | 最近运行 | `{runs:[…]}`（内存记录 + 落盘 report） |
@@ -165,9 +177,9 @@
 | `GET /api/v1/alerts/qq/bind/{operationId}` | 查询 QQ 绑定 | 返回绑定码、剩余秒数、状态与错误摘要 |
 | `POST /api/v1/alerts/qq/bind/{operationId}/cancel` | 取消 QQ 绑定 | 幂等取消后台绑定操作 |
 | `POST /api/v1/eval` | ECS 片段求值 | 供 `eval_ecs` 工具调用 server 执行栈；空 `code` 400，返回 `EvalResultDto`（`ok`/`text`；无 Pad 能力） |
-| `POST /api/v1/pad/sessions` | 建立输入会话 | 见 §4.5；`{sessionId, wsUrl}` |
-| `DELETE /api/v1/pad/sessions/{id}` | 关闭输入会话 | 幂等；触发释放 |
-| `GET /api/v1/pad/sessions/{id}/ws` | 输入 WebSocket | 帧见 §4.5 |
+| `POST /api/v1/pad/sessions` | 建立输入会话（需 owner） | 见 §4.5；绑定调用者 owner；`{sessionId, wsUrl}` |
+| `DELETE /api/v1/pad/sessions/{id}` | 关闭输入会话（需 owner） | 需匹配会话属主；幂等；触发释放 |
+| `GET /api/v1/pad/sessions/{id}/ws` | 输入/命令 WebSocket（需 owner） | 握手前校验 owner == 会话属主（不符 `403 owner-mismatch`）；帧见 §4.5 |
 | `POST /api/v1/shutdown` | 关闭 server | UI 关闭自启 server 时调用；`{ok:true}` 后进程退出 |
 | `POST /mcp` | MCP Streamable HTTP | 与 `McpServerHost` 相同逻辑，默认 fail-closed 跳过需确认工具；`serve --mcp-allow-dangerous` 放开 |
 
@@ -239,18 +251,31 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 
 ### 4.5 输入会话（pad）
 
-- UI 的本地输入（键盘/SDL 手柄/VPad）通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；WS 帧：
+- UI 的本地输入（键盘/SDL 手柄/VPad）通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（带 owner 头，可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；会话与创建者 owner 绑定。WS 输入帧：
 
 ```json
-{ "type": "key", "keyCode": 3, "down": true, "report": {"button": 4, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
-{ "type": "direction", "side": "left", "direction": "Up", "down": true }
-{ "type": "hat", "direction": "Up", "down": true }
-{ "type": "report", "report": {"button": 0, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
-{ "type": "reset" }
+{ "type": "key", "keyCode": 3, "down": true, "ownerId": "easycon-owner-…", "report": {"button": 4, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
+{ "type": "direction", "side": "left", "direction": "Up", "down": true, "ownerId": "easycon-owner-…" }
+{ "type": "hat", "direction": "Up", "down": true, "ownerId": "easycon-owner-…" }
+{ "type": "report", "report": {"button": 0, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128}, "ownerId": "easycon-owner-…" }
+{ "type": "reset", "ownerId": "easycon-owner-…" }
+{ "type": "keepalive", "ownerId": "easycon-owner-…" }
+```
+
+- 设备操作命令帧（取代旧 HTTP `/devices/mcu/command` 的高精度 op）使用 `type:"cmd"`，服务端以 `PadCommandResultDto`（`type`/`cmd`/`ok`/`message`/`sessionId`）回执，烧录失败另发 `type:"error"`、`cmd:"flash"`、`message` 并可继续重试：
+
+```json
+{ "type": "cmd", "cmd": "flash", "chunkSeq": 0, "totalChunks": 12, "bytes": "<base64 4096B 块>", "ownerId": "easycon-owner-…" }
+{ "type": "cmd", "cmd": "remote-start", "ownerId": "easycon-owner-…" }
+{ "type": "cmd", "cmd": "remote-stop", "ownerId": "easycon-owner-…" }
+{ "type": "cmd", "cmd": "input-begin", "sessionId": "<32hex>", "ownerId": "easycon-owner-…" }
+{ "type": "cmd", "cmd": "input-stick", "key": "LS", "x": 180, "y": 60, "duration": 500, "sessionId": "<32hex>", "ownerId": "easycon-owner-…" }
+{ "type": "cmd", "cmd": "record", "duration": 10000, "ownerId": "easycon-owner-…" }
 ```
 
 - 服务端按 `keyCode`（0..15 → `SwitchButton(1<<code)`，含 0x10 位 → `HAT`，32/33 → 左/右摇杆 `report.lx/ly/rx/ry`）还原 `ECKey`，转发给 Core 内部 `IControllerSession.Down/Up/LeftDirection/RightDirection/HatDirection/ApplyReport/Reset`。
-- WS 断开、会话删除、MCU 断开、服务关闭时触发按键释放（`Reset`；释放不确认沿用 `ControllerOperationException("ReleaseUnconfirmed")` 语义）。
+- WS 握手校验请求头 owner 与 `session.ownerId` 一致，否则升级前返回 `403 owner-mismatch`；帧内 `ownerId` 非空且与会话 owner 不符时丢弃并回 `device-busy` 错误信封。连续 15 秒无任何帧或 `keepalive` 自动取消会话并释放输入槽；`keepalive` 同时刷新 owner 租约 `LastSeenAt`。
+- WS 断开、会话删除、owner 租约释放、MCU 断开、服务关闭时触发按键释放并真正移除会话（`Reset`；释放不确认沿用 `ControllerOperationException("ReleaseUnconfirmed")` 语义）。
 - 串口命令、连接切换或脚本占用输入时，手动帧以 `Busy` 拒绝，WS 返回 `device-busy` 错误信封，不补发。UI 在首次手动输入时建立会话，关闭时删除会话。
 - 延迟：WS 单帧直传，不做 HTTP 轮询；快照 `pad` 反映 `clients`。
 
@@ -284,7 +309,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 
 ## 5. 服务端内部设计
 
-- `EasyCon.Server` 的 `ServerRuntime` 镜像原组合根装配：`MaaHostSession`、`McuSession`、`CaptureSession`、`RecognitionService`、`ScriptRunService`、`ServerLogService`、`ServerAlertService`、`PadSessionManager`；退出按既有顺序释放。
+- `EasyCon.Server` 的 `ServerRuntime` 负责组合根装配，但不持有全局共享的 `MaaHostSession`/`McuSession`/`CaptureSession`：`McuSession` 与 `CaptureSession` 均按 owner 租约独立实例化（各自独立 `IControllerSession`/`McuCommandQueue` 与 `FrameHub`），`ScriptRunService`、`RecognitionService`、`PadSessionManager` 通过 owner 解析器取得该 owner 自己的控制器与帧源；退出或租约释放时各自独立回收。
 - `ScriptRunService` 位于 `EasyCon.Core.Scripting`（run-control port，AGENTS backlog），server 与后续 CLI/MCP 共用：保留原 `ScriptService.ExecuteScript` 顺序与日志文案（编译 → 标签转换 → requirements → 自动连接 → 能力装配 → HostRunCoordinator → 结果分类），差异仅：输入按键由脚本自己发出；OCR profile 来自选项；`content+projectPath` 时 `ScriptDirectory` 取 `projectPath`；`runId` 由 API 提供。
 - `McuSession`/`CaptureSession` 去掉 `Dispatcher.UIThread`，事件同步/线程池触发，UI 侧统一切回 UI 线程；`McuSession` 保留原失败/成功日志与固件信息。
 - `ServerAlertService` 在 server 内持有 `AlertConfig` 与 `AlertDispatcher`：`GET/PUT /alerts/config` 校验并持久化 `alert.json`（QQ 密钥 DPAPI 保护沿用现有逻辑）；`POST /alerts/test` 用当前配置做测试发送；每次分发/失败生成 SSE `alert` 事件与日志；不依赖 UI 存活。
@@ -300,13 +325,13 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - `RemoteDeviceService`、`RemoteCaptureService`、`RemoteScriptService` 等（Avalonia `Services/`）实现 UI 端口：读取来自快照缓存，写操作转 HTTP；事件随快照/SSE 通知线程触发，连接面板等消费方经 `IUiDispatcher` 切回 UI 线程。`RemoteScriptService` 的选项从快照或 `GET /options` 初始化，只有用户显式修改时才 `PATCH /options`；`MainWindowViewModel.ApplyUserSettings` 的 `IsLoading` 保护期不推送选项。
 - **采集帧（无 OpenCV）**：`RemoteCaptureService` 消费 Client 的 `IFrameStreamClient` 帧流与 `FrameLease`（纯像素缓冲 + 元数据），本地仅保留“最新一帧”的紧凑像素存储（BGR8 字节），不出现 `Mat`/OpenCV；Monitor 直接把像素写入 `WriteableBitmap`（BGR→BGRA 转换在 UI 侧用托管代码完成）；TagEditor、AI 工具取帧、截图都走同一像素租约。按需拉流保持：Monitor 可见/脚本运行时保持帧需求，偶发取帧走一次性拉取。
 - **识别**：`RemoteRecognitionService` 经 `ConnectedServer.RecognizeAsync` 调用 `/api/v1/recognize`，标签测试只回传匹配度与 ROI 小图，工具层 OCR 复用同一服务；GUI 不再为识别装配本地 Maa/OCR，**未连接服务端时不保留本地识别/OCR 回退**。`TagEditorCoordinator` 的预览/裁剪/测试全部经 server 完成（不再使用 `MaaLabelConverter`/`MaaVisionService`/`Mat`）。
-- **输入**：手动输入经 pad WS。画板逻辑（扫描、估算、绘制循环与计时）仍在 GUI 侧执行，`RemoteDrawingRunner` 只是把 `IPadInput` 的按键/摇杆动作逐条经 `/devices/mcu/command` 的 `input-begin` / `input-*` / `input-end` 发给服务端独占执行。烧录、清除、远程启停、输入会话、ESP 配置与录制均走该命令通道。
+- **输入与设备命令**：手动输入经 pad WS。画板逻辑（扫描、估算、绘制循环与计时）仍在 GUI 侧执行，`RemoteDrawingRunner` 把 `IPadInput` 的按键/摇杆动作经 pad WS `cmd` 帧（`input-begin` / `input-press` / `input-stick` / `input-end` 等）发给服务端独占执行，不再逐条发 HTTP。烧录（`flash` 流）、复位（`reset`）、远程启停（`remote-start`/`remote-stop`）、`clear-flash` 与输入会话均走 pad WS `cmd` 帧；HTTP `/devices/mcu/command` 仅保留有限白名单 op（`get-version`、`unpair`、`change-amiibo-index`、`change-controller-mode`、`change-controller-color`、`save-amiibo`、`record`）。
 - **脚本**：`ScriptService` 仅保留本地编译/格式化/ECX 导出与运行需求分析（依赖 `EasyCon.Script`，不依赖 Core）；`RemoteScriptService` 负责 `Run/RunFromContent/Stop` 与 server 选项同步（`GET/PATCH /options`），不再在本地执行脚本。
 - **告警**：`AlertConfigViewModel`/`QQNotificationViewModel` 经 `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`（含草稿 `ChannelConfig`）与 QQ verify/bind/cancel 端点操作 server 配置与绑定；UI 本地不再持有分发的 `AlertService`/`AlertDispatcher`，只展示 SSE `alert`。
 - **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
 - **日志**：server 独占运行日志落盘；UI 仅消费 SSE `log` 并展示（保留本地终端滚动缓冲），移除 UI 直接 Serilog 落盘；UI 自身诊断单独处理。
 - 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX 导出；「编辑器诊断 ≠ 运行授权」。
-- 退出行为：`OnMainWindowClosing` 不再停止脚本；关闭本地控制连接（释放 pad），UI 关闭后自启 server 由 `ConnectedServer.Dispose/ShutdownAsync` 停止并等待；外部 server 不受影响。
+- 退出行为：UI 关闭时 `ConnectedServer.ShutdownAsync` 释放其持有的 owner 租约（best-effort `DELETE /leases/{ownerId}`）并停掉自启 server 后等待退出；服务端在释放该租约时同步终止该租约名下运行中的脚本并回收其设备（外部 server 进程本身不受影响，未关闭的租约由服务端闲置 TTL 兜底回收）。
 - 状态栏显示 server 状态（已连接/连接中/重连中/不可用/版本不兼容/地址），由 `ServerStatusViewModel` 驱动；无法连接时提示运行 `ezcon serve`。
 
 **功能迁移表**
@@ -318,8 +343,9 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 | 按键输入（键盘/手柄/VPad） | ✅ pad 会话 | — |
 | 运行选项（OCR profile） | ✅ `GET/PATCH /options`（server 持久化） | — |
 | 图像识别（标签模板匹配/OCR/区域裁剪） | ✅ `/api/v1/recognize`（纯远程，无本地回退） | — |
-| 画板（算法在 GUI 侧，按键经命令通道执行）、远程运行/停止、版本查询、烧录与清除、Reset、UnPair、ESP 配置、录制 | ✅ 经 `/devices/mcu/command` 串行执行 | — |
-| 音频采集、AudioLabels | ✅ `EasyCon.Audio`（UI 本地音频 UI + server 音频采集端口） | 阶段 2 扩展远端音频 |
+| 画板、远程运行/停止、烧录与清除、录制、输入会话 | ✅ 经 owner pad WS `cmd` 帧执行（画板算法在 GUI，帧由 server 独占执行） | — |
+| 版本查询、UnPair、ESP 配置等有限配置 op | ✅ 经 `/devices/mcu/command` 串行执行（需 owner） | — |
+| 音频采集、AudioLabels、音频识别 | ✅ server 全局音频单例 + `/audio/*`（PCM WS 流 + server 端 `/audio/recognize`）；GUI 远端只读，零本地采集/识别 | — |
 | Flow 画布/执行 | ❌（暂停） | 阶段 3 接入统一 server |
 | 告警通知 | ✅ server：`GET/PUT /alerts/config`、`POST /alerts/test`、`AlertDispatcher` 分发、SSE `alert` | — |
 | MCP | ✅ 同端口 `/mcp`（默认 fail-closed） | 阶段 2 工具面扩展 |

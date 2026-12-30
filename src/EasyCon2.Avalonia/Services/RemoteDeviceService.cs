@@ -14,6 +14,7 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
     private readonly ConnectedServer _server;
     private readonly ILogService _log;
     private readonly RemoteControllerSession _session;
+    private readonly RemotePadCommandChannel _commands;
     private bool _showDebug;
     private bool _seen;
     private bool _lastConnected;
@@ -25,7 +26,8 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
     {
         _server = server;
         _log = log;
-        _session = new RemoteControllerSession(server, log);
+        _commands = new RemotePadCommandChannel(server);
+        _session = new RemoteControllerSession(server, log, _commands);
         _server.SnapshotChanged += OnSnapshot;
         _server.StateChanged += OnStateChanged;
     }
@@ -111,12 +113,12 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
 
     public void Reset()
     {
-        try { _server.McuCommandAsync(new DeviceCommandRequest("reset")).GetAwaiter().GetResult(); }
+        try { _commands.SendAsync(new DeviceCommandRequest("reset")).GetAwaiter().GetResult(); }
         catch (Exception ex) { _log.AddLog($"释放按键失败: {ex.Message}"); }
     }
 
     public Task<DeviceCommandResultDto> CommandAsync(DeviceCommandRequest request, CancellationToken token = default) =>
-        _server.Devices.CommandAsync(request, token);
+        _commands.SendAsync(request, token);
 
     public bool UnPair() =>
         Command(new DeviceCommandRequest("unpair")).Ok;
@@ -173,5 +175,6 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
         _server.SnapshotChanged -= OnSnapshot;
         _server.StateChanged -= OnStateChanged;
         _session.Dispose();
+        _commands.Dispose();
     }
 }
