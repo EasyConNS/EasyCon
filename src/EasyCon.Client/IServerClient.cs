@@ -53,7 +53,7 @@ public interface IServerClient : IAsyncDisposable
         throw new NotSupportedException();
     Task<LeaseListDto> GetLeasesAsync(CancellationToken ct = default) =>
         throw new NotSupportedException();
-    Task ReleaseLeaseAsync(string ownerId, CancellationToken ct = default) =>
+    Task ReleaseLeaseAsync(CancellationToken ct = default) =>
         throw new NotSupportedException();
 
     Task<AudioDevicesDto> GetAudioDevicesAsync(CancellationToken ct = default) =>
@@ -111,7 +111,7 @@ public interface IRecognitionClient
 public interface IScriptRunClient
 {
     Task<RunAcceptedDto> StartAsync(ScriptRunRequestDto request, CancellationToken ct = default);
-    Task<ScriptStateDto> StopAsync(string runId, CancellationToken ct = default);
+    Task<ScriptStateDto> StopAsync(CancellationToken ct = default);
     Task<ScriptStateDto> GetCurrentAsync(CancellationToken ct = default);
     Task<RunRecordDto> GetAsync(string runId, CancellationToken ct = default);
     Task<RunListDto> ListAsync(int limit = 20, CancellationToken ct = default);
@@ -138,7 +138,7 @@ public interface IServerOptionsClient
 public interface IPadClient
 {
     Task<PadSessionDto> CreateSessionAsync(string? sourceId = null, CancellationToken ct = default);
-    Task<OkResponse> DeleteSessionAsync(string sessionId, CancellationToken ct = default);
+    Task<OkResponse> DeleteSessionAsync(CancellationToken ct = default);
     Task<PadSessionHandle> OpenSessionAsync(string sourceId = "ui", CancellationToken ct = default);
     IPadInputSink CreateSink(string sourceId = "ui");
 }

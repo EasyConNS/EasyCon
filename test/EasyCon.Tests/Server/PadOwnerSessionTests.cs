@@ -198,20 +198,27 @@ public sealed class PadOwnerSessionTests
         PadSessionDto first = pad.Create(new PadSessionRequest("src-a"), "owner-a");
         PadSessionDto second = pad.Create(null, "owner-a");
         PadSessionDto third = pad.Create(null, "owner-b");
-        Assert.That(first.WsUrl, Is.EqualTo(ApiRoutes.PadSessionWsPath(first.SessionId)));
+        // 每租约单例：同 owner 重复创建返回同一会话；WsUrl 为固定 current 路径（不含会话 ID）。
+        Assert.That(second.SessionId, Is.EqualTo(first.SessionId));
+        Assert.That(third.SessionId, Is.Not.EqualTo(first.SessionId));
+        Assert.That(first.WsUrl, Is.EqualTo(ApiRoutes.PadCurrentWs));
         Assert.That(pad.TryGetOwner(first.SessionId, out string owner), Is.True);
         Assert.That(owner, Is.EqualTo("owner-a"));
         Assert.That(pad.TryGetOwner("missing", out string missingOwner), Is.False);
         Assert.That(missingOwner, Is.EqualTo(""));
-        Assert.That(pad.GetSessionIdsForOwner("owner-a"), Is.EquivalentTo(new[] { first.SessionId, second.SessionId }));
+        Assert.That(pad.TryGetIdForOwner("owner-a", out string resolvedId), Is.True);
+        Assert.That(resolvedId, Is.EqualTo(first.SessionId));
+        Assert.That(pad.TryGetIdForOwner("owner-c", out string noneId), Is.False);
+        Assert.That(noneId, Is.EqualTo(""));
+        Assert.That(pad.GetSessionIdsForOwner("owner-a"), Is.EquivalentTo(new[] { first.SessionId }));
 
         PadStateDto stateA = pad.State("owner-a");
-        Assert.That(stateA.Clients, Is.EqualTo(2));
+        Assert.That(stateA.Clients, Is.EqualTo(1));
         Assert.That(pad.State("owner-b").Clients, Is.EqualTo(1));
         Assert.That(pad.State("owner-c").Clients, Is.Zero);
         Assert.That(pad.State("owner-c").Connected, Is.False);
 
-        Assert.That(pad.RemoveByOwner("owner-a"), Is.EqualTo(2));
+        Assert.That(pad.RemoveByOwner("owner-a"), Is.EqualTo(1));
         Assert.That(pad.Contains(first.SessionId), Is.False);
         Assert.That(pad.Contains(third.SessionId), Is.True);
         Assert.That(pad.Remove("missing"), Is.False);

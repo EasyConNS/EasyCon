@@ -103,11 +103,11 @@ public static class ServeCommand
             Console.WriteLine("  GET  /api/v1/runs/current          当前运行状态");
             Console.WriteLine("  GET  /api/v1/runs?limit=20         最近运行记录");
             Console.WriteLine("  GET  /api/v1/runs/{runId}          单次运行记录");
-            Console.WriteLine("  POST /api/v1/runs/{runId}/stop     停止运行");
+            Console.WriteLine("  POST /api/v1/runs/current/stop     停止当前 owner 的运行（按租约头推导）");
             Console.WriteLine("  PATCH /api/v1/options              {ocrProfile}");
-            Console.WriteLine("  POST /api/v1/pad/sessions          创建手动输入会话");
-            Console.WriteLine("  DELETE /api/v1/pad/sessions/{id}   结束手动输入会话");
-            Console.WriteLine("  GET  /api/v1/pad/sessions/{id}/ws  手动输入 WebSocket");
+            Console.WriteLine("  POST /api/v1/pad/current           创建/获取手动输入会话（每租约单例）");
+            Console.WriteLine("  DELETE /api/v1/pad/current         结束当前 owner 的手柄会话");
+            Console.WriteLine("  GET  /api/v1/pad/current/ws        手动输入 WebSocket（按租约头推导）");
             Console.WriteLine("  POST /api/v1/shutdown              优雅关闭");
             Console.WriteLine("  POST /mcp                          MCP（Streamable HTTP，与 API 同端口）");
             Console.WriteLine("  鉴权：/api/v1 下的接口（含 SSE 与 WebSocket 握手）要求请求头 Authorization: Bearer <token>");

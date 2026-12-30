@@ -92,7 +92,7 @@ public sealed class ClientOwnerLeaseTests
                 ServerSnapshotDto snap = await second.GetSnapshotAsync();
                 Assert.That(snap.Server.Id, Is.Not.Empty, "外部启动的 server 不应因客户端 Dispose 而关闭");
 
-                await second.DeletePadSessionAsync(pad2.SessionId);
+                await second.DeletePadSessionAsync();
             }
             finally
             {
@@ -138,7 +138,49 @@ public sealed class ClientOwnerLeaseTests
                     Assert.That(notified, Does.Contain(client.OwnerId));
                 }
 
-                await client.DeletePadSessionAsync(pad.SessionId);
+                await client.DeletePadSessionAsync();
+            }
+            finally
+            {
+                await client.DisposeAsync();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Test]
+    public async Task CaptureSources_WithBackendQuery_EnumeratesAndReacquiresAfterExpiry()
+    {
+        string dir = TempDir();
+        try
+        {
+            await using ServerRuntime runtime = new(optionsPath: Path.Combine(dir, "options.json"),
+                alertConfigPath: Path.Combine(dir, "alert.json"), ownerTtl: TimeSpan.FromMinutes(30));
+            await using ApiHost host = new(runtime, 0);
+            await host.StartAsync(default);
+
+            ConnectedServer client = CreateConnectedServer(host);
+            try
+            {
+                await WaitUntilAsync(() => client.State == ServerConnectionState.Connected && client.OwnerId != null, TimeSpan.FromSeconds(15),
+                    () => "client: " + DescribeClient(client));
+
+                // 带 ?backend= 查询串的枚举必须携带 owner 头：Unix 上相对路径曾被 Uri 误判为 file://
+                // 绝对 URI（query 转义进路径）导致端点矩阵失配，漏带头且 409 后不重签。
+                CaptureSourcesDto sources = await client.GetCaptureSourcesAsync("ANY");
+                Assert.That(sources.Sources, Is.Not.Null);
+
+                string oldOwner = client.OwnerId!;
+                Assert.That(runtime.Leases.Release(oldOwner), Is.True, "测试预置：服务端释放该 owner");
+
+                using CancellationTokenSource cts = new(TimeSpan.FromSeconds(12));
+                CaptureSourcesDto again = await client.GetCaptureSourcesAsync("ANY", cts.Token);
+                Assert.That(again.Sources, Is.Not.Null);
+                Assert.That(client.OwnerId, Is.Not.Null.And.Not.EqualTo(oldOwner), "带查询串的受闸门请求被拒后应自动重签租约");
+                Assert.That(runtime.Leases.IsActive(client.OwnerId!), Is.True);
             }
             finally
             {

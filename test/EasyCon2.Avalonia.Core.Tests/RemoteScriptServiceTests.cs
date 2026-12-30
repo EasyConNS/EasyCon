@@ -63,12 +63,12 @@ public class RemoteScriptServiceTests
         public ICaptureClient Capture => null!;
         public IRecognitionClient Recognition => null!;
         public IScriptRunClient Scripts => this;
-        public string? StoppedRunId { get; private set; }
+        public bool StopCalled { get; private set; }
         public Task<RunAcceptedDto> StartAsync(ScriptRunRequestDto request, CancellationToken ct = default) =>
             Task.FromResult(new RunAcceptedDto("accepted", "running"));
-        public Task<ScriptStateDto> StopAsync(string runId, CancellationToken ct = default)
+        Task<ScriptStateDto> IScriptRunClient.StopAsync(CancellationToken ct)
         {
-            StoppedRunId = runId;
+            StopCalled = true;
             return Task.FromResult(Snapshot!.Script);
         }
         public Task<ScriptStateDto> GetCurrentAsync(CancellationToken ct = default) => throw new NotSupportedException();
@@ -112,14 +112,14 @@ public class RemoteScriptServiceTests
         new ServerOptionsDto(null));
 
     [Test]
-    public void StopBeforeFirstRunningSnapshot_UsesAcceptedId()
+    public void StopBeforeFirstRunningSnapshot_StillIssuesStop()
     {
         FakeServerClient server = new();
         server.SetSnapshot(Snapshot());
         using RemoteScriptService service = new(server, new FakeLogService());
         service.RunFromContent("A 50");
         service.Stop();
-        Assert.That(server.StoppedRunId, Is.EqualTo("accepted"));
+        Assert.That(server.StopCalled, Is.True, "快照尚未 running 时仍应凭 accepted 租约发出 stop（运行由服务端按 owner 头推导）");
     }
 
     [Test]

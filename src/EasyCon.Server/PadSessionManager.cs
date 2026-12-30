@@ -24,6 +24,7 @@ public sealed class PadSessionManager : IDisposable
     private readonly Func<string, (IControllerSession? Controller, McuCommandQueue? Commands)> _mcuForOwner;
     private readonly PadOwnerBridge? _bridge;
     private readonly ConcurrentDictionary<string, PadSessionState> _sessions = new();
+    private readonly object _createGate = new();
 
     public event Action? Changed;
 
@@ -62,13 +63,35 @@ public sealed class PadSessionManager : IDisposable
         public bool IsIdle(TimeSpan timeout) => DateTime.UtcNow.Ticks - Interlocked.Read(ref LastActivityTicks) > timeout.Ticks;
     }
 
+    /// <summary>每租约单例：同一 owner 重复创建返回既有会话（get-or-create），绝不产生第二个手柄会话。</summary>
     public PadSessionDto Create(PadSessionRequest? request, string ownerId = "")
     {
-        string id = Guid.NewGuid().ToString("N");
+        string owner = ownerId ?? "";
         string source = string.IsNullOrWhiteSpace(request?.SourceId) ? "ui" : request!.SourceId!.Trim();
-        _sessions[id] = new PadSessionState { Id = id, SourceId = source, OwnerId = ownerId ?? "" };
-        Notify();
-        return new PadSessionDto(id, ApiRoutes.PadSessionWsPath(id));
+        lock (_createGate)
+        {
+            PadSessionState? existing = _sessions.Values.FirstOrDefault(s => s.OwnerId == owner);
+            if (existing != null)
+                return new PadSessionDto(existing.Id, ApiRoutes.PadCurrentWs);
+            string id = Guid.NewGuid().ToString("N");
+            _sessions[id] = new PadSessionState { Id = id, SourceId = source, OwnerId = owner };
+            Notify();
+            return new PadSessionDto(id, ApiRoutes.PadCurrentWs);
+        }
+    }
+
+    /// <summary>按 owner 头推导其唯一手柄会话 ID（每租约单例）；无会话返回 false。</summary>
+    public bool TryGetIdForOwner(string ownerId, out string id)
+    {
+        string owner = ownerId ?? "";
+        PadSessionState? session = _sessions.Values.FirstOrDefault(s => s.OwnerId == owner);
+        if (session != null)
+        {
+            id = session.Id;
+            return true;
+        }
+        id = "";
+        return false;
     }
 
     public bool TryGetOwner(string id, out string ownerId)

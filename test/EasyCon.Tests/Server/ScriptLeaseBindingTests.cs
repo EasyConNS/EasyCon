@@ -69,7 +69,7 @@ public sealed class ScriptLeaseBindingTests
     private static async Task<HttpResponseMessage> ReleaseLeaseAsync(ApiHost host, string ownerId)
     {
         using HttpClient client = CreateClient(host, ownerId);
-        using HttpRequestMessage request = new(HttpMethod.Delete, ApiRoutes.LeasePath(ownerId));
+        using HttpRequestMessage request = new(HttpMethod.Delete, ApiRoutes.LeasesCurrent);
         return await client.SendAsync(request).ConfigureAwait(false);
     }
 

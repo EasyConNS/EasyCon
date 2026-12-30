@@ -114,7 +114,7 @@ public sealed class RemoteScriptService : IScriptService, IDisposable
             _log.AddLog("没有正在运行的脚本");
             return;
         }
-        try { _server.Scripts.StopAsync(runId).GetAwaiter().GetResult(); }
+        try { _server.Scripts.StopAsync().GetAwaiter().GetResult(); }
         catch (Exception ex) { _log.AddLog($"停止脚本失败: {ex.Message}"); }
     }
 

@@ -162,7 +162,7 @@ public sealed class PadConnection : IPadInputSink, IAsyncDisposable
         catch (Exception)
         {
             socket.Dispose();
-            await TryDeleteAsync(session.SessionId).ConfigureAwait(false);
+            await TryDeleteAsync().ConfigureAwait(false);
             throw;
         }
         _socket = socket;
@@ -343,15 +343,15 @@ public sealed class PadConnection : IPadInputSink, IAsyncDisposable
         }
         lifetime?.Dispose();
         if (sessionId != null)
-            await TryDeleteAsync(sessionId).ConfigureAwait(false);
+            await TryDeleteAsync().ConfigureAwait(false);
     }
 
-    private async Task TryDeleteAsync(string sessionId)
+    private async Task TryDeleteAsync()
     {
         try
         {
             using CancellationTokenSource cts = new(TimeSpan.FromSeconds(1));
-            await _server.DeletePadSessionAsync(sessionId, cts.Token).ConfigureAwait(false);
+            await _server.DeletePadSessionAsync(cts.Token).ConfigureAwait(false);
         }
         catch (Exception)
         {

@@ -114,11 +114,11 @@
 - 请求体上限 4 MiB，UTF-8；`content` 与 `scriptPath` 互斥。
 - **单运行**：每个 server 同一时刻只跑一个脚本；运行中再次提交返回 `409 run-busy`（`details.currentRunId`）。
 - 返回 `202 {runId, state:"running"}`；生命周期 `idle` → `running` → `idle`，带 `stopRequested` 与 `lastResult`（`HostRunCoordinator` 字段：BusinessStatus/ErrorCode/Elapsed/CleanupStatus/DiagnosticPath 等，报告仍落 `run-reports/run-*.json`，保留 128）。
-- 停止：`POST /api/v1/runs/{runId}/stop` 幂等；取消令牌传到 ECS 和 Python 的自动连接，包括候选协议握手、中性报告确认与端口间等待；UI 以 SSE `state` 变 `idle` 视为结束。
+- 停止：`POST /api/v1/runs/current/stop`（按 `X-EasyCon-Owner` 头推导当前运行）幂等；取消令牌传到 ECS 和 Python 的自动连接，包括候选协议握手、中性报告确认与端口间等待；UI 以 SSE `state` 变 `idle` 视为结束。
 - 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
 - 标签转换、OCR profile、自动连接 MCU（`hasKeyAction && !McUConnected` 时）在 server 内执行，日志进 SSE；OCR profile 来自 server 选项（`serve --ocr-profile` 或 `PATCH /api/v1/options`）。
 - server 重启会丢掉进行中的运行（进程内 CTS 不可恢复）；重启后状态空闲、设备断开，历史以 run-report 为准。
-- **脚本归属启动它的 owner 租约**：owner 租约释放（显式 `DELETE /leases/{owner}` 或 TTL 过期）会立即停止该租约名下运行中的脚本（结果 `cancelled`），脚本按键与取帧只使用该租约持有的 MCU 与采集会话；租约仍在线保活的一般连接抖动不停止脚本，需要主动停止时也可由客户端显式调用 stop。
+- **脚本归属启动它的 owner 租约**：owner 租约释放（显式 `DELETE /leases/current` 或 TTL 过期）会立即停止该租约名下运行中的脚本（结果 `cancelled`），脚本按键与取帧只使用该租约持有的 MCU 与采集会话；租约仍在线保活的一般连接抖动不停止脚本，需要主动停止时也可由客户端显式调用 stop。
 
 ## 4. 通信规范
 
@@ -134,7 +134,7 @@
 
 状态码：401 未鉴权（`unauthorized`）；400 校验失败（`invalid-request`、`invalid-source`、`source-both`）；403 跨 owner 越权（`owner-mismatch`）；404 资源不存在（`run-not-found`）；409 状态冲突（`run-busy`、`device-busy`、`not-connected`、`capability-missing`、`capture-busy`、`owner-missing`、`owner-expired`、`audio-busy`、`audio-not-found`）；500 内部错误（`internal`）；501 未实现（`unsupported`）。`message` 保留现有中文提示文案，`code` 稳定供程序判断。
 
-owner 临时租约鉴权（`POST/GET/DELETE /api/v1/leases`、`X-EasyCon-Owner` 头、`owner-missing`/`owner-expired` 白名单、owner 分片设备会话与 `owner-mismatch`）的完整契约见 [OwnerLeaseArchitecture.md](OwnerLeaseArchitecture.md)。owner 为 GUI 每次启动在内存中申请的临时租约（不落盘）。
+owner 临时租约鉴权（`POST/GET /api/v1/leases`、`DELETE /api/v1/leases/current`、`X-EasyCon-Owner` 头、`owner-missing`/`owner-expired` 白名单、owner 分片设备会话与 `owner-mismatch`）的完整契约见 [OwnerLeaseArchitecture.md](OwnerLeaseArchitecture.md)。owner 为 GUI 每次启动在内存中申请的临时租约（不落盘）。
 
 ### 4.1 端点（v1）
 
@@ -143,7 +143,7 @@ owner 临时租约鉴权（`POST/GET/DELETE /api/v1/leases`、`X-EasyCon-Owner` 
 | `GET /api/v1/health` | 存活与版本 | `{ok, service:"easycon", serviceVersion, apiVersion:1, serverId, startedAt, supportsOwner:true}`；不支持租约的旧 server 会被新版客户端拒绝（`Incompatible`） |
 | `POST /api/v1/leases` | 申请/续签租约 | `{reuse?}` → `LeaseDto`；不带 `reuse` 发新 token，带有效 `reuse` 续签，过期 `reuse` 返回 `409 owner-expired`；**不需要 owner 头** |
 | `GET /api/v1/leases` | 租约审计列表 | `{active:[…]}` |
-| `DELETE /api/v1/leases/{owner}` | 释放租约 | `X-EasyCon-Owner` 头可选（带头时须与路径 owner 一致，否则 403 `owner-mismatch`）；**先终止该 owner 名下运行中的脚本**，再释放该 owner 的 MCU（属主持有者）/采集/pad 会话与 alerts WS（音频为全局共享资源不受影响） |
+| `DELETE /api/v1/leases/current` | 释放租约 | 按 `X-EasyCon-Owner` 头推导目标租约（无路径 owner；无头 `409 owner-missing`）；**先终止该 owner 名下运行中的脚本**，再释放该 owner 的 MCU（属主持有者）/采集/pad 会话与 alerts WS（音频为全局共享资源不受影响） |
 | `GET /api/v1/snapshot` | 全量状态 | 重连/首次连接获取 |
 | `GET /api/v1/events` | SSE 事件流（需 owner） | 首事件 `snapshot`，随后 `state`/`log`/`alert`；支持 `Last-Event-ID`；事件信封含可空 `ownerId` |
 | `GET /api/v1/devices/mcu/ports` | 枚举串口（需 owner） | `{ports:[…]}` |
@@ -163,7 +163,7 @@ owner 临时租约鉴权（`POST/GET/DELETE /api/v1/leases`、`X-EasyCon-Owner` 
 | `POST /api/v1/alerts/stream` | 申请资金流 WS（需 owner） | 返回 `{wsUrl}`，指向 `/api/v1/alerts/stream/{streamId}/ws`（连接需 owner 头） |
 | `POST /api/v1/recognize` | 识别（上移） | `{type:"template-match"\|"ocr"\|"crop", …}`；不传 `imageBase64` 时直接取服务端最新帧，返回 `{match, matchInteger, box, route, roiPng, text, confidence, backend, frameId, sourceEpoch}`；无帧 `409 capture-not-found`；客户端经 `ConnectedServer.RecognizeAsync` 调用 |
 | `POST /api/v1/runs` | 启动脚本（需 owner） | 见 §3；`202` 或 `409 run-busy`（带 `details.currentRunId`/`details.heldBy`） |
-| `POST /api/v1/runs/{runId}/stop` | 停止指定运行 | 幂等；仅运行属主 owner 或空 owner 可停（其他 owner `403 owner-mismatch`）；未知 runId 404 |
+| `POST /api/v1/runs/current/stop` | 停止当前运行 | 按 owner 头推导；仅当当前运行归属该 owner 才停止，他 owner 调用为幂等空操作（`200`）；无头 `409 owner-missing` |
 | `GET /api/v1/runs/current` | 当前运行简要 | 与快照 `script` 相同 |
 | `GET /api/v1/runs/{runId}` | 运行记录 | `RunRecordDto`；未知 404 |
 | `GET /api/v1/runs?limit=20` | 最近运行 | `{runs:[…]}`（内存记录 + 落盘 report） |
@@ -177,9 +177,9 @@ owner 临时租约鉴权（`POST/GET/DELETE /api/v1/leases`、`X-EasyCon-Owner` 
 | `GET /api/v1/alerts/qq/bind/{operationId}` | 查询 QQ 绑定 | 返回绑定码、剩余秒数、状态与错误摘要 |
 | `POST /api/v1/alerts/qq/bind/{operationId}/cancel` | 取消 QQ 绑定 | 幂等取消后台绑定操作 |
 | `POST /api/v1/eval` | ECS 片段求值 | 供 `eval_ecs` 工具调用 server 执行栈；空 `code` 400，返回 `EvalResultDto`（`ok`/`text`；无 Pad 能力） |
-| `POST /api/v1/pad/sessions` | 建立输入会话（需 owner） | 见 §4.5；绑定调用者 owner；`{sessionId, wsUrl}` |
-| `DELETE /api/v1/pad/sessions/{id}` | 关闭输入会话（需 owner） | 需匹配会话属主；幂等；触发释放 |
-| `GET /api/v1/pad/sessions/{id}/ws` | 输入/命令 WebSocket（需 owner） | 握手前校验 owner == 会话属主（不符 `403 owner-mismatch`）；帧见 §4.5 |
+| `POST /api/v1/pad/current` | 建立输入会话（需 owner） | 见 §4.5；每租约单例 get-or-create，绑定调用者 owner；`{sessionId, wsUrl}`，`wsUrl` 恒为 `/api/v1/pad/current/ws` |
+| `DELETE /api/v1/pad/current` | 关闭输入会话（需 owner） | 按 owner 头推导；幂等；触发释放 |
+| `GET /api/v1/pad/current/ws` | 输入/命令 WebSocket（需 owner） | 按 owner 头解析该 owner 的 pad 会话（无会话 `404 session-not-found`）；帧见 §4.5 |
 | `POST /api/v1/shutdown` | 关闭 server | UI 关闭自启 server 时调用；`{ok:true}` 后进程退出 |
 | `POST /mcp` | MCP Streamable HTTP | 与 `McpServerHost` 相同逻辑，默认 fail-closed 跳过需确认工具；`serve --mcp-allow-dangerous` 放开 |
 
@@ -251,7 +251,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 
 ### 4.5 输入会话（pad）
 
-- UI 的本地输入（键盘/SDL 手柄/VPad）通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/sessions`（带 owner 头，可带 `{"sourceId":"keyboard"}`）获得 `{sessionId, wsUrl}`；会话与创建者 owner 绑定。WS 输入帧：
+- UI 的本地输入（键盘/SDL 手柄/VPad）通过 `EasyCon.Client` 的 pad 会话接口（`PadSessionHandle` / `IPadInputSink`）经 `POST /api/v1/pad/current`（带 owner 头，可带 `{"sourceId":"keyboard"}`；每租约单例 get-or-create）获得 `{sessionId, wsUrl}`；会话与创建者 owner 绑定。WS 输入帧：
 
 ```json
 { "type": "key", "keyCode": 3, "down": true, "ownerId": "easycon-owner-…", "report": {"button": 4, "hat": 8, "lx": 128, "ly": 128, "rx": 128, "ry": 128} }
@@ -274,7 +274,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 ```
 
 - 服务端按 `keyCode`（0..15 → `SwitchButton(1<<code)`，含 0x10 位 → `HAT`，32/33 → 左/右摇杆 `report.lx/ly/rx/ry`）还原 `ECKey`，转发给 Core 内部 `IControllerSession.Down/Up/LeftDirection/RightDirection/HatDirection/ApplyReport/Reset`。
-- WS 握手校验请求头 owner 与 `session.ownerId` 一致，否则升级前返回 `403 owner-mismatch`；帧内 `ownerId` 非空且与会话 owner 不符时丢弃并回 `device-busy` 错误信封。连续 15 秒无任何帧或 `keepalive` 自动取消会话并释放输入槽；`keepalive` 同时刷新 owner 租约 `LastSeenAt`。
+- WS 握手按请求头 owner 解析该 owner 的 pad 会话（无会话升级前返回 `404 session-not-found`），会话天然归属握手 owner；帧内 `ownerId` 非空且与会话 owner 不符时丢弃并回 `device-busy` 错误信封。连续 15 秒无任何帧或 `keepalive` 自动取消会话并释放输入槽；`keepalive` 同时刷新 owner 租约 `LastSeenAt`。
 - WS 断开、会话删除、owner 租约释放、MCU 断开、服务关闭时触发按键释放并真正移除会话（`Reset`；释放不确认沿用 `ControllerOperationException("ReleaseUnconfirmed")` 语义）。
 - 串口命令、连接切换或脚本占用输入时，手动帧以 `Busy` 拒绝，WS 返回 `device-busy` 错误信封，不补发。UI 在首次手动输入时建立会话，关闭时删除会话。
 - 延迟：WS 单帧直传，不做 HTTP 轮询；快照 `pad` 反映 `clients`。
@@ -331,7 +331,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
 - **日志**：server 独占运行日志落盘；UI 仅消费 SSE `log` 并展示（保留本地终端滚动缓冲），移除 UI 直接 Serilog 落盘；UI 自身诊断单独处理。
 - 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX 导出；「编辑器诊断 ≠ 运行授权」。
-- 退出行为：UI 关闭时 `ConnectedServer.ShutdownAsync` 释放其持有的 owner 租约（best-effort `DELETE /leases/{ownerId}`）并停掉自启 server 后等待退出；服务端在释放该租约时同步终止该租约名下运行中的脚本并回收其设备（外部 server 进程本身不受影响，未关闭的租约由服务端闲置 TTL 兜底回收）。
+- 退出行为：UI 关闭时 `ConnectedServer.ShutdownAsync` 释放其持有的 owner 租约（best-effort `DELETE /leases/current`）并停掉自启 server 后等待退出；服务端在释放该租约时同步终止该租约名下运行中的脚本并回收其设备（外部 server 进程本身不受影响，未关闭的租约由服务端闲置 TTL 兜底回收）。
 - 状态栏显示 server 状态（已连接/连接中/重连中/不可用/版本不兼容/地址），由 `ServerStatusViewModel` 驱动；无法连接时提示运行 `ezcon serve`。
 
 **功能迁移表**

@@ -59,8 +59,8 @@ public sealed class ApiAuthGate
 
     /// <summary>
     /// 路径维度 owner 白名单（不含方法限定的特例时按宽松口径返回）。
-    /// 需要带 owner 的精确 HTTP 方法组合（POST /runs、DELETE /leases/{id}）在
-    /// <see cref="RequiresOwner(string, string?)"/> 或 ApiHost 中结合方法判定。
+    /// 需要带 owner 的精确 HTTP 方法组合（POST /runs、POST /runs/current/stop、DELETE /leases/current）
+    /// 统一在 <see cref="RequiresOwner(string, string?)"/> 判定；身份完全来自 owner 头，路径不携带 owner/runId。
     /// </summary>
     public bool RequiresOwner(string path) => RequiresOwner(path, null);
 
@@ -80,19 +80,18 @@ public sealed class ApiAuthGate
             || path.Equals(ApiRoutes.CaptureDisconnect, StringComparison.Ordinal)
             || path.Equals(ApiRoutes.CaptureStream, StringComparison.Ordinal))
             return true;
-        if (path.Equals(ApiRoutes.PadSessions, StringComparison.Ordinal)
-            || path.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal))
+        if (path.Equals(ApiRoutes.PadCurrent, StringComparison.Ordinal)
+            || path.Equals(ApiRoutes.PadCurrentWs, StringComparison.Ordinal))
             return true;
         if (path.Equals(ApiRoutes.AlertsStream, StringComparison.Ordinal)
             || path.StartsWith(ApiRoutes.AlertsStream + "/", StringComparison.Ordinal))
             return true;
         if (path.Equals(ApiRoutes.Leases, StringComparison.Ordinal)) return false;
-        if (path.StartsWith(ApiRoutes.Leases + "/", StringComparison.Ordinal))
-        {
-            string tail = path[(ApiRoutes.Leases.Length + 1)..];
-            return tail.Length > 0 && !tail.Contains('/') && (method == null || string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase));
-        }
+        if (path.Equals(ApiRoutes.LeasesCurrent, StringComparison.Ordinal))
+            return method == null || string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase);
         if (path.Equals(ApiRoutes.Runs, StringComparison.Ordinal))
+            return method == null || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
+        if (path.Equals(ApiRoutes.RunsCurrentStop, StringComparison.Ordinal))
             return method == null || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
         return false;
     }

@@ -248,18 +248,25 @@ public sealed class ConnectedServer : IServerClient
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(ApiAuth.Scheme, _token);
     }
 
+    /// <summary>
+    /// 归一化 API 路径为纯路径：http(s) 绝对 URL 取 AbsolutePath，其余剥掉查询串。
+    /// 绝对 URI 分支必须限定网络 scheme：Unix 上 Uri.TryCreate 会把 "/api/...?x=1" 解析成
+    /// file:// 绝对 URI（? 转义为 %3F 留在路径里），照单全收会让带查询串的路径永远匹配不上端点矩阵。
+    /// </summary>
+    internal static string NormalizeApiPath(string path)
+    {
+        if (Uri.TryCreate(path, UriKind.Absolute, out Uri? absolute)
+            && absolute.Scheme is "http" or "https")
+            return absolute.AbsolutePath;
+        int queryIndex = path.IndexOf('?');
+        return queryIndex >= 0 ? path[..queryIndex] : path;
+    }
+
     /// <summary>判断指定 API 路径（与方法）是否必须携带进程 owner 请求头；共享/只读/租约/音频/关机端点一律不带。</summary>
     internal static bool RequiresOwnerHeader(string path, HttpMethod? method = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
-        string pathOnly = path;
-        if (Uri.TryCreate(path, UriKind.Absolute, out Uri? absolute))
-            pathOnly = absolute.AbsolutePath;
-        else
-        {
-            int queryIndex = pathOnly.IndexOf('?');
-            if (queryIndex >= 0) pathOnly = pathOnly[..queryIndex];
-        }
+        string pathOnly = NormalizeApiPath(path);
         HttpMethod verb = method ?? HttpMethod.Get;
 
         if (string.Equals(pathOnly, ApiRoutes.Events, StringComparison.Ordinal)
@@ -273,31 +280,30 @@ public sealed class ConnectedServer : IServerClient
             || string.Equals(pathOnly, ApiRoutes.CaptureConnect, StringComparison.Ordinal)
             || string.Equals(pathOnly, ApiRoutes.CaptureDisconnect, StringComparison.Ordinal)
             || string.Equals(pathOnly, ApiRoutes.CaptureStream, StringComparison.Ordinal)) return true;
-        if (string.Equals(pathOnly, ApiRoutes.PadSessions, StringComparison.Ordinal)
-            || pathOnly.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal)) return true;
+        if (string.Equals(pathOnly, ApiRoutes.PadCurrent, StringComparison.Ordinal)
+            || string.Equals(pathOnly, ApiRoutes.PadCurrentWs, StringComparison.Ordinal)) return true;
         if (string.Equals(pathOnly, ApiRoutes.AlertsStream, StringComparison.Ordinal)
             || pathOnly.StartsWith(ApiRoutes.AlertsStream + "/", StringComparison.Ordinal)) return true;
         if (verb == HttpMethod.Delete
-            && pathOnly.StartsWith(ApiRoutes.Leases + "/", StringComparison.Ordinal)) return true;
+            && string.Equals(pathOnly, ApiRoutes.LeasesCurrent, StringComparison.Ordinal)) return true;
         if (verb == HttpMethod.Post)
         {
             if (string.Equals(pathOnly, ApiRoutes.Runs, StringComparison.Ordinal)) return true;
-            if (pathOnly.StartsWith(ApiRoutes.Runs + "/", StringComparison.Ordinal)
-                && pathOnly.EndsWith("/stop", StringComparison.Ordinal)) return true;
+            if (string.Equals(pathOnly, ApiRoutes.RunsCurrentStop, StringComparison.Ordinal)) return true;
         }
         return false;
     }
 
-    /// <summary>在单个请求上设置 Bearer 鉴权头，并按端点矩阵条件附加 owner 头（不修改 DefaultRequestHeaders）。</summary>
-    private void PrepareRequest(HttpRequestMessage request, string? ownerOverride = null)
+    /// <summary>
+    /// 在单个请求上设置 Bearer 鉴权头，并按端点矩阵条件附加 owner 头（不修改 DefaultRequestHeaders）。
+    /// path 由调用方显式传入（与构造请求所用路径一致），不在此从 RequestUri 反推，避免第二套路径解析。
+    /// </summary>
+    private void PrepareRequest(HttpRequestMessage request, string path, string? ownerOverride = null)
     {
         request.Headers.Remove(ApiAuth.HeaderName);
         request.Headers.TryAddWithoutValidation(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
         request.Headers.Remove(ApiAuth.OwnerHeaderName);
-        string target = request.RequestUri is { IsAbsoluteUri: true } absolute
-            ? absolute.PathAndQuery
-            : (request.RequestUri?.OriginalString ?? string.Empty);
-        if (RequiresOwnerHeader(target, request.Method))
+        if (RequiresOwnerHeader(path, request.Method))
         {
             string? owner = ownerOverride ?? _ownerId;
             if (!string.IsNullOrEmpty(owner))
@@ -357,7 +363,7 @@ public sealed class ConnectedServer : IServerClient
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         if (!string.IsNullOrWhiteSpace(lastEventId))
             request.Headers.TryAddWithoutValidation("Last-Event-ID", lastEventId);
-        PrepareRequest(request);
+        PrepareRequest(request, ApiRoutes.Events);
         HttpResponseMessage response;
         try
         {
@@ -515,10 +521,11 @@ public sealed class ConnectedServer : IServerClient
         string? ownerOverride = null,
         bool allowOwnerRefresh = true)
     {
+        string pathOnly = NormalizeApiPath(path);
         bool canRefresh = allowOwnerRefresh
             && ownerOverride == null
-            && !path.StartsWith(ApiRoutes.Leases, StringComparison.Ordinal)
-            && RequiresOwnerHeader(path, method);
+            && !pathOnly.StartsWith(ApiRoutes.Leases, StringComparison.Ordinal)
+            && RequiresOwnerHeader(pathOnly, method);
         string? attemptedOwner = _ownerId;
 
         for (int attempt = 0; ; attempt++)
@@ -530,7 +537,7 @@ public sealed class ConnectedServer : IServerClient
                 content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
                 request.Content = content;
             }
-            PrepareRequest(request, ownerOverride);
+            PrepareRequest(request, path, ownerOverride);
             using CancellationTokenSource linked = LinkLifecycle(ct);
             HttpResponseMessage response = await client.SendAsync(request, completionOption, linked.Token).ConfigureAwait(false);
             if (!canRefresh || attempt > 0 || response.StatusCode != HttpStatusCode.Conflict)
@@ -645,10 +652,9 @@ public sealed class ConnectedServer : IServerClient
     public Task<LeaseListDto> GetLeasesAsync(CancellationToken ct = default) =>
         SendJsonAsync<LeaseListDto>(HttpMethod.Get, ApiRoutes.Leases, null, ct);
 
-    public async Task ReleaseLeaseAsync(string ownerId, CancellationToken ct = default)
+    public async Task ReleaseLeaseAsync(CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerId);
-        await SendJsonAsync<OkResponse>(HttpMethod.Delete, ApiRoutes.LeasePath(ownerId), null, ct, ownerOverride: ownerId).ConfigureAwait(false);
+        await SendJsonAsync<OkResponse>(HttpMethod.Delete, ApiRoutes.LeasesCurrent, null, ct).ConfigureAwait(false);
     }
 
     public Task<AudioDevicesDto> GetAudioDevicesAsync(CancellationToken ct = default) =>
@@ -745,8 +751,8 @@ public sealed class ConnectedServer : IServerClient
     public Task<RunAcceptedDto> StartRunAsync(ScriptRunRequestDto request, CancellationToken ct = default) =>
         SendJsonAsync<RunAcceptedDto>(HttpMethod.Post, ApiRoutes.Runs, request, ct);
 
-    public Task<ScriptStateDto> StopRunAsync(string runId, CancellationToken ct = default) =>
-        SendJsonAsync<ScriptStateDto>(HttpMethod.Post, $"{ApiRoutes.Runs}/{Uri.EscapeDataString(runId)}/stop", new OkResponse(), ct);
+    public Task<ScriptStateDto> StopRunAsync(CancellationToken ct = default) =>
+        SendJsonAsync<ScriptStateDto>(HttpMethod.Post, ApiRoutes.RunsCurrentStop, new OkResponse(), ct);
 
     public Task<ScriptStateDto> GetCurrentRunAsync(CancellationToken ct = default) =>
         SendJsonAsync<ScriptStateDto>(HttpMethod.Get, ApiRoutes.RunsCurrent, null, ct);
@@ -794,10 +800,10 @@ public sealed class ConnectedServer : IServerClient
         SendJsonAsync<OkResponse>(HttpMethod.Post, $"{ApiRoutes.AlertsQqBind}/{Uri.EscapeDataString(operationId)}/cancel", new OkResponse(), ct);
 
     public Task<PadSessionDto> CreatePadSessionAsync(string? sourceId = null, CancellationToken ct = default) =>
-        SendJsonAsync<PadSessionDto>(HttpMethod.Post, ApiRoutes.PadSessions, new PadSessionRequest(sourceId), ct);
+        SendJsonAsync<PadSessionDto>(HttpMethod.Post, ApiRoutes.PadCurrent, new PadSessionRequest(sourceId), ct);
 
-    public Task<OkResponse> DeletePadSessionAsync(string sessionId, CancellationToken ct = default) =>
-        SendJsonAsync<OkResponse>(HttpMethod.Delete, $"{ApiRoutes.PadSessions}/{Uri.EscapeDataString(sessionId)}", null, ct);
+    public Task<OkResponse> DeletePadSessionAsync(CancellationToken ct = default) =>
+        SendJsonAsync<OkResponse>(HttpMethod.Delete, ApiRoutes.PadCurrent, null, ct);
 
     public Uri ResolveWebSocketUri(string wsUrl)
     {
@@ -882,7 +888,7 @@ public sealed class ConnectedServer : IServerClient
     private sealed class ScriptRunClient(ConnectedServer server) : IScriptRunClient
     {
         public Task<RunAcceptedDto> StartAsync(ScriptRunRequestDto request, CancellationToken ct = default) => server.StartRunAsync(request, ct);
-        public Task<ScriptStateDto> StopAsync(string runId, CancellationToken ct = default) => server.StopRunAsync(runId, ct);
+        public Task<ScriptStateDto> StopAsync(CancellationToken ct = default) => server.StopRunAsync(ct);
         public Task<ScriptStateDto> GetCurrentAsync(CancellationToken ct = default) => server.GetCurrentRunAsync(ct);
         public Task<RunRecordDto> GetAsync(string runId, CancellationToken ct = default) => server.GetRunAsync(runId, ct);
         public Task<RunListDto> ListAsync(int limit = 20, CancellationToken ct = default) => server.ListRunsAsync(limit, ct);
@@ -909,7 +915,7 @@ public sealed class ConnectedServer : IServerClient
     private sealed class PadClient(ConnectedServer server) : IPadClient
     {
         public Task<PadSessionDto> CreateSessionAsync(string? sourceId = null, CancellationToken ct = default) => server.CreatePadSessionAsync(sourceId, ct);
-        public Task<OkResponse> DeleteSessionAsync(string sessionId, CancellationToken ct = default) => server.DeletePadSessionAsync(sessionId, ct);
+        public Task<OkResponse> DeleteSessionAsync(CancellationToken ct = default) => server.DeletePadSessionAsync(ct);
         public Task<PadSessionHandle> OpenSessionAsync(string sourceId = "ui", CancellationToken ct = default) => Task.FromResult(new PadSessionHandle(server, sourceId));
         public IPadInputSink CreateSink(string sourceId = "ui") => new PadSessionHandle(server, sourceId);
     }
@@ -1047,7 +1053,7 @@ public sealed class ConnectedServer : IServerClient
         try
         {
             using CancellationTokenSource cts = new(TimeSpan.FromSeconds(2));
-            using HttpRequestMessage request = new(HttpMethod.Delete, ApiRoutes.LeasePath(owner));
+            using HttpRequestMessage request = new(HttpMethod.Delete, ApiRoutes.LeasesCurrent);
             request.Headers.TryAddWithoutValidation(ApiAuth.HeaderName, ApiAuth.BuildHeaderValue(_token));
             request.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, owner);
             using HttpResponseMessage response = await _api.SendAsync(request, cts.Token).ConfigureAwait(false);
@@ -1064,7 +1070,7 @@ public sealed class ConnectedServer : IServerClient
             using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
             cts.CancelAfter(TimeSpan.FromSeconds(2));
             using HttpRequestMessage request = new(HttpMethod.Post, ApiRoutes.Shutdown);
-            PrepareRequest(request);
+            PrepareRequest(request, ApiRoutes.Shutdown);
             using HttpResponseMessage response = await _stream.SendAsync(request, cts.Token).ConfigureAwait(false);
         }
         catch (Exception)

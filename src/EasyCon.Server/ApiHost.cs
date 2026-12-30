@@ -18,7 +18,7 @@ namespace EasyCon.Server;
 
 /// <summary>
 /// v1 HTTP 宿主：loopback HttpListener，承载 REST（/api/v1）、SSE（/api/v1/events）、
-/// 采集帧流（/api/v1/capture/stream：仅 WebSocket 升级且按 owner 会话提供原始像素）、pad WebSocket（/api/v1/pad/sessions/{id}/ws）、
+/// 采集帧流（/api/v1/capture/stream：仅 WebSocket 升级且按 owner 会话提供原始像素）、pad WebSocket（/api/v1/pad/current/ws，按 owner 头推导单例会话）、
 /// 告警 WebSocket（/api/v1/alerts/stream/{id}/ws）、音频流（/api/v1/audio/stream）与同端口 MCP（/mcp）。
 /// 所有错误统一为 <see cref="ApiErrorEnvelope"/>。
 /// </summary>
@@ -144,36 +144,14 @@ public sealed class ApiHost : IAsyncDisposable
             }
 
             // owner 租约闸门：Bearer 鉴权之后、SSE/WS 提前分支之前统一校验。
+            // 受闸门端点一律强制 owner（缺头/过期 → 409）；身份完全来自请求头，路径不再携带 owner/runId。
+            // 每租约单例资源（运行/手柄/租约自身）的停止与释放按头推导，只影响调用者自己的资源。
             string ownerHeader = ctx.Request.Headers[ApiAuth.OwnerHeaderName] ?? "";
             string? ownerId = null;
-            if (method == "DELETE" && IsLeaseItemPath(path, out string? pathOwner))
-            {
-                if (ownerHeader.Length > 0)
-                {
-                    if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
-                        return;
-                    if (!string.Equals(ownerId, pathOwner, StringComparison.Ordinal))
-                    {
-                        WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "只能释放与当前 owner 请求头一致的租约");
-                        return;
-                    }
-                }
-            }
-            else if (_auth.RequiresOwner(path, method))
+            if (_auth.RequiresOwner(path, method))
             {
                 if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
                     return;
-            }
-            else if (method == "POST" && IsRunStopPath(path) && !string.IsNullOrWhiteSpace(ownerHeader))
-            {
-                if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
-                    return;
-                string? runOwner = _runtime.Scripts.Snapshot.OwnerId;
-                if (!string.IsNullOrEmpty(runOwner) && !string.Equals(runOwner, ownerId, StringComparison.Ordinal))
-                {
-                    WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "脚本由其他 owner 运行中，当前 owner 无权停止");
-                    return;
-                }
             }
             else if (!string.IsNullOrWhiteSpace(ownerHeader) && _runtime.Leases.Touch(ownerHeader))
             {
@@ -200,10 +178,9 @@ public sealed class ApiHost : IAsyncDisposable
                 await HandleAudioStreamAsync(ctx, ct).ConfigureAwait(false);
                 return;
             }
-            string padPrefix = ApiRoutes.PadSessions + "/";
-            if (path.StartsWith(padPrefix, StringComparison.Ordinal) && path.EndsWith("/ws", StringComparison.Ordinal))
+            if (path == ApiRoutes.PadCurrentWs)
             {
-                await HandlePadWebSocketAsync(ctx, path, ownerId!, ct).ConfigureAwait(false);
+                await HandlePadWebSocketAsync(ctx, ownerId!, ct).ConfigureAwait(false);
                 return;
             }
             if (ApiRoutes.IsAlertsStreamWsPath(path, out string alertsStreamId))
@@ -237,30 +214,6 @@ public sealed class ApiHost : IAsyncDisposable
                 try { ctx.Response.Close(); } catch { }
             }
         }
-    }
-
-    private static bool IsLeaseItemPath(string path, out string? ownerId)
-    {
-        string prefix = ApiRoutes.Leases + "/";
-        if (path.StartsWith(prefix, StringComparison.Ordinal))
-        {
-            string tail = path[prefix.Length..];
-            if (tail.Length > 0 && !tail.Contains('/'))
-            {
-                ownerId = Uri.UnescapeDataString(tail);
-                return true;
-            }
-        }
-        ownerId = null;
-        return false;
-    }
-
-    private static bool IsRunStopPath(string path)
-    {
-        string prefix = ApiRoutes.Runs + "/";
-        return path.StartsWith(prefix, StringComparison.Ordinal)
-            && path.EndsWith("/stop", StringComparison.Ordinal)
-            && path.Length > prefix.Length + "/stop".Length;
     }
 
     private bool TryRequireActiveOwner(HttpListenerContext ctx, string ownerHeader, out string? ownerId)
@@ -314,9 +267,9 @@ public sealed class ApiHost : IAsyncDisposable
             WriteJson(ctx, 200, new LeaseListDto(_runtime.ActiveLeases()));
             return;
         }
-        if (method == "DELETE" && IsLeaseItemPath(path, out string? releaseOwner))
+        if (method == "DELETE" && path == ApiRoutes.LeasesCurrent)
         {
-            _runtime.Leases.Release(releaseOwner!);
+            _runtime.Leases.Release(ownerId!);
             WriteJson(ctx, 200, new OkResponse());
             return;
         }
@@ -409,6 +362,19 @@ public sealed class ApiHost : IAsyncDisposable
             WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
             return;
         }
+        if (method == "POST" && path == ApiRoutes.RunsCurrentStop)
+        {
+            // 停止按 owner 头推导：只停当前 owner 自己正在跑的运行；无运行或属于他人则空操作（200）。
+            ScriptRunStateSnapshot current = _runtime.Scripts.Snapshot;
+            if (current.State == "running"
+                && string.Equals(current.OwnerId, ownerId, StringComparison.Ordinal)
+                && current.RunId is string runId)
+            {
+                _runtime.StopRun(runId);
+            }
+            WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
+            return;
+        }
         if (method == "GET" && path == ApiRoutes.Runs)
         {
             int limit = 20;
@@ -422,28 +388,6 @@ public sealed class ApiHost : IAsyncDisposable
         if (path.StartsWith(ApiRoutes.Runs + "/", StringComparison.Ordinal))
         {
             string tail = path[(ApiRoutes.Runs.Length + 1)..];
-            if (method == "POST" && tail.EndsWith("/stop", StringComparison.Ordinal))
-            {
-                string runId = tail[..^"/stop".Length];
-                if (string.IsNullOrEmpty(runId)) throw new ApiException(404, ApiErrorCodes.RunNotFound, "找不到指定的运行");
-                if (!string.IsNullOrEmpty(ownerId))
-                {
-                    string? runOwner = _runtime.Scripts.Snapshot.OwnerId;
-                    if (!string.IsNullOrEmpty(runOwner) && runOwner != ownerId)
-                        throw new ApiException(403, ApiErrorCodes.OwnerMismatch, "脚本由其他 owner 运行中，当前 owner 无权停止");
-                }
-                string? current = _runtime.Scripts.Snapshot.RunId;
-                if (current == runId)
-                {
-                    _runtime.StopRun(runId);
-                    WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
-                    return;
-                }
-                bool known = _runtime.GetRuns().Runs.Any(run => run.RunId == runId);
-                if (!known) throw new ApiException(404, ApiErrorCodes.RunNotFound, $"找不到运行: {runId}");
-                WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
-                return;
-            }
             if (method == "GET" && tail.Length > 0 && !tail.Contains('/'))
             {
                 RunRecordDto? record = _runtime.GetRuns().Runs.LastOrDefault(run => run.RunId == tail);
@@ -548,7 +492,7 @@ public sealed class ApiHost : IAsyncDisposable
             WriteJson(ctx, 200, _runtime.CreateAlertsStream(ownerId!, _port));
             return;
         }
-        if (method == "POST" && path == ApiRoutes.PadSessions)
+        if (method == "POST" && path == ApiRoutes.PadCurrent)
         {
             PadSessionRequest? request = null;
             string body = await ReadBodyAsync(ctx, ct).ConfigureAwait(false);
@@ -557,19 +501,13 @@ public sealed class ApiHost : IAsyncDisposable
             WriteJson(ctx, 200, _runtime.Pad.Create(request, ownerId!));
             return;
         }
-        if (path.StartsWith(ApiRoutes.PadSessions + "/", StringComparison.Ordinal))
+        if (method == "DELETE" && path == ApiRoutes.PadCurrent)
         {
-            string tail = path[(ApiRoutes.PadSessions.Length + 1)..];
-            if (tail.EndsWith("/ws", StringComparison.Ordinal)) return;
-            if (method == "DELETE" && tail.Length > 0 && !tail.Contains('/'))
-            {
-                if (_runtime.Pad.TryGetOwner(tail, out string sessionOwner)
-                    && !string.IsNullOrEmpty(sessionOwner) && sessionOwner != ownerId)
-                    throw new ApiException(403, ApiErrorCodes.OwnerMismatch, "该手柄会话属于其他 owner");
-                _runtime.Pad.Remove(tail);
-                WriteJson(ctx, 200, new OkResponse());
-                return;
-            }
+            // 手柄每租约单例：按 owner 头推导删除自己的会话，无会话则空操作（200）。
+            if (_runtime.Pad.TryGetIdForOwner(ownerId!, out string padId))
+                _runtime.Pad.Remove(padId);
+            WriteJson(ctx, 200, new OkResponse());
+            return;
         }
         if (method == "POST" && path == ApiRoutes.Shutdown)
         {
@@ -714,18 +652,12 @@ public sealed class ApiHost : IAsyncDisposable
         return bgr;
     }
 
-    private async Task HandlePadWebSocketAsync(HttpListenerContext ctx, string path, string ownerId, CancellationToken ct)
+    private async Task HandlePadWebSocketAsync(HttpListenerContext ctx, string ownerId, CancellationToken ct)
     {
-        string id = Uri.UnescapeDataString(path[(ApiRoutes.PadSessions.Length + 1)..^"/ws".Length]);
-        if (!_runtime.Pad.TryGetOwner(id, out string sessionOwner))
+        // 手柄每租约单例：会话由 owner 头推导，路径不携带会话 ID。
+        if (!_runtime.Pad.TryGetIdForOwner(ownerId, out string id))
         {
-            WriteError(ctx, 404, ApiErrorCodes.PadSessionNotFound, $"找不到手柄会话: {id}");
-            try { ctx.Response.Close(); } catch { }
-            return;
-        }
-        if (!string.IsNullOrEmpty(sessionOwner) && !string.Equals(sessionOwner, ownerId, StringComparison.Ordinal))
-        {
-            WriteError(ctx, 403, ApiErrorCodes.OwnerMismatch, "该手柄会话属于其他 owner");
+            WriteError(ctx, 404, ApiErrorCodes.PadSessionNotFound, "当前 owner 没有手柄会话");
             try { ctx.Response.Close(); } catch { }
             return;
         }

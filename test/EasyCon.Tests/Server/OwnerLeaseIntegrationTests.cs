@@ -194,8 +194,18 @@ public sealed class OwnerLeaseIntegrationTests
                 Assert.That(snap!.Leases!.Active.Any(l => l.OwnerId == lease1.OwnerId), Is.True);
             }
 
-            using (HttpRequestMessage del = new(HttpMethod.Delete, ApiRoutes.LeasePath(lease1.OwnerId)))
+            // 释放必须携带与目标租约一致的 owner 头：无头请求一律拒绝（堵住匿名释放他人租约的漏洞）。
+            using (HttpRequestMessage delNoOwner = new(HttpMethod.Delete, ApiRoutes.LeasesCurrent))
             {
+                using HttpResponseMessage delResp = await client.SendAsync(delNoOwner);
+                Assert.That(delResp.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+                Assert.That((await ReadErrorAsync(delResp)).Error.Code, Is.EqualTo(ApiErrorCodes.OwnerMissing));
+            }
+            Assert.That(runtime.Leases.IsActive(lease1.OwnerId), Is.True, "匿名释放被拒后租约必须仍活跃");
+
+            using (HttpRequestMessage del = new(HttpMethod.Delete, ApiRoutes.LeasesCurrent))
+            {
+                del.Headers.TryAddWithoutValidation(ApiAuth.OwnerHeaderName, lease1.OwnerId);
                 using HttpResponseMessage delResp = await client.SendAsync(del);
                 Assert.That(delResp.StatusCode, Is.EqualTo(HttpStatusCode.OK), await delResp.Content.ReadAsStringAsync());
             }
@@ -237,7 +247,9 @@ public sealed class OwnerLeaseIntegrationTests
                 (HttpMethod.Post, ApiRoutes.CaptureDisconnect, "{}"),
                 (HttpMethod.Get, ApiRoutes.Events, null),
                 (HttpMethod.Post, ApiRoutes.Runs, "{\"sourceKind\":\"inline\",\"content\":\"WAIT 1\"}"),
-                (HttpMethod.Post, ApiRoutes.PadSessions, "{}"),
+                (HttpMethod.Post, ApiRoutes.RunsCurrentStop, null),
+                (HttpMethod.Delete, ApiRoutes.LeasesCurrent, null),
+                (HttpMethod.Post, ApiRoutes.PadCurrent, "{}"),
             ];
 
             foreach ((HttpMethod method, string path, string? body) in protectedCases)
@@ -351,7 +363,7 @@ public sealed class OwnerLeaseIntegrationTests
                 Assert.That(snapA.Mcu.Connected, Is.True, "B 断开自己的 MCU 绝不能影响 A 的 MCU 连接状态");
             }
 
-            using (HttpRequestMessage del = new(HttpMethod.Delete, ApiRoutes.LeasePath(leaseA.OwnerId)))
+            using (HttpRequestMessage del = new(HttpMethod.Delete, ApiRoutes.LeasesCurrent))
             {
                 using HttpResponseMessage delResp = await clientA.SendAsync(del);
                 Assert.That(delResp.StatusCode, Is.EqualTo(HttpStatusCode.OK));
@@ -399,13 +411,11 @@ public sealed class OwnerLeaseIntegrationTests
                 Assert.That(connectA.StatusCode, Is.EqualTo(HttpStatusCode.OK), await connectA.Content.ReadAsStringAsync());
             }
 
-            string sessionId;
             string wsUrl;
-            using (HttpResponseMessage padResp = await clientA.PostAsJsonAsync(ApiRoutes.PadSessions, new PadSessionRequest("ui")))
+            using (HttpResponseMessage padResp = await clientA.PostAsJsonAsync(ApiRoutes.PadCurrent, new PadSessionRequest("ui")))
             {
                 Assert.That(padResp.StatusCode, Is.EqualTo(HttpStatusCode.OK), await padResp.Content.ReadAsStringAsync());
                 PadSessionDto dto = (await padResp.Content.ReadFromJsonAsync<PadSessionDto>())!;
-                sessionId = dto.SessionId;
                 wsUrl = ToWsUrl(host, dto.WsUrl);
             }
 
@@ -452,7 +462,7 @@ public sealed class OwnerLeaseIntegrationTests
                 try { await ok.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", closeCts.Token); } catch { }
             }
 
-            using (HttpResponseMessage delPad = await clientA.DeleteAsync($"{ApiRoutes.PadSessions}/{Uri.EscapeDataString(sessionId)}"))
+            using (HttpResponseMessage delPad = await clientA.DeleteAsync(ApiRoutes.PadCurrent))
             {
                 Assert.That(delPad.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             }
@@ -551,7 +561,10 @@ public sealed class OwnerLeaseIntegrationTests
             }
 
             // A 连接 mock 的同时，B 的 SSE 流绝不应出现 A 的连接态或全局 MCU 连接态。
-            Task<ServerEventEnvelope> nextBTask = ReadNextStateEnvelopeAsync(readerB, cts.Token);
+            // 窗口读取用独立链接令牌：窗口内无事件即通过，随后必须取消悬空读取再释放流，
+            // 否则释放时 ReadLineAsync 返回 null 会触发「SSE 流提前关闭」断言，把正确行为误判为失败。
+            using CancellationTokenSource peekCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+            Task<ServerEventEnvelope> nextBTask = ReadNextStateEnvelopeAsync(readerB, peekCts.Token);
             Task completed = await Task.WhenAny(nextBTask, Task.Delay(TimeSpan.FromMilliseconds(700), cts.Token));
             if (completed == nextBTask)
             {
@@ -559,6 +572,8 @@ public sealed class OwnerLeaseIntegrationTests
                 Assert.That(leaked.OwnerId, Is.Not.EqualTo(leaseA.OwnerId), "B 的 SSE 流不得收到 A 的 state 事件");
                 Assert.That(leaked.Snapshot!.Mcu.Connected, Is.False, "B 的 SSE 快照不得携带全局或其他 owner 的 MCU 连接态");
             }
+            peekCts.Cancel();
+            try { await nextBTask.ConfigureAwait(false); } catch (OperationCanceledException) { }
         }
         finally
         {

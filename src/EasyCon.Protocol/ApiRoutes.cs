@@ -22,13 +22,16 @@ public static class ApiRoutes
     public const string Eval = "/api/v1/eval";
     public const string Runs = "/api/v1/runs";
     public const string RunsCurrent = "/api/v1/runs/current";
+    public const string RunsCurrentStop = "/api/v1/runs/current/stop";
     public const string Options = "/api/v1/options";
     public const string AlertsConfig = "/api/v1/alerts/config";
     public const string AlertsTest = "/api/v1/alerts/test";
     public const string AlertsQqVerify = "/api/v1/alerts/qq/verify";
     public const string AlertsQqBind = "/api/v1/alerts/qq/bind";
-    public const string PadSessions = "/api/v1/pad/sessions";
+    public const string PadCurrent = "/api/v1/pad/current";
+    public const string PadCurrentWs = "/api/v1/pad/current/ws";
     public const string Leases = "/api/v1/leases";
+    public const string LeasesCurrent = "/api/v1/leases/current";
     public const string AudioDevices = "/api/v1/audio/devices";
     public const string AudioConnect = "/api/v1/audio/connect";
     public const string AudioDisconnect = "/api/v1/audio/disconnect";
@@ -39,26 +42,7 @@ public static class ApiRoutes
     public const string Shutdown = "/api/v1/shutdown";
     public const string Mcp = "/mcp";
 
-    public static string LeasePath(string ownerId) => $"{Leases}/{Uri.EscapeDataString(ownerId)}";
-
-    public static string PadSessionPath(string sessionId) => $"{PadSessions}/{Uri.EscapeDataString(sessionId)}";
-
-    public static string PadSessionWsPath(string sessionId) => $"{PadSessions}/{Uri.EscapeDataString(sessionId)}/ws";
-
     public static string AlertsStreamWsPath(string streamId) => $"{AlertsStream}/{Uri.EscapeDataString(streamId)}/ws";
-
-    public static bool IsPadSessionWsPath(string path, out string sessionId)
-    {
-        sessionId = string.Empty;
-        if (!path.StartsWith(PadSessions + "/", StringComparison.OrdinalIgnoreCase) ||
-            !path.EndsWith("/ws", StringComparison.OrdinalIgnoreCase))
-            return false;
-        string middle = path[(PadSessions.Length + 1)..^3];
-        if (middle.Length == 0 || middle.Contains('/'))
-            return false;
-        sessionId = Uri.UnescapeDataString(middle);
-        return true;
-    }
 
     public static bool IsAlertsStreamWsPath(string path, out string streamId)
     {
