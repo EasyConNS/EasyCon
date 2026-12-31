@@ -221,7 +221,7 @@ public sealed class QQNotificationService : IAlertService, IDisposable, IAsyncDi
                 if (_disposed || generation != _generation || !_settings.enabled)
                     return Task.CompletedTask;
                 PendingNotification pending = new(settings.app_id, settings.secret, targets, text, image, generation, cancellationToken,
-                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously), ExecutionContext.Capture());
                 if (!_queue.Writer.TryWrite(pending))
                     throw new InvalidOperationException("待发送通知过多，当前通知未加入队列。");
                 if (_pendingCount++ == 0)
@@ -274,16 +274,16 @@ public sealed class QQNotificationService : IAlertService, IDisposable, IAsyncDi
                     _sender.Configure(pending.AppId, pending.Secret);
                     await _sender.SendAsync(pending.Targets, pending.Content, pending.Image, sending.Token).ConfigureAwait(false);
                     LastError = "";
-                    ReportResult("QQ 通知发送成功。");
+                    pending.Report(ReportResult, "QQ 通知发送成功。");
                 }
                 catch (OperationCanceledException) when (sending?.IsCancellationRequested == true)
                 {
                     if (!_disposed)
-                        ReportResult("QQ 待发送通知已取消。已提交的消息请在 QQ 中核对。");
+                        pending.Report(ReportResult, "QQ 待发送通知已取消。已提交的消息请在 QQ 中核对。");
                 }
                 catch (Exception ex)
                 {
-                    ReportError("QQ 通知发送失败：" + ex.Message);
+                    pending.Report(ReportError, "QQ 通知发送失败：" + ex.Message);
                 }
                 finally
                 {
@@ -410,5 +410,13 @@ public sealed class QQNotificationService : IAlertService, IDisposable, IAsyncDi
     private sealed record PendingNotification(
         string AppId, string Secret, IReadOnlyList<QQNotificationTarget> Targets,
         string Content, byte[]? Image, int Generation, CancellationToken CancellationToken,
-        TaskCompletionSource<bool> Completion);
+        TaskCompletionSource<bool> Completion, ExecutionContext? SenderContext)
+    {
+        // 队列的常驻工作线程没有发送者的上下文。仅在回执时恢复，避免日志丢失发起方。
+        public void Report(Action<string> report, string message)
+        {
+            if (SenderContext == null) report(message);
+            else ExecutionContext.Run(SenderContext, _ => report(message), null);
+        }
+    }
 }

@@ -1,7 +1,6 @@
 #nullable enable
 
 using EasyCon.Protocol;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
@@ -12,7 +11,7 @@ namespace EasyCon.Client;
 
 /// <summary>
 /// 与服务端的长连接状态机（Disconnected/Connecting/Connected/Reconnecting/Incompatible/Stopped）
-/// 与全部 HTTP/SSE/MJPEG 请求入口，并负责自启 server 进程的停止/重启。事件在后台线程触发，订阅方自行切回 UI 线程。
+/// 与全部 HTTP/SSE/MJPEG 请求入口。只拥有本实例的租约，不拥有共享 server 进程。
 /// </summary>
 public sealed class ConnectedServer : IServerClient
 {
@@ -27,7 +26,8 @@ public sealed class ConnectedServer : IServerClient
     private readonly object _gate = new();
     private Task? _loop;
     private CancellationTokenSource? _runCts;
-    private Process? _process;
+    private volatile bool _stopping;
+    private TimeSpan _renewInterval = TimeSpan.FromMinutes(5);
     private ServerSnapshotDto? _snapshot;
     private ServerConnectionState _state = ServerConnectionState.Disconnected;
     private string? _lastError;
@@ -111,6 +111,7 @@ public sealed class ConnectedServer : IServerClient
 
     private void StartLoopLocked()
     {
+        _stopping = false;
         CancellationTokenSource run = new();
         _runCts = run;
         _runSources.Add(run);
@@ -121,7 +122,6 @@ public sealed class ConnectedServer : IServerClient
     {
         bool launched = false;
         int attempt = 0;
-        string? lastServerId = null;
         while (!ct.IsCancellationRequested)
         {
             bool everConnected = Volatile.Read(ref _everConnected) != 0;
@@ -130,9 +130,8 @@ public sealed class ConnectedServer : IServerClient
             if (health == null && _options.AutoLaunch && !launched)
             {
                 launched = true;
-                if (ServerLauncher.TryStart(_options, out Process? process, out string? launchError))
+                if (ServerLauncher.TryStart(_options, out string? launchError))
                 {
-                    lock (_gate) { _process = process; }
                     health = await WaitForHealthAsync(ct).ConfigureAwait(false);
                     if (health == null)
                         lock (_gate) { _lastError = "后台服务启动超时"; }
@@ -154,15 +153,16 @@ public sealed class ConnectedServer : IServerClient
                     RaiseState(ServerConnectionState.Incompatible, "服务端未启用租约 owner 模式（supportsOwner != true），请升级或重启为支持租约的服务端");
                     return;
                 }
-                bool serverRestarted = lastServerId != null && !string.Equals(lastServerId, health.ServerId, StringComparison.Ordinal);
-                lastServerId = health.ServerId;
                 try
                 {
-                    string? reuse = (!_hasAcquiredLeaseInProcess || serverRestarted || string.IsNullOrEmpty(_ownerId)) ? null : _ownerId;
-                    await AcquireLeaseUnderGateAsync(reuse, ct).ConfigureAwait(false);
+                    // 换服后旧租约由服务端判失效；并发设备请求可能已经在新服重签，不能另开实例。
+                    await AcquireLeaseUnderGateAsync(null, ct).ConfigureAwait(false);
                     ServerSnapshotDto snapshot = await GetSnapshotAsync(ct).ConfigureAwait(false);
                     PublishSnapshot(snapshot);
+                    using HttpResponseMessage events = await OpenEventStreamAsync(null, ct).ConfigureAwait(false);
+                    await using Stream stream = await events.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                     Interlocked.Exchange(ref _everConnected, 1);
+                    launched = false;
                     RaiseState(ServerConnectionState.Connected);
                     attempt = 0;
                     using (CancellationTokenSource renewCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -170,7 +170,7 @@ public sealed class ConnectedServer : IServerClient
                         Task renewTask = LeaseRenewalLoopAsync(renewCts.Token);
                         try
                         {
-                            await ReadEventsAsync(ct).ConfigureAwait(false);
+                            await ConsumeEventStreamAsync(stream, ct).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -181,7 +181,7 @@ public sealed class ConnectedServer : IServerClient
                     if (!ct.IsCancellationRequested)
                         lock (_gate) { _lastError = "事件流已断开"; }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested || _stopping)
                 {
                     break;
                 }
@@ -211,9 +211,8 @@ public sealed class ConnectedServer : IServerClient
         {
             try
             {
-                await Task.Delay(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
-                string? reuse = OwnerId;
-                await AcquireLeaseUnderGateAsync(reuse, ct).ConfigureAwait(false);
+                await Task.Delay(_renewInterval, ct).ConfigureAwait(false);
+                await AcquireLeaseUnderGateAsync(null, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -262,7 +261,7 @@ public sealed class ConnectedServer : IServerClient
         return queryIndex >= 0 ? path[..queryIndex] : path;
     }
 
-    /// <summary>判断指定 API 路径（与方法）是否必须携带进程 owner 请求头；共享/只读/租约/音频/关机端点一律不带。</summary>
+    /// <summary>判断指定 API 路径与方法是否应携带本实例的 owner 头（含按实例返回快照或日志的请求）。</summary>
     internal static bool RequiresOwnerHeader(string path, HttpMethod? method = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -286,11 +285,9 @@ public sealed class ConnectedServer : IServerClient
             || pathOnly.StartsWith(ApiRoutes.AlertsStream + "/", StringComparison.Ordinal)) return true;
         if (verb == HttpMethod.Delete
             && string.Equals(pathOnly, ApiRoutes.LeasesCurrent, StringComparison.Ordinal)) return true;
-        if (verb == HttpMethod.Post)
-        {
-            if (string.Equals(pathOnly, ApiRoutes.Runs, StringComparison.Ordinal)) return true;
-            if (string.Equals(pathOnly, ApiRoutes.RunsCurrentStop, StringComparison.Ordinal)) return true;
-        }
+        if (pathOnly == ApiRoutes.Runs || pathOnly.StartsWith(ApiRoutes.Runs + "/", StringComparison.Ordinal)) return true;
+        if (verb == HttpMethod.Post && pathOnly == ApiRoutes.AlertsTest) return true;
+        if (verb == HttpMethod.Put && pathOnly == ApiRoutes.AlertsConfig) return true;
         return false;
     }
 
@@ -346,13 +343,6 @@ public sealed class ConnectedServer : IServerClient
             if (health != null) return health;
         }
         return null;
-    }
-
-    private async Task ReadEventsAsync(CancellationToken ct)
-    {
-        using HttpResponseMessage response = await OpenEventStreamAsync(null, ct).ConfigureAwait(false);
-        await using Stream stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        await ConsumeEventStreamAsync(stream, ct).ConfigureAwait(false);
     }
 
     /// <summary>打开携带 owner 头与鉴权头的 SSE 事件流（调用方负责释放返回的响应）。</summary>
@@ -420,20 +410,18 @@ public sealed class ConnectedServer : IServerClient
 
     private void DispatchEvent(string eventName, string payload)
     {
+        ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
+        if (envelope?.OwnerId is { Length: > 0 } eventOwner && eventOwner != _ownerId) return;
         switch (eventName)
         {
             case "state":
                 {
-                    ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
-                    if (envelope?.OwnerId is { Length: > 0 } eventOwner && eventOwner != _ownerId)
-                        break;
                     ServerSnapshotDto? snapshot = envelope?.Snapshot ?? TryDeserialize<ServerSnapshotDto>(payload);
                     if (snapshot != null) PublishSnapshot(snapshot);
                     break;
                 }
             case "log":
                 {
-                    ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
                     if (envelope?.Lines == null) break;
                     foreach (LogLineDto line in envelope.Lines)
                         RaiseLog(line);
@@ -441,7 +429,6 @@ public sealed class ConnectedServer : IServerClient
                 }
             case "alert":
                 {
-                    ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
                     AlertEventDto? alert = TryDeserialize<AlertEventDto>(payload);
                     if (alert == null && envelope == null) break;
                     string kind = envelope?.AlertKind ?? alert?.Kind ?? "alert";
@@ -465,7 +452,6 @@ public sealed class ConnectedServer : IServerClient
                 }
             case "run":
                 {
-                    ServerEventEnvelope? envelope = TryDeserialize<ServerEventEnvelope>(payload);
                     if (envelope?.Run == null) break;
                     try { RunReceived?.Invoke(envelope.Run); } catch { }
                     break;
@@ -518,12 +504,10 @@ public sealed class ConnectedServer : IServerClient
         HttpClient client,
         HttpCompletionOption completionOption,
         CancellationToken ct,
-        string? ownerOverride = null,
-        bool allowOwnerRefresh = true)
+        string? ownerOverride = null)
     {
         string pathOnly = NormalizeApiPath(path);
-        bool canRefresh = allowOwnerRefresh
-            && ownerOverride == null
+        bool canRefresh = ownerOverride == null
             && !pathOnly.StartsWith(ApiRoutes.Leases, StringComparison.Ordinal)
             && RequiresOwnerHeader(pathOnly, method);
         string? attemptedOwner = _ownerId;
@@ -538,7 +522,11 @@ public sealed class ConnectedServer : IServerClient
                 request.Content = content;
             }
             PrepareRequest(request, path, ownerOverride);
-            using CancellationTokenSource linked = LinkLifecycle(ct);
+            // 已发出的申请必须读完响应才能知道该删除哪个实例。关窗时由 _leaseGate 等它返回，
+            // 不能用连接循环的取消令牌中断它，留下无人持有的租约。
+            ct.ThrowIfCancellationRequested();
+            using CancellationTokenSource linked = pathOnly == ApiRoutes.Leases && method == HttpMethod.Post
+                ? new CancellationTokenSource(TimeSpan.FromSeconds(3)) : LinkLifecycle(ct);
             HttpResponseMessage response = await client.SendAsync(request, completionOption, linked.Token).ConfigureAwait(false);
             if (!canRefresh || attempt > 0 || response.StatusCode != HttpStatusCode.Conflict)
                 return response;
@@ -575,6 +563,8 @@ public sealed class ConnectedServer : IServerClient
         await _leaseGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            // GUI 初始化时告警流、设备枚举也可能先拿到租约，必须在同一把锁内决定是否复用。
+            if (_hasAcquiredLeaseInProcess) reuse ??= _ownerId;
             return await AcquireLeaseCoreLockedAsync(reuse, ct).ConfigureAwait(false);
         }
         finally
@@ -585,6 +575,7 @@ public sealed class ConnectedServer : IServerClient
 
     private async Task<LeaseDto> AcquireLeaseCoreLockedAsync(string? reuse, CancellationToken ct)
     {
+        if (_stopping || _disposed) throw new OperationCanceledException("运行实例已关闭");
         LeaseDto lease;
         try
         {
@@ -599,6 +590,7 @@ public sealed class ConnectedServer : IServerClient
         }
 
         _ownerId = lease.OwnerId;
+        _renewInterval = TimeSpan.FromMilliseconds(Math.Clamp(lease.TtlMs / 2, 100, 300000));
         _options.OwnerId = lease.OwnerId;
         _hasAcquiredLeaseInProcess = true;
         try { OwnerIdChanged?.Invoke(lease.OwnerId); } catch (Exception) { }
@@ -610,18 +602,8 @@ public sealed class ConnectedServer : IServerClient
         return lease;
     }
 
-    private async Task<LeaseDto> PostLeaseAsync(string? reuse, CancellationToken ct)
-    {
-        byte[] payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new LeaseAcquireRequest(reuse), ApiJson.Options));
-        using HttpResponseMessage response = await SendRequestAsync(
-            HttpMethod.Post, ApiRoutes.Leases, payload, _api, HttpCompletionOption.ResponseContentRead, ct,
-            allowOwnerRefresh: false).ConfigureAwait(false);
-        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            throw ServerApiException.FromResponse(response.StatusCode, text);
-        return JsonSerializer.Deserialize<LeaseDto>(text, ApiJson.Options)
-            ?? throw new ServerApiException("internal", "服务端返回了空租约响应", response.StatusCode);
-    }
+    private Task<LeaseDto> PostLeaseAsync(string? reuse, CancellationToken ct) =>
+        SendJsonAsync<LeaseDto>(HttpMethod.Post, ApiRoutes.Leases, new LeaseAcquireRequest(reuse), ct);
 
     private async Task<T> SendJsonAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct, string? ownerOverride = null)
     {
@@ -632,7 +614,8 @@ public sealed class ConnectedServer : IServerClient
         HttpClient client = path == ApiRoutes.McuCommand ? _stream : _api;
         using HttpResponseMessage response = await SendRequestAsync(
             method, path, payload, client, HttpCompletionOption.ResponseContentRead, ct, ownerOverride).ConfigureAwait(false);
-        string text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        // ResponseContentRead 已缓冲响应；即使刚收到关窗信号，也要取回已签发的 owner。
+        string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
             throw ServerApiException.FromResponse(response.StatusCode, text);
         T? result = JsonSerializer.Deserialize<T>(text, ApiJson.Options);
@@ -925,14 +908,14 @@ public sealed class ConnectedServer : IServerClient
         public Task ReadFramesAsync(Action<FrameLease> onFrame, CancellationToken ct) => server.ReadFramesAsync(onFrame, ct);
     }
 
-    /// <summary>停止后台 server 并保持停止状态；此后可用 <see cref="RestartAsync"/> 重新拉起。</summary>
+    /// <summary>停止本实例并保持停止状态；此后可用 <see cref="RestartAsync"/> 重新连接。</summary>
     public async Task StopAsync(CancellationToken ct = default)
     {
         await _controlGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_disposed) return;
-            await StopCoreAsync(ct, stopExternalServer: true, finalState: ServerConnectionState.Stopped).ConfigureAwait(false);
+            await StopCoreAsync(ct, ServerConnectionState.Stopped).ConfigureAwait(false);
         }
         finally
         {
@@ -940,7 +923,7 @@ public sealed class ConnectedServer : IServerClient
         }
     }
 
-    /// <summary>停止当前 server（含本 UI 拉起的进程），再重新连接/拉起一个全新的 server。</summary>
+    /// <summary>释放本实例，再重新连接并申请新实例。</summary>
     public async Task RestartAsync(CancellationToken ct = default)
     {
         await _controlGate.WaitAsync(ct).ConfigureAwait(false);
@@ -953,7 +936,7 @@ public sealed class ConnectedServer : IServerClient
                 _lastError = null;
             }
             RaiseState(ServerConnectionState.Connecting);
-            await StopCoreAsync(ct, stopExternalServer: true, finalState: null).ConfigureAwait(false);
+            await StopCoreAsync(ct, null).ConfigureAwait(false);
             lock (_gate)
             {
                 if (_disposed) return;
@@ -967,7 +950,7 @@ public sealed class ConnectedServer : IServerClient
         }
     }
 
-    /// <summary>停止本 UI 自启的 server 并断开；外部 server 不受影响。</summary>
+    /// <summary>只释放本实例；最后一个窗口退出后由服务端自行关闭。</summary>
     public async Task ShutdownAsync()
     {
         await DisposeAsync().ConfigureAwait(false);
@@ -980,7 +963,7 @@ public sealed class ConnectedServer : IServerClient
         {
             if (_disposed) return;
             _disposed = true;
-            await StopCoreAsync(CancellationToken.None, stopExternalServer: false, finalState: null).ConfigureAwait(false);
+            await StopCoreAsync(CancellationToken.None, null).ConfigureAwait(false);
             _disposeCts.Cancel();
             _api.Dispose();
             _stream.Dispose();
@@ -1003,10 +986,9 @@ public sealed class ConnectedServer : IServerClient
         }
     }
 
-    private async Task StopCoreAsync(CancellationToken ct, bool stopExternalServer, ServerConnectionState? finalState)
+    private async Task StopCoreAsync(CancellationToken ct, ServerConnectionState? finalState)
     {
-        await ReleaseOwnLeaseSafeAsync().ConfigureAwait(false);
-
+        _stopping = true;
         CancellationTokenSource? run;
         Task? loop;
         lock (_gate)
@@ -1022,18 +1004,9 @@ public sealed class ConnectedServer : IServerClient
             try { await loop.WaitAsync(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false); } catch (Exception) { }
         }
 
-        Process? process;
-        lock (_gate)
-        {
-            process = _process;
-            _process = null;
-        }
-        if (stopExternalServer || process != null)
-            await RequestShutdownAsync(ct).ConfigureAwait(false);
-        if (process != null)
-            await WaitProcessExitAsync(process).ConfigureAwait(false);
-        else if (stopExternalServer)
-            await WaitForServerDownAsync(ct).ConfigureAwait(false);
+        await _leaseGate.WaitAsync().ConfigureAwait(false);
+        try { await ReleaseOwnLeaseSafeAsync().ConfigureAwait(false); }
+        finally { _leaseGate.Release(); }
 
         lock (_gate)
         {
@@ -1049,6 +1022,7 @@ public sealed class ConnectedServer : IServerClient
         string? owner = _ownerId;
         _ownerId = null;
         _options.OwnerId = null;
+        _hasAcquiredLeaseInProcess = false;
         if (string.IsNullOrEmpty(owner)) return;
         try
         {
@@ -1060,61 +1034,6 @@ public sealed class ConnectedServer : IServerClient
         }
         catch (Exception)
         {
-        }
-    }
-
-    private async Task RequestShutdownAsync(CancellationToken ct)
-    {
-        try
-        {
-            using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
-            cts.CancelAfter(TimeSpan.FromSeconds(2));
-            using HttpRequestMessage request = new(HttpMethod.Post, ApiRoutes.Shutdown);
-            PrepareRequest(request, ApiRoutes.Shutdown);
-            using HttpResponseMessage response = await _stream.SendAsync(request, cts.Token).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    private async Task WaitProcessExitAsync(Process process)
-    {
-        try
-        {
-            using CancellationTokenSource cts = new(TimeSpan.FromSeconds(3));
-            await process.WaitForExitAsync(cts.Token).ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            try
-            {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-            }
-            catch (Exception)
-            {
-            }
-        }
-        try { process.Dispose(); } catch (Exception) { }
-    }
-
-    private async Task WaitForServerDownAsync(CancellationToken ct)
-    {
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposeCts.Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        while (!timeout.IsCancellationRequested)
-        {
-            try
-            {
-                using HttpRequestMessage request = new(HttpMethod.Get, ApiRoutes.Health);
-                using HttpResponseMessage response = await _api.SendAsync(request, timeout.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) return;
-            }
-            catch (Exception)
-            {
-                return;
-            }
-            try { await Task.Delay(100, timeout.Token).ConfigureAwait(false); } catch (Exception) { return; }
         }
     }
 }

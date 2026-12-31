@@ -123,8 +123,8 @@ public sealed class OwnerLeaseTests
         Assert.That(gate.RequiresOwner(ApiRoutes.Snapshot, "GET"), Is.False);
         Assert.That(gate.RequiresOwner(ApiRoutes.Leases, "POST"), Is.False);
         Assert.That(gate.RequiresOwner(ApiRoutes.Leases, "GET"), Is.False);
-        Assert.That(gate.RequiresOwner(ApiRoutes.Runs, "GET"), Is.False);
-        Assert.That(gate.RequiresOwner(ApiRoutes.RunsCurrent, "GET"), Is.False);
+        Assert.That(gate.RequiresOwner(ApiRoutes.Runs, "GET"), Is.True);
+        Assert.That(gate.RequiresOwner(ApiRoutes.RunsCurrent, "GET"), Is.True);
         Assert.That(gate.RequiresOwner(ApiRoutes.AudioDevices, "GET"), Is.False);
         Assert.That(gate.RequiresOwner(ApiRoutes.AudioLabels, "GET"), Is.False);
         Assert.That(gate.RequiresOwner("/mcp", "POST"), Is.False);
@@ -133,8 +133,8 @@ public sealed class OwnerLeaseTests
     [Test]
     public void EventHub_OwnerEnvelope_OnlyReachesMatchingOwnerAndSystem()
     {
-        ServerLogService log = new();
-        using EventHub hub = new(log, () => null);
+        using ServerLogService log = new();
+        using EventHub hub = new(log);
         (Guid subA, System.Threading.Channels.ChannelReader<string> readerA) = hub.Subscribe("owner-a");
         (Guid subB, System.Threading.Channels.ChannelReader<string> readerB) = hub.Subscribe("owner-b");
         (Guid subSys, System.Threading.Channels.ChannelReader<string> readerSys) = hub.Subscribe();
@@ -232,6 +232,27 @@ public sealed class OwnerLeaseTests
     }
 
     [Test]
+    public async Task IdleShutdown_RechecksAfterReconnection_AndExpiresLastInstance()
+    {
+        TaskCompletionSource shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using ServerRuntime runtime = new();
+        await using ApiHost host = new(runtime, 0, shutdownRequested: () => shutdown.TrySetResult());
+        await host.StartAsync(default);
+        using HttpClient client = CreateClient(host);
+        string first = await AcquireLeaseAsync(client);
+        using (HttpResponseMessage refused = await client.PostAsync(ApiRoutes.Shutdown, null))
+            Assert.That(refused.StatusCode, Is.EqualTo(HttpStatusCode.Conflict));
+        Assert.That(runtime.Leases.Release(first), Is.True);
+        string second = await AcquireLeaseAsync(client);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        Assert.That(shutdown.Task.IsCompleted, Is.False);
+        Assert.That(runtime.Leases.IsActive(second), Is.True);
+        Assert.That(runtime.Leases.SweepExpired(DateTimeOffset.UtcNow + runtime.Leases.Ttl), Is.EqualTo(1));
+        await shutdown.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(runtime.Leases.TryAcquire(null, out _, out _), Is.False, "关服判定后不能再签发租约");
+    }
+
+    [Test]
     [NonParallelizable]
     public async Task Http_RunOwnership_RunBusy_StopMismatch_AndLeaseReleaseStopsScript()
     {
@@ -247,6 +268,7 @@ public sealed class OwnerLeaseTests
             string ownerB = await AcquireLeaseAsync(bootstrap).ConfigureAwait(false);
             using HttpClient clientA = CreateClient(host, ownerA);
             using HttpClient clientB = CreateClient(host, ownerB);
+            var scripts = runtime.ScriptsForOwner(ownerA);
 
             using (HttpResponseMessage mock = await clientA.PostAsJsonAsync(ApiRoutes.McuConnect, new ConnectMcuRequest("mock")))
                 Assert.That(mock.StatusCode, Is.EqualTo(HttpStatusCode.OK), await mock.Content.ReadAsStringAsync());
@@ -262,7 +284,7 @@ public sealed class OwnerLeaseTests
                 ScriptStateDto script = await ReadJsonAsync<ScriptStateDto>(await clientA.GetAsync(ApiRoutes.RunsCurrent), HttpStatusCode.OK);
                 Assert.That(script.OwnerId, Is.EqualTo(ownerA));
 
-                using (HttpResponseMessage busy = await clientB.PostAsJsonAsync(ApiRoutes.Runs,
+                using (HttpResponseMessage busy = await clientA.PostAsJsonAsync(ApiRoutes.Runs,
                     new ScriptRunRequestDto("content", null, null, "second.ecs", "WAIT 100", null)))
                 {
                     ApiErrorEnvelope err = await ReadErrorAsync(busy, HttpStatusCode.Conflict).ConfigureAwait(false);
@@ -272,27 +294,30 @@ public sealed class OwnerLeaseTests
                 }
 
                 DateTime runDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < runDeadline && runtime.Scripts.Snapshot.State != "running")
+                while (DateTime.UtcNow < runDeadline && scripts.Snapshot.State != "running")
                     await Task.Delay(50).ConfigureAwait(false);
+
+                using (HttpResponseMessage foreign = await clientB.GetAsync($"{ApiRoutes.Runs}/{scriptId}"))
+                    Assert.That(foreign.StatusCode, Is.EqualTo(HttpStatusCode.NotFound));
 
                 // 头推导下他 owner 的 stop 是幂等空操作：B 停不掉 A 的运行。
                 using (HttpResponseMessage wrongStop = await clientB.PostAsync(ApiRoutes.RunsCurrentStop, null))
                     Assert.That(wrongStop.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("running"), "B 的 stop 不得停掉 A 的脚本");
-                Assert.That(runtime.Scripts.Snapshot.OwnerId, Is.EqualTo(ownerA));
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("running"), "B 的 stop 不得停掉 A 的脚本");
+                Assert.That(scripts.Snapshot.OwnerId, Is.EqualTo(ownerA));
 
                 using (HttpResponseMessage release = await clientA.DeleteAsync(ApiRoutes.LeasesCurrent))
                     Assert.That(release.StatusCode, Is.EqualTo(HttpStatusCode.OK));
                 DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < deadline && runtime.Scripts.Snapshot.State == "running")
+                while (DateTime.UtcNow < deadline && scripts.Snapshot.State == "running")
                     await Task.Delay(50).ConfigureAwait(false);
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("idle"), "退出租约后该租约名下的运行中脚本必须立即放弃执行");
-                Assert.That(runtime.Scripts.Snapshot.LastResult?.Outcome, Is.EqualTo("cancelled"));
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("idle"), "退出租约后该租约名下的运行中脚本必须立即放弃执行");
+                Assert.That(scripts.Snapshot.LastResult?.Outcome, Is.EqualTo("cancelled"));
                 Assert.That(runtime.Snapshot(ownerA).Mcu.Connected, Is.False, "租约释放后其持有的 MCU 会话应一并回收");
             }
             finally
             {
-                runtime.Scripts.Stop(scriptId.Length > 0 ? scriptId : null);
+                scripts.Stop(scriptId.Length > 0 ? scriptId : null);
             }
         }
         finally
@@ -316,6 +341,7 @@ public sealed class OwnerLeaseTests
             string ownerA = await AcquireLeaseAsync(bootstrap).ConfigureAwait(false);
             using HttpClient clientA = CreateClient(host, ownerA);
             using HttpClient anonymous = CreateClient(host);
+            var scripts = runtime.ScriptsForOwner(ownerA);
 
             using (HttpResponseMessage mock = await clientA.PostAsJsonAsync(ApiRoutes.McuConnect, new ConnectMcuRequest("mock")))
                 Assert.That(mock.StatusCode, Is.EqualTo(HttpStatusCode.OK), await mock.Content.ReadAsStringAsync());
@@ -328,32 +354,32 @@ public sealed class OwnerLeaseTests
                 RunAcceptedDto accepted = await ReadJsonAsync<RunAcceptedDto>(start, HttpStatusCode.Accepted).ConfigureAwait(false);
                 scriptId = accepted.RunId;
                 DateTime runningDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < runningDeadline && runtime.Scripts.Snapshot.State != "running")
+                while (DateTime.UtcNow < runningDeadline && scripts.Snapshot.State != "running")
                     await Task.Delay(50).ConfigureAwait(false);
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("running"));
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("running"));
 
                 // 无 owner 头不得停止他人脚本（旧实现会直接放行并停掉脚本）。
                 using (HttpResponseMessage anonymousStop = await anonymous.PostAsync(ApiRoutes.RunsCurrentStop, null))
                     Assert.That((await ReadErrorAsync(anonymousStop, HttpStatusCode.Conflict).ConfigureAwait(false)).Error.Code, Is.EqualTo(ApiErrorCodes.OwnerMissing));
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("running"), "匿名 stop 被拒后脚本必须仍在运行");
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("running"), "匿名 stop 被拒后脚本必须仍在运行");
 
                 // 无 owner 头不得释放他人租约（旧实现会直接释放并连带取消脚本、回收 MCU）。
                 using (HttpResponseMessage anonymousRelease = await anonymous.DeleteAsync(ApiRoutes.LeasesCurrent))
                     Assert.That((await ReadErrorAsync(anonymousRelease, HttpStatusCode.Conflict).ConfigureAwait(false)).Error.Code, Is.EqualTo(ApiErrorCodes.OwnerMissing));
                 Assert.That(runtime.Leases.IsActive(ownerA), Is.True, "匿名释放被拒后租约必须仍活跃");
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("running"));
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("running"));
 
                 // 合法 owner 停止自己的脚本仍然成功。
                 using HttpResponseMessage ownStop = await clientA.PostAsync(ApiRoutes.RunsCurrentStop, null);
                 Assert.That(ownStop.StatusCode, Is.EqualTo(HttpStatusCode.OK), await ownStop.Content.ReadAsStringAsync());
                 DateTime idleDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-                while (DateTime.UtcNow < idleDeadline && runtime.Scripts.Snapshot.State == "running")
+                while (DateTime.UtcNow < idleDeadline && scripts.Snapshot.State == "running")
                     await Task.Delay(50).ConfigureAwait(false);
-                Assert.That(runtime.Scripts.Snapshot.State, Is.EqualTo("idle"));
+                Assert.That(scripts.Snapshot.State, Is.EqualTo("idle"));
             }
             finally
             {
-                runtime.Scripts.Stop(scriptId.Length > 0 ? scriptId : null);
+                scripts.Stop(scriptId.Length > 0 ? scriptId : null);
             }
         }
         finally

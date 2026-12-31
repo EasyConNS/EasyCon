@@ -84,11 +84,11 @@ public sealed class ScriptLeaseBindingTests
         return condition();
     }
 
-    private static async Task<ScriptRunResultInfo> WaitForResultAsync(ServerRuntime runtime, TimeSpan timeout)
+    private static async Task<ScriptRunResultInfo> WaitForResultAsync(ScriptRunService scripts, TimeSpan timeout)
     {
-        Assert.That(await WaitUntilAsync(() => runtime.Scripts.Snapshot.State == "idle" && runtime.Scripts.Snapshot.LastResult != null, timeout),
+        Assert.That(await WaitUntilAsync(() => scripts.Snapshot.State == "idle" && scripts.Snapshot.LastResult != null, timeout),
             Is.True, "等待脚本结束超时");
-        return runtime.Scripts.Snapshot.LastResult!;
+        return scripts.Snapshot.LastResult!;
     }
 
     private static CaptureSession AttachFakeCapture(ServerRuntime runtime, string ownerId, string sourceId, Scalar bgr)
@@ -96,7 +96,7 @@ public sealed class ScriptLeaseBindingTests
         FrameHub hub = new();
         hub.Connect(new SolidFrameSource(bgr), sourceId);
         Assert.That(hub.CaptureConnected, Is.True, $"假采集源 {sourceId} 应已连接");
-        CaptureSession session = new(hub, runtime.Log);
+        CaptureSession session = new(hub, runtime.LogForOwner(ownerId));
         runtime.AttachOwnerCaptureForTest(ownerId, session);
         return session;
     }
@@ -131,17 +131,18 @@ public sealed class ScriptLeaseBindingTests
         try
         {
             LeaseDto lease = await AcquireLeaseAsync(host).ConfigureAwait(false);
+            ScriptRunService scripts = runtime.ScriptsForOwner(lease.OwnerId);
             runtime.ConnectMcuForOwner(lease.OwnerId, new ConnectMcuRequest("mock"));
             CaptureSession capture = AttachFakeCapture(runtime, lease.OwnerId, "cam-a", new Scalar(10, 20, 200));
 
             using HttpResponseMessage started = await PostRunAsync(host, lease.OwnerId, "WHILE true\nWAIT 50\nEND").ConfigureAwait(false);
             Assert.That(started.StatusCode, Is.EqualTo(HttpStatusCode.Accepted), await started.Content.ReadAsStringAsync().ConfigureAwait(false));
-            Assert.That(await WaitUntilAsync(() => runtime.Scripts.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
+            Assert.That(await WaitUntilAsync(() => scripts.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
 
             using HttpResponseMessage released = await ReleaseLeaseAsync(host, lease.OwnerId).ConfigureAwait(false);
             Assert.That(released.StatusCode, Is.EqualTo(HttpStatusCode.OK), await released.Content.ReadAsStringAsync().ConfigureAwait(false));
 
-            ScriptRunResultInfo result = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ScriptRunResultInfo result = await WaitForResultAsync(scripts, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(result.Outcome, Is.EqualTo("cancelled"), $"期望租约释放终止脚本，实际: {result.ErrorCode}");
             Assert.That(runtime.Leases.IsActive(lease.OwnerId), Is.False);
             Assert.That(runtime.Snapshot(lease.OwnerId).Mcu.Connected, Is.False);
@@ -158,15 +159,16 @@ public sealed class ScriptLeaseBindingTests
         try
         {
             Assert.That(runtime.Leases.TryAcquire(null, out LeaseDto lease, out _), Is.True);
+            ScriptRunService scripts = runtime.ScriptsForOwner(lease.OwnerId);
             CaptureSession capture = AttachFakeCapture(runtime, lease.OwnerId, "cam-ttl", new Scalar(30, 60, 90));
             RunAcceptedDto accepted = runtime.StartRun(new ScriptRunRequestDto("content", null, null, "ttl.ecs",
                 "$img = FRAME()\nWHILE true\nWAIT 50\nEND", null), lease.OwnerId);
             Assert.That(accepted.RunId, Is.Not.Empty);
-            Assert.That(await WaitUntilAsync(() => runtime.Scripts.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
+            Assert.That(await WaitUntilAsync(() => scripts.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
 
             runtime.Leases.SweepExpired(DateTimeOffset.UtcNow + TimeSpan.FromMinutes(5));
 
-            ScriptRunResultInfo result = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ScriptRunResultInfo result = await WaitForResultAsync(scripts, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(result.RunId, Is.EqualTo(accepted.RunId));
             Assert.That(result.Outcome, Is.EqualTo("cancelled"));
             Assert.That(runtime.Leases.IsActive(lease.OwnerId), Is.False);
@@ -186,17 +188,18 @@ public sealed class ScriptLeaseBindingTests
             Assert.That(runtime.Leases.TryAcquire(null, out LeaseDto leaseB, out _), Is.True);
             CaptureSession captureA = AttachFakeCapture(runtime, leaseA.OwnerId, "cam-owner-a", new Scalar(5, 10, 240));
             CaptureSession captureB = AttachFakeCapture(runtime, leaseB.OwnerId, "cam-owner-b", new Scalar(240, 10, 5));
+            ScriptRunService scriptsA = runtime.ScriptsForOwner(leaseA.OwnerId);
 
             // A 持有自己的采集会话时启动取帧脚本：必须绑定 cam-owner-a，而非全局或 B 的采集源。
             RunAcceptedDto runA = runtime.StartRun(new ScriptRunRequestDto("content", null, null, "vision.ecs",
                 "$img = FRAME()\nWHILE true\nWAIT 50\nEND", null), leaseA.OwnerId);
-            Assert.That(await WaitUntilAsync(() => runtime.Scripts.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
+            Assert.That(await WaitUntilAsync(() => scriptsA.Snapshot.State == "running", TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.True);
             // 给脚本留出进入循环并持有采集租约的时间；结束后的 run 报告落盘时校验 EffectiveConfig。
             await Task.Delay(300).ConfigureAwait(false);
 
             // 释放 A 的租约：A 的脚本终止、A 的相机断开，B 的脚本资源和相机均不受影响。
             runtime.Leases.Release(leaseA.OwnerId);
-            ScriptRunResultInfo resultA = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ScriptRunResultInfo resultA = await WaitForResultAsync(scriptsA, TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(resultA.RunId, Is.EqualTo(runA.RunId));
             Assert.That(resultA.Outcome, Is.EqualTo("cancelled"));
             Assert.That(captureA.State().Connected, Is.False);
@@ -213,7 +216,7 @@ public sealed class ScriptLeaseBindingTests
             RunAcceptedDto runC = runtime.StartRun(new ScriptRunRequestDto("content", null, null, "vision2.ecs",
                 "$img = FRAME()\nPRINT $img", null), leaseC.OwnerId);
             Assert.That(runC.RunId, Is.Not.Null);
-            ScriptRunResultInfo resultC = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            ScriptRunResultInfo resultC = await WaitForResultAsync(runtime.ScriptsForOwner(leaseC.OwnerId), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Assert.That(resultC.RunId, Is.EqualTo(runC.RunId));
             Assert.That(resultC.Outcome, Is.EqualTo("failed"));
             Assert.That(resultC.ErrorCode, Is.EqualTo("capture-not-connected"), "不得借用其他 owner 的相机来跑脚本");
@@ -236,7 +239,7 @@ public sealed class ScriptLeaseBindingTests
             runtime.ConnectMcuForOwner(leaseB.OwnerId, new ConnectMcuRequest("mock"));
             RunAcceptedDto rejected = runtime.StartRun(new ScriptRunRequestDto("content", null, null, "key.ecs",
                 "A 50\n", null), leaseA.OwnerId);
-            ScriptRunResultInfo rejectedResult = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            ScriptRunResultInfo rejectedResult = await WaitForResultAsync(runtime.ScriptsForOwner(leaseA.OwnerId), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Assert.That(rejectedResult.RunId, Is.EqualTo(rejected.RunId));
             Assert.That(rejectedResult.Outcome, Is.EqualTo("failed"));
             Assert.That(rejectedResult.ErrorCode, Is.EqualTo("device-not-connected"));
@@ -250,7 +253,7 @@ public sealed class ScriptLeaseBindingTests
             RunAcceptedDto ownRun = runtime.StartRun(new ScriptRunRequestDto("content", null, null, "key.ecs",
                 "A 50\n", null), leaseA.OwnerId);
             Assert.That(ownRun.RunId, Is.Not.Null);
-            ScriptRunResultInfo ownResult = await WaitForResultAsync(runtime, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            ScriptRunResultInfo ownResult = await WaitForResultAsync(runtime.ScriptsForOwner(leaseA.OwnerId), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Assert.That(ownResult.RunId, Is.EqualTo(ownRun.RunId));
             Assert.That(ownResult.Outcome, Is.EqualTo("succeeded"), $"自己的 mock MCU 上应成功执行: {ownResult.ErrorCode}");
 

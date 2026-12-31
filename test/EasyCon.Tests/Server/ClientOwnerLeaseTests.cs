@@ -2,6 +2,7 @@
 using EasyCon.Client;
 using EasyCon.Protocol;
 using EasyCon.Server;
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 
 namespace EasyCon.Tests.Server;
@@ -104,6 +105,66 @@ public sealed class ClientOwnerLeaseTests
         {
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
+    }
+
+    [Test]
+    public async Task TwoWindows_LogsAndRunsArePrivate_AndLastReleaseRequestsShutdown()
+    {
+        string dir = TempDir();
+        try
+        {
+            TaskCompletionSource shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using ServerRuntime runtime = new(optionsPath: Path.Combine(dir, "options.json"), alertConfigPath: Path.Combine(dir, "alert.json"));
+            await using ApiHost host = new(runtime, 0, shutdownRequested: () => shutdown.TrySetResult());
+            await host.StartAsync(default);
+            await using ConnectedServer first = CreateConnectedServer(host);
+            await using ConnectedServer second = CreateConnectedServer(host);
+            ConcurrentQueue<string> logA = new();
+            ConcurrentQueue<string> logB = new();
+            first.LogReceived += line => logA.Enqueue(line.Text);
+            second.LogReceived += line => logB.Enqueue(line.Text);
+            TimeSpan timeout = TimeSpan.FromSeconds(8);
+            await WaitUntilAsync(() => first.IsConnected && second.IsConnected && runtime.Events.SubscriberCount == 2,
+                timeout, () => $"{DescribeClient(first)} / {DescribeClient(second)}");
+            await first.ConnectMcuAsync("mock");
+            RunAcceptedDto a = await first.StartRunAsync(new("content", null, null, "window-a.ecs", "PRINT 1234567\nWHILE true\nWAIT 50\nEND", null));
+            await WaitUntilAsync(() => logA.Any(s => s.Contains("1234567")), timeout, () => string.Join('\n', logA));
+            Assert.That((await second.GetCurrentRunAsync()).State, Is.EqualTo("idle"));
+            RunAcceptedDto b = await second.StartRunAsync(new("content", null, null, "window-b.ecs", "PRINT 7654321\nWHILE true\nWAIT 50\nEND", null));
+            await WaitUntilAsync(() => logB.Any(s => s.Contains("7654321")), timeout, () => string.Join('\n', logB));
+            Assert.That(logA, Has.Some.Contains("Mock"));
+            Assert.That(logB, Has.None.Contains("Mock"));
+            Assert.That(logB, Has.None.Contains("1234567"));
+            Assert.That(logA, Has.None.Contains("7654321"));
+            Assert.That((await first.ListRunsAsync()).Runs.Select(r => r.RunId), Is.EqualTo(new[] { a.RunId }));
+            Assert.That((await second.ListRunsAsync()).Runs.Select(r => r.RunId), Is.EqualTo(new[] { b.RunId }));
+
+            await first.ShutdownAsync();
+            Assert.That(shutdown.Task.IsCompleted, Is.False);
+            Assert.That((await second.GetCurrentRunAsync()).RunId, Is.EqualTo(b.RunId));
+            await second.ShutdownAsync();
+            await shutdown.Task.WaitAsync(timeout);
+            Assert.That(runtime.Leases.Active(), Is.Empty);
+        }
+        finally { try { Directory.Delete(dir, recursive: true); } catch { } }
+    }
+
+    [Test]
+    public async Task OwnerLogs_AreFilteredForLiveAndReplay()
+    {
+        await using ServerRuntime runtime = new();
+        Assert.That(runtime.Leases.TryAcquire(null, out LeaseDto a, out _), Is.True);
+        Assert.That(runtime.Leases.TryAcquire(null, out LeaseDto b, out _), Is.True);
+        SseSubscription liveA = runtime.Events.OpenSse(null, a.OwnerId);
+        SseSubscription liveB = runtime.Events.OpenSse(null, b.OwnerId);
+        runtime.ConnectMcuForOwner(a.OwnerId, new ConnectMcuRequest("mock"));
+        runtime.Events.FlushLogs();
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        while (!(await liveA.Reader.ReadAsync(timeout.Token)).Contains("Mock")) { }
+        while (liveB.Reader.TryRead(out string? frame))
+            Assert.That(frame, Does.Not.Contain("Mock"));
+        Assert.That(runtime.Events.OpenSse(0, a.OwnerId).Replay, Has.Some.Contains("Mock"));
+        Assert.That(runtime.Events.OpenSse(0, b.OwnerId).Replay, Has.None.Contains("Mock"));
     }
 
     [Test]

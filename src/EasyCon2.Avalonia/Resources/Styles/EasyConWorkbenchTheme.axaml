@@ -84,7 +84,7 @@
         <BoxShadows x:Key="WorkbenchSettingsCardShadow">0 10 28 -8 #3E48564A</BoxShadows>
         <x:Boolean x:Key="WorkbenchCardLayoutVisible">False</x:Boolean>
         <x:Boolean x:Key="WorkbenchClassicLayoutVisible">True</x:Boolean>
-        <Thickness x:Key="WorkbenchCardPagePadding">18</Thickness>
+        <Thickness x:Key="WorkbenchCardPagePadding">8</Thickness>
         <x:Double x:Key="WorkbenchCardGap">18</x:Double>
         <BoxShadows x:Key="WorkbenchCardShadow">0 10 28 -8 #3E48564A</BoxShadows>
         <SolidColorBrush x:Key="WorkbenchStatusDisconnectedBrush" Color="#FFF0F3" />

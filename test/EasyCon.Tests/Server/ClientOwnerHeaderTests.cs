@@ -16,6 +16,9 @@ public sealed class ClientOwnerHeaderTests
     [TestCase(ApiRoutes.CaptureSources + "?backend=ANY")]
     [TestCase(ApiRoutes.CaptureConnect + "?x=1")]
     [TestCase(ApiRoutes.Events + "?lastEventId=5")]
+    [TestCase(ApiRoutes.Runs + "?limit=20")]
+    [TestCase(ApiRoutes.RunsCurrent)]
+    [TestCase(ApiRoutes.Runs + "/sample")]
     [TestCase(ApiRoutes.PadCurrentWs + "?x=1")]
     [TestCase(ApiRoutes.AlertsStream + "?x=1")]
     [TestCase(ApiRoutes.McuCommand + "?x=1")]
@@ -41,9 +44,10 @@ public sealed class ClientOwnerHeaderTests
         Assert.That(ConnectedServer.RequiresOwnerHeader(ApiRoutes.LeasesCurrent + "?x=1", HttpMethod.Delete), Is.True);
         Assert.That(ConnectedServer.RequiresOwnerHeader(ApiRoutes.Runs + "?x=1", HttpMethod.Post), Is.True);
         Assert.That(ConnectedServer.RequiresOwnerHeader(ApiRoutes.RunsCurrentStop + "?x=1", HttpMethod.Post), Is.True);
+        Assert.That(ConnectedServer.RequiresOwnerHeader(ApiRoutes.AlertsTest, HttpMethod.Post), Is.True);
+        Assert.That(ConnectedServer.RequiresOwnerHeader(ApiRoutes.AlertsConfig, HttpMethod.Put), Is.True);
     }
 
-    [TestCase(ApiRoutes.Runs + "?limit=20")]
     [TestCase(ApiRoutes.Health + "?x=1")]
     [TestCase(ApiRoutes.Leases + "?x=1")]
     public void SharedOrUngatedEndpoint_DoesNotRequireOwnerByGet(string path)

@@ -349,6 +349,25 @@ public class QQNotificationTests
     }
 
     [Test]
+    public async Task Service_QueuedReceiptsUseEachSendersContext()
+    {
+        using StubServer server = new();
+        using HttpClient http = new(server);
+        await using QQNotificationService service = new(sender: new QQNotificationClient(http),
+            settings: ReadySettings(attachImage: false));
+        AsyncLocal<string?> owner = new();
+        ConcurrentQueue<string?> results = new();
+        service.Result += _ => results.Enqueue(owner.Value);
+        owner.Value = "first";
+        Task first = service.DispatchAsync("A");
+        owner.Value = "second";
+        Task second = service.DispatchAsync("B");
+        owner.Value = null;
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(results, Is.EqualTo(new[] { "first", "second" }));
+    }
+
+    [Test]
     public async Task Service_DisablingCancelsActiveSendAndQueuedMessages()
     {
         using StubServer server = new();

@@ -26,7 +26,7 @@ public partial class MainWindow : ChromelessWindow
     private const double DefaultBottomPanelHeight = 240;
     private const double DefaultMonitorPaneWidth = 380;
     private const double DefaultMonitorPaneHeight = 320;
-    private const double PanelSplitterThickness = 18;
+    private const double PanelSplitterThickness = 8;
 
     public MainWindow()
         : this(initializeEditorServices: true)

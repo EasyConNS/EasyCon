@@ -8,19 +8,20 @@
 1. `/api/v1` **既有路径名全部保持不变**，`apiVersion` 保持 1；按本契约新增 `/leases*`、`/audio/*`、`/alerts/stream` 端点（既有 `/capture/stream` 升级为 owner WS 流，取消 MJPEG 回退）。owner 只在接口层表达，**任何 GUI 界面不显示 owner/租约信息**。
 2. **零兼容**：无旧客户端升级路径、无"无 owner 模式"降级分支；未携带合法 owner 的 owner 端点直接 `409 owner-missing`。
 3. 音频、图像识别是**全局共享单例**，不按 owner 分片（与 v2 稿不同，见 §3）；音频识别在 **server 端**执行，GUI 只读。
-4. 识别、`/runs` 读接口、`/alerts/*`、`/mcp` 使用**空 owner 表头**（即不传 `X-EasyCon-Owner`）= 系统态；不引入保留 owner 名（不用 `__server__` 之类）。**MCU 与连接状态（MCU/采集/pad 连接）完全没有全局态**：`ServerRuntime` 不持有全局 `Mcu`/`Capture`/`MaaHostSession`，每个 owner 各自拥有自己的 `McuSession`（含独立 `IControllerSession` 与 `McuCommandQueue`）、`CaptureSession`（含独立 `FrameHub`）和 pad 连接状态；不带有效 owner 头的 `/snapshot` 中 `mcu`/`capture`/`pad` 均为未连接空态。
+4. `/runs` 读写都要求 `X-EasyCon-Owner`。系统态（如 MCP）不借用 GUI 的运行槽与日志。**MCU 与连接状态（MCU/采集/pad 连接）完全没有全局态**：每个 owner 各自拥有自己的 `McuSession`（含独立 `IControllerSession` 与 `McuCommandQueue`）、`CaptureSession`（含独立 `FrameHub`）和 pad 连接状态；不带有效 owner 头的 `/snapshot` 中 `mcu`/`capture`/`pad` 均为未连接空态。
 5. 视频帧流（capture/stream）按 owner 租约走：每个 GUI 持有自己的采集卡连接与自己的视频流通道；资金流（`/alerts/*`）走新增 stream 通道后旧接口即弃，不保留双份。
 
 ## 1. 身份模型
 
 ### 1.1 owner token 与租约
 
-- 租约 = 一个 GUI 实例持有的 owner token，形态 `easycon-owner-<32hex>`（`Guid.NewGuid().ToString("N")`，客户端只透传不解析）。
+- 一份租约对应一个 GUI 运行实例，不另设实例 ID。即使没有运行脚本，已连接的 GUI 仍持有实例。owner token 形态 `easycon-owner-<32hex>`（`Guid.NewGuid().ToString("N")`，客户端只透传不解析）。
 - 端点：
   - `POST /api/v1/leases`：申请/续签。body `{ reuse?: "<ownerId>" }`。无 `reuse` = 新申请；带 `reuse` = 旧 owner 仍有效则续签，否则 409 `owner-expired`。响应 `LeaseDto { ownerId, createdAt, lastSeenAt, ttlMs, heldDevices?, heldPadSessions? }`（`ttlMs` 为当前剩余 TTL）。
   - `DELETE /api/v1/leases/current`：GUI 关闭时显式释放，**按 `X-EasyCon-Owner` 头推导目标租约**（无路径 owner；无头 → `409 owner-missing`，不存在跨 owner 释放路径）。server **先终止该租约名下运行中的脚本**，再断开该 owner 持有的 MCU（若是属主持有者）、采集、pad 会话与 alerts WS；音频为全局共享资源，不随租约释放断开（见 §4）。
   - `GET /api/v1/leases`：审计列表 `{ active: LeaseDto[] }`（无需 owner 头，GUI 默认不调用）。
 - 失联回收：server 30s 周期 sweep，`LastSeenAt` 超 `LeaseTtlMs`（默认 30min，`serve --owner-ttl` 可改）→ 租约 released + **该 owner 名下运行中脚本一并终止** + 该 owner 外设释放。客户端在线期间通过 `LeaseRenewalLoopAsync`（带 `reuse` 续签）及带 owner 头的 HTTP/WS 活动持续刷新 `LastSeenAt`。
+- 最后一个实例释放或过期、清理完成后，server 等待 500ms 再检查。若此时已有新实例则继续服务；否则在租约表锁内停止签发并自行退出。系统脚本仍在运行时推迟退出。已进入退出阶段的新申请返回 `503 not-connected`，GUI 将重连。
 - server 重启 = 全部 owner 失效（v1 不持久化），GUI 重新申请。
 
 ### 1.2 鉴权双因子
@@ -41,7 +42,7 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 | `GET /health` | ❌ | 探测 |
 | `POST/GET /leases`、`DELETE /leases/current` | ❌ / owner 自身（DELETE 按头推导） | 租约生命周期 |
 | `GET /snapshot` | ❌（携带有效 owner 头时按该 owner 返回） | 快照含 `leases` 段；`mcu`/`capture`/`pad` 仅反映该 owner 自己的连接状态（无 `heldBy`/`perOwner` 全局段） |
-| `GET /events` (SSE) | ✅ | state 事件只推给对应 owner（初始快照也按订阅者 owner 构造），不带全局 MCU/连接状态；事件 data 携带 `ownerId` |
+| `GET /events` (SSE) | ✅ | `state`、`log`、`run`、`alert` 仅向对应 owner 推送；实时与 `Last-Event-ID` 回放使用同一过滤规则；租约回收时关闭对应连接 |
 | `GET /devices/mcu/ports` | ✅ | 枚举 |
 | `POST /devices/mcu/connect` | ✅ | 成功 → 连接该 owner 自己的 `McuSession`（mock 各 owner 互不冲突）；物理串口已被另一 owner 占用 → `409 device-busy` + `details.heldBy` |
 | `POST /devices/mcu/disconnect` | ✅ | 只断开该 owner 自己的 `McuSession`，绝不影响其他 owner |
@@ -52,13 +53,13 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 | `GET /capture/stream` (WS) | ✅ | **owner 级帧流**：每个 owner 自己的 `CaptureSession`；未持有该 owner 的采集连接 → `409 not-connected`。旧全局 MJPEG/WS 单例形态取消（§0.5） |
 | `POST /recognize` | ❌（携带 owner 头时读该 owner 采集帧） | 帧取自请求者自己 owner 的 `FrameHub`（或显式 `imageBase64`），不读全局共享帧；无帧 `409 capture-not-found` |
 | `POST /eval` | ❌（携带 owner 头时读该 owner 采集帧） | 同上，帧源取自该 owner 自己的采集会话，无 owner 连接时为空 |
-| `POST /runs` | ✅ | 脚本 owner 化，见 §6 |
+| `POST /runs` | ✅ | 每个实例同时运行一个脚本，见 §4 |
 | `POST /runs/current/stop` | ✅（按 owner 头推导当前运行；仅停自己名下运行，他 owner 调用为幂等空操作；无头 `409`） | |
-| `GET /runs`、`GET /runs/current`、`GET /runs/{id}` | ❌ | 读 |
+| `GET /runs`、`GET /runs/current`、`GET /runs/{id}` | ✅ | 只读本实例的运行记录和状态，其他实例的 ID 返回 `404 run-not-found` |
 | `GET/PATCH /options` | ❌ | 全局 |
-| `GET/PUT /alerts/config`、`POST /alerts/test`、`POST /alerts/qq/*` | ❌ | 全局（资金流，§5.3） |
+| `GET/PUT /alerts/config`、`POST /alerts/test`、`POST /alerts/qq/*` | 可选 | 配置共享；GUI 保存配置和测试发送携带 owner，日志和回执只发给发起方 |
 | `POST/DELETE /pad/current`、`GET /pad/current/ws` | ✅ | 每租约单例 pad 会话（get-or-create），按 owner 头推导，见 §5 |
-| `POST /shutdown` | ❌ | 系统态；GUI 关闭自启 server 时调用 |
+| `POST /shutdown` | ❌ | 仅用于管理；还有实例时返回 `409 device-busy`。GUI 不调用 |
 | `/mcp` | ❌ | 现状不鉴权，保留；MCP 工具视角 = 空 owner 系统态 |
 
 ### 2.1 快照扩展
@@ -99,9 +100,9 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 
 ## 4. 脚本运行 owner 化（stop 改 `current` 头推导）
 
-- `POST /runs` 带合法 owner：`ScriptRunService.StartRun(request, owner)`；`runId` 与 owner 绑定，快照 `script.ownerId`。启动前校验租约仍在 `LeaseTable` 中有效，否则 `409 owner-expired`（MCP 无 owner 系统态 `StartRun(request)` 除外）。
-- `run-busy` → `409` + `details: { currentRunId, heldBy }`。
-- **脚本严格归属启动租约**：owner 租约显式 `DELETE` 释放或 TTL 过期回收时，`OnLeaseReleased` 先调用 `ScriptRunService.StopForOwner(ownerId)` 取消该 owner 名下正在运行的脚本并等待退出（最长 5s），再执行外设回收；被取消脚本的运行结果记为 `cancelled`（`errorCode=cancelled`）。租约释放后不得再残留继续运行的该租约脚本。
+- `POST /runs` 通过 `ServerRuntime.StartRun(request, owner)` 找到该租约的 `RunInstance`，启动前校验租约仍在 `LeaseTable` 中有效，否则 `409 owner-expired`。每个实例独立持有 `ScriptRunService`、最近 64 条运行记录与日志缓冲；不同实例可并行，同一实例重复启动返回 `409 run-busy` + `details: { currentRunId, heldBy }`。
+- 脚本、MCU、采集、手柄、告警回执的日志按实例分开。即使脚本已经结束，其结束事件及异步告警仍归原实例；没有 owner 的系统输出不会推给 GUI。
+- **脚本严格归属启动租约**：显式 `DELETE` 或 TTL 过期时，`OnLeaseReleased` 关闭该实例，取消并等待其脚本退出（最长 5s），再回收该实例的外设和事件流；被取消脚本的运行结果记为 `cancelled`（`errorCode=cancelled`）。
 - **脚本取帧绑定所属租约采集卡**：脚本运行时通过 `ResolveScriptFrameHub(ownerId)` 取得该 owner 自己 `CaptureSession.Frames`（每个 owner 独立创建 `FrameHub` 与 `CaptureSession`），经 `HostRunCoordinator.RunWithFrames` 传给 `HostRunScope`；`AcquireFrame`、`MaaVisionService` 与 `CaptureUsageLease` 均只作用于该 `FrameHub`。若该 owner 未连接采集源，需要图像识别的脚本直接以 `failed` / `capture-not-connected` 失败，**不存在可回退的全局主采集源，也绝不借用其他 owner 的相机**。释放某 owner 租约只断开并销毁该 owner 的采集会话与 `FrameHub`，不影响其他 owner 的采集会话。
 - **脚本按键绑定所属租约 MCU**：`ServerRuntime` 不存在全局共享 `Mcu` 或全局 `_mcuOwnerId` 指针。每个 owner 经 `GetOrCreateOwnerMcu(ownerId)` 获得独立 `McuSession`（内部各自持有独立的 `MaaControllerSession`/`IControllerSession` 与 `McuCommandQueue`）。脚本经 `controllerForOwner(ownerId)` 解析到该 owner 自己的 `IControllerSession` 创建 `HostRunCoordinator`，输入预留也只用该 owner 的 `ReserveScriptInput()`。非 mock 下脚本仅在**该 owner 自己的**控制器 `InputConnected` 时执行按键（`IsMcuConnectedForScriptOwner`）；mock 下判断该 owner 自己的 `IsMockConnected`（不同 owner 的 mock MCU 可同时在线、互不影响）。未连接时 `AutoConnectForScriptOwner` 只在该 owner 自己的会话上自动连接，连接前后复核租约活跃；租约释放仅断开并释放该 owner 的 `McuSession` 与控制器。
 - ECS 音频动作（`AUDIO_SCORE` 等）：在 server 进程内执行，读全局音频源 + 识别结果；**不跨进程发数据**（脚本识别数据流 = Core 内部端口调用，非 HTTP）。
@@ -144,7 +145,7 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 
 ### 5.3 资金流 WS（alerts 走新增 stream，旧接口弃用）
 
-- `POST /api/v1/alerts/stream` → 响应 `{ wsUrl: "ws://127.0.0.1:19391/api/v1/alerts/stream/{streamId}/ws" }`（owner 级：GUI 以自己的 owner 申请；`PUT /alerts/config` 等管理端点保持空 owner 系统态不变）。
+- `POST /api/v1/alerts/stream` → 响应 `{ wsUrl: "ws://127.0.0.1:19391/api/v1/alerts/stream/{streamId}/ws" }`（GUI 以自己的 owner 申请）。
 - `GET /api/v1/alerts/stream/{streamId}/ws` WS 升级：帧形态 = 现有 SSE `alert` 事件信封 `{ kind:"alert", channel, name, provider, message, ok, detail, occurredAt }`；server `ServerAlertService` 分发时同时写 SSE 缓冲（兼容 `GET /events`）与该 owner 的 alerts WS。
 - 资金流（充值/扣款/结算事件）后续以同通道扩展 `kind:"funds"` 帧；**旧的逐事件 HTTP 端点（`/alerts/test` 保留为管理端点）不保留双份推送路径**。
 - owner 释放时 server 关闭其 alerts WS（不中断分发本身）。
@@ -156,8 +157,8 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 - `RemoteDeviceService`/`RemoteCaptureService`/`RemoteScriptService`：
   - 冲突处理只读 409 `details.heldBy` 做内部决策（如自动 connect 重试），**界面不显示 owner 字样**（§0.1）；用户可见提示只说"设备被占用"。
   - 画板逐键/烧录/远程启停改走 §5.1 命令帧；`RemoteDrawingRunner` 不再逐条发 HTTP。
-  - GUI 关闭：`DELETE /leases/current`（释放外设，脚本不杀）→ 自启 server 走 `POST /shutdown`（现状不变）。
-- `ServerLauncher` 自启 server 不带 owner（owner 由 GUI 申请）。
+  - GUI 关闭或停止：取消事件流与续签，再 `DELETE /leases/current`；重启仅重建自己的实例。无论谁启动了服务，GUI 都不关服或杀进程。
+- 启动时先探测健康服务；仅在服务不可用时由 `ServerLauncher` 运行 `ezcon serve --port N --exit-when-idle`。该参数为自启服务增加首次连接超时：30 秒仍未拿到首份租约则退出。手动启动的服务会等待首个实例；最后一个实例离开后的退出规则相同。
 
 ## 7. 实施阶段（规范先行，本次已整体落地）
 
@@ -174,7 +175,7 @@ X-EasyCon-Owner: <ownerId>               // 新增，验证"哪个 GUI"；缺省
 ## 8. 契约测试断言（RepoContractTests 增补）
 
 - `LeaseTable` 类型与 `"X-EasyCon-Owner"` 字面量只出现在 `EasyCon.Protocol`/`EasyCon.Server`（及测试）；UI 工程 `src/EasyCon2.Avalonia` 零引用，客户端统一经 `ApiAuth.OwnerHeaderName` 读取头名。
-- `McuSession`/`CaptureSession` 在 `src/EasyCon.Server/ServerRuntime.cs` 按 owner 分片（`ConcurrentDictionary<string, McuSession>` / `ConcurrentDictionary<string, CaptureSession>`）；全 `src/` 源码**无** `__server__` 字面量（空 owner = 系统态，仅用于 `/recognize`/`/eval`/`/mcp`/`/runs` 读与特定 stop）。
+- `McuSession`/`CaptureSession` 在 `src/EasyCon.Server/ServerRuntime.cs` 按 owner 分片（`ConcurrentDictionary<string, McuSession>` / `ConcurrentDictionary<string, CaptureSession>`）；空 owner 表示系统态，不引入保留 owner 名。
 - GUI 工程 `src/EasyCon2.Avalonia` 不得引用 `LeaseTable`、不得出现 `WasapiAudioCapture` / `AudioRecognition` / `AudioMatchMonitor`（音频识别全部在 server），ViewModel 不得出现 `Owner*`/`Lease*` 公开展示属性（界面零 owner 字样）；`ConfigState` 不含 `OwnerId`（临时租约不落盘）。
 - `src/EasyCon.Audio/AudioRecognition.cs` 的音频识别端点调用方位于 `src/EasyCon.Server/ServerAudioService.cs`（`EasyCon.Client` 与 GUI 侧零引用 `AudioRecognition`）；`src/EasyCon.Core/Capabilities/AudioLabelService.cs` 是 §4 约定的脚本 ECS 音频内部端口服务，仅在 server 进程内运行。
 

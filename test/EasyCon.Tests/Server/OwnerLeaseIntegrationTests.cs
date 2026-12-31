@@ -246,6 +246,9 @@ public sealed class OwnerLeaseIntegrationTests
                 (HttpMethod.Post, ApiRoutes.CaptureConnect, "{\"sourceId\":\"fake\"}"),
                 (HttpMethod.Post, ApiRoutes.CaptureDisconnect, "{}"),
                 (HttpMethod.Get, ApiRoutes.Events, null),
+                (HttpMethod.Get, ApiRoutes.Runs, null),
+                (HttpMethod.Get, ApiRoutes.RunsCurrent, null),
+                (HttpMethod.Get, ApiRoutes.Runs + "/sample", null),
                 (HttpMethod.Post, ApiRoutes.Runs, "{\"sourceKind\":\"inline\",\"content\":\"WAIT 1\"}"),
                 (HttpMethod.Post, ApiRoutes.RunsCurrentStop, null),
                 (HttpMethod.Delete, ApiRoutes.LeasesCurrent, null),
@@ -274,7 +277,7 @@ public sealed class OwnerLeaseIntegrationTests
                 Assert.That((await ReadErrorAsync(response)).Error.Code, Is.EqualTo(ApiErrorCodes.OwnerExpired));
             }
 
-            foreach (string path in new[] { ApiRoutes.Snapshot, ApiRoutes.Runs, ApiRoutes.RunsCurrent, ApiRoutes.Options,
+            foreach (string path in new[] { ApiRoutes.Snapshot, ApiRoutes.Options,
                          ApiRoutes.AlertsConfig, ApiRoutes.AudioDevices, ApiRoutes.AudioLabels })
             {
                 using HttpResponseMessage response = await client.GetAsync(path);

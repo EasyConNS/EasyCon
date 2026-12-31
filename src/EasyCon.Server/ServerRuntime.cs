@@ -23,7 +23,6 @@ namespace EasyCon.Server;
 /// </summary>
 public sealed class ServerRuntime : IAsyncDisposable
 {
-    private const int MaxRunRecords = 64;
     private static readonly HashSet<string> HttpAllowedMcuOps = new(StringComparer.Ordinal)
     {
         "get-version",
@@ -65,9 +64,8 @@ public sealed class ServerRuntime : IAsyncDisposable
     private readonly Func<IReadOnlyList<string>>? _mcuPorts;
     private readonly string _optionsPath;
     private readonly object _optionsGate = new();
-    private readonly object _runsGate = new();
-    private readonly List<RunRecordDto> _runRecords = [];
-    private readonly Dictionary<string, RunMeta> _runMeta = new();
+    private readonly ConcurrentDictionary<string, RunInstance> _instances = new(StringComparer.Ordinal);
+    private readonly RunInstance _system;
 
     private readonly ConcurrentDictionary<string, McuSession> _mcuByOwner = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _mockInputSessions = new(StringComparer.Ordinal);
@@ -85,13 +83,12 @@ public sealed class ServerRuntime : IAsyncDisposable
     public EventHub Events { get; }
     public PadSessionManager Pad { get; }
     public RecognitionService Recognition { get; }
-    public ScriptRunService Scripts { get; }
+    // 无 owner 的 MCP 运行与 GUI 租约没有共享的执行状态。
+    public ScriptRunService Scripts => _system.Scripts;
     public ServerAlertService Alerts { get; }
     public LeaseTable Leases { get; }
     public ServerAudioService Audio { get; }
     public IReadOnlyDictionary<string, McuSession> McuByOwner => _mcuByOwner;
-
-    private sealed record RunMeta(string Name, string? Source, string SourceKind, DateTimeOffset StartedAt);
 
     private sealed class AlertsStreamEntry
     {
@@ -123,28 +120,49 @@ public sealed class ServerRuntime : IAsyncDisposable
         _audio = CreateAudio();
         Alerts = new ServerAlertService(Log, imageProvider: CaptureAlertImage, configPath: alertConfigPath,
             http: alertHttp);
-        Scripts = new ScriptRunService(_fallbackScriptController, null, Log, Alerts, _audio, ct => AutoConnectForScriptOwner(null, ct),
-            LegacyCompatibilityProfile.LegacyGui,
-            ocrProfilePath: ocrProfilePath ?? storedOcrProfile,
-            frameHubForOwner: ResolveScriptFrameHub, isMcuConnectedForOwner: IsMcuConnectedForScriptOwner,
-            isMockMcuForOwner: IsMockMcuForScriptOwner, autoConnectMcuForOwner: AutoConnectForScriptOwner,
-            controllerForOwner: ResolveControllerForScriptOwner, reserveInputForOwner: ReserveInputForScriptOwner);
+        Events = new EventHub(Log);
+        _system = CreateInstance(Log, ocrProfilePath ?? storedOcrProfile);
         if (!string.IsNullOrWhiteSpace(pythonDllPath))
             Scripts.PythonOptions = new PythonSessionOptions { PythonDllPath = pythonDllPath };
+        Leases.Created += OnLeaseCreated;
         PadOwnerBridge bridge = new(
             Leases.Touch,
             ExecutePadCommandAsync,
-            _ => Scripts.Snapshot is { State: "running" } s ? s.OwnerId : null,
+            owner => _instances.GetValueOrDefault(owner)?.Scripts.Snapshot.OwnerId,
             OnFlashProgressChanged);
-        Pad = new PadSessionManager(ResolveOwnerMcuForPad, Log, bridge);
+        Pad = new PadSessionManager(ResolveOwnerMcuForPad, Log, bridge, LogForOwner);
         Recognition = new RecognitionService(() => Scripts.OcrProfilePath);
-        Events = new EventHub(Log, () => Scripts.Snapshot.RunId);
         Audio = new ServerAudioService(_audio, Log, OnAudioStateChanged, () => _lastScriptDirectory);
 
         Pad.Changed += PublishStateToActiveOwners;
-        Scripts.StateChanged += OnScriptChanged;
         Alerts.AlertDispatched += OnAlertDispatched;
     }
+
+    private RunInstance CreateInstance(ServerLogService log, string? profile)
+    {
+        ScriptRunService scripts = new(_fallbackScriptController, null, log, Alerts.ForOwner(log), _audio, _ => null,
+            LegacyCompatibilityProfile.LegacyGui, ocrProfilePath: profile,
+            frameHubForOwner: ResolveScriptFrameHub, isMcuConnectedForOwner: IsMcuConnectedForScriptOwner,
+            isMockMcuForOwner: IsMockMcuForScriptOwner, autoConnectMcuForOwner: AutoConnectForScriptOwner,
+            controllerForOwner: ResolveControllerForScriptOwner, reserveInputForOwner: ReserveInputForScriptOwner);
+        return new RunInstance(scripts, log, Events, PublishOwnerState);
+    }
+
+    private void OnLeaseCreated(string ownerId)
+    {
+        ServerLogService log = Log.ForOwner(ownerId);
+        RunInstance instance = CreateInstance(log, Scripts.OcrProfilePath);
+        instance.Scripts.PythonOptions = Scripts.PythonOptions;
+        _instances[ownerId] = instance;
+        Events.Register(log);
+    }
+
+    private RunInstance? FindInstance(string? ownerId) =>
+        ownerId == null ? _system : _instances.GetValueOrDefault(ownerId);
+
+    internal ServerLogService LogForOwner(string? ownerId) => FindInstance(ownerId)?.Log ?? Log;
+
+    internal ScriptRunService ScriptsForOwner(string ownerId) => _instances[ownerId].Scripts;
 
     private void OnAudioStateChanged() => PublishStateToActiveOwners();
 
@@ -180,10 +198,7 @@ public sealed class ServerRuntime : IAsyncDisposable
 
     private byte[]? CaptureAlertImage()
     {
-        FrameHub? hub = null;
-        if (Scripts.Snapshot is { State: "running", OwnerId: { Length: > 0 } runOwner })
-            hub = ResolveScriptFrameHub(runOwner);
-        hub ??= _captureByOwner.Values.FirstOrDefault(s => s.State().Connected)?.Frames;
+        FrameHub? hub = ResolveScriptFrameHub(Alerts.CurrentOwnerId);
         if (hub == null) return null;
         using FrameLease? lease = hub.AcquireLatest();
         return NotificationImage.FromFrame(lease?.Mat);
@@ -222,7 +237,7 @@ public sealed class ServerRuntime : IAsyncDisposable
     public McuSession GetOrCreateOwnerMcu(string ownerId) =>
         _mcuByOwner.GetOrAdd(ownerId, id =>
         {
-            McuSession session = new(new MaaControllerSession(), Log, _mcuPorts);
+            McuSession session = new(new MaaControllerSession(), LogForOwner(id), _mcuPorts);
             session.Changed += () => PublishOwnerState(id);
             return session;
         });
@@ -293,10 +308,6 @@ public sealed class ServerRuntime : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         string op = request.Op ?? "";
-        ScriptRunStateSnapshot script = Scripts.Snapshot;
-        if (script.State == "running" && !string.IsNullOrEmpty(script.OwnerId) && !string.Equals(script.OwnerId, ownerId, StringComparison.Ordinal))
-            throw DeviceBusyHeldBy(script.OwnerId, "脚本正在运行");
-
         McuSession session = GetOrCreateOwnerMcu(ownerId);
         bool isMock = session.IsMockConnected;
         if (isMock && (op == "record" || PadInputOps.Contains(op) || op is "remote-start" or "remote-stop" or "clear-flash"))
@@ -349,7 +360,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         if (_captureByOwner.TryGetValue(ownerId, out CaptureSession? existing))
             return existing;
         FrameHub hub = new();
-        CaptureSession session = new(hub, Log);
+        CaptureSession session = new(hub, LogForOwner(ownerId));
         string capturedOwner = ownerId;
         session.Changed += () => PublishOwnerState(capturedOwner);
         _captureByOwner[ownerId] = session;
@@ -462,11 +473,9 @@ public sealed class ServerRuntime : IAsyncDisposable
 
     private void OnLeaseReleased(string ownerId)
     {
-        if (Scripts.Snapshot is { State: "running", OwnerId: var runOwner } && string.Equals(runOwner, ownerId, StringComparison.Ordinal))
-        {
-            Scripts.StopForOwner(ownerId, $"owner 租约已释放，终止该租约名下的运行脚本: {Scripts.Snapshot.Name}");
-            try { Scripts.WaitForIdleAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult(); } catch { }
-        }
+        if (_instances.TryRemove(ownerId, out RunInstance? instance))
+            instance.CloseAsync().GetAwaiter().GetResult();
+        Events.Release(ownerId);
 
         try { Pad.RemoveByOwner(ownerId); } catch { }
         try { DisconnectCaptureForOwnerCore(ownerId, throwOnError: false); } catch { }
@@ -480,7 +489,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         }
 
         CloseAlertsStreamsForOwner(ownerId);
-        PublishOwnerState(ownerId);
+        PublishStateToActiveOwners();
     }
 
     public AlertsStreamDto CreateAlertsStream(string ownerId, int port)
@@ -550,10 +559,12 @@ public sealed class ServerRuntime : IAsyncDisposable
             Provider: alert.Provider,
             Ok: alert.Ok,
             Detail: alert.Detail,
-            OccurredAt: alert.OccurredAt), ApiJson.Options);
+            OccurredAt: alert.OccurredAt,
+            OwnerId: alert.OwnerId), ApiJson.Options);
 
         foreach (AlertsStreamEntry entry in _alertsStreams.Values)
         {
+            if (entry.OwnerId != alert.OwnerId) continue;
             foreach (AlertsStreamSocket client in entry.Clients.Values)
                 _ = SendAlertFrameAsync(client, payload);
         }
@@ -609,6 +620,8 @@ public sealed class ServerRuntime : IAsyncDisposable
         {
             if (patch.OcrProfile != null)
                 Scripts.OcrProfilePath = string.IsNullOrWhiteSpace(patch.OcrProfile) ? null : patch.OcrProfile;
+            foreach (RunInstance instance in _instances.Values)
+                instance.Scripts.OcrProfilePath = Scripts.OcrProfilePath;
             SaveOptions();
         }
         PublishSnapshot();
@@ -673,18 +686,7 @@ public sealed class ServerRuntime : IAsyncDisposable
         if (normalized is not ("file" or "content"))
             throw new ApiException(400, ApiErrorCodes.InvalidRequest, $"未知的 sourceKind: {request.SourceKind}（应为 file 或 content）");
 
-        ScriptRunRequest parsed;
-        RunMeta meta;
-        if (normalized == "file")
-        {
-            parsed = ParseFileRun(request);
-            meta = new RunMeta(Path.GetFileName(parsed.FilePath ?? ""), parsed.FilePath, "file", DateTimeOffset.UtcNow);
-        }
-        else
-        {
-            parsed = ParseContentRun(request);
-            meta = new RunMeta(parsed.DisplayName ?? "unsaved.ecs", parsed.EntryName ?? "unsaved.ecs", "content", DateTimeOffset.UtcNow);
-        }
+        ScriptRunRequest parsed = normalized == "file" ? ParseFileRun(request) : ParseContentRun(request);
         if (!string.IsNullOrWhiteSpace(parsed.ProjectPath))
             _lastScriptDirectory = Path.GetFullPath(parsed.ProjectPath);
         else if (!string.IsNullOrWhiteSpace(parsed.FilePath))
@@ -693,7 +695,8 @@ public sealed class ServerRuntime : IAsyncDisposable
         ScriptStartResult result;
         try
         {
-            result = Scripts.Start(parsed, ownerId);
+            RunInstance instance = FindInstance(ownerId) ?? throw new ApiException(409, ApiErrorCodes.OwnerExpired, "owner 租约已释放");
+            result = instance.Start(parsed);
         }
         catch (ArgumentException ex)
         {
@@ -723,23 +726,14 @@ public sealed class ServerRuntime : IAsyncDisposable
                 {
                     ["runId"] = result.BusyRunId,
                     ["currentRunId"] = result.BusyRunId,
-                    ["heldBy"] = Scripts.Snapshot.OwnerId,
+                    ["heldBy"] = ownerId,
                 };
                 throw new ApiException(409, ApiErrorCodes.RunBusy, result.Message ?? "已有脚本正在运行", details);
             }
             throw new ApiException(422, ApiErrorCodes.InvalidRequest, result.Message ?? "无法启动脚本运行");
         }
 
-        string runId = result.RunId!;
-        lock (_runsGate)
-        {
-            _runMeta[runId] = meta;
-            UpsertRunLocked(new RunRecordDto(runId, meta.Name, meta.Source, meta.SourceKind, "running",
-                null, null, 0, "NotRequired", null, meta.StartedAt, null));
-        }
-        PublishRunFromMeta(runId);
-        PublishSnapshot();
-        return new RunAcceptedDto(runId, "running");
+        return new RunAcceptedDto(result.RunId!, "running");
     }
 
     private static ScriptRunRequest ParseFileRun(ScriptRunRequestDto request)
@@ -778,96 +772,19 @@ public sealed class ServerRuntime : IAsyncDisposable
 
     private ScriptStateDto ScriptState(string? ownerId)
     {
-        ScriptRunStateSnapshot s = Scripts.Snapshot;
-        if (!string.IsNullOrEmpty(ownerId))
-        {
-            if (!string.Equals(s.OwnerId, ownerId, StringComparison.Ordinal))
-                return s.State == "running"
-                    ? new ScriptStateDto("running", null, null, null, false, null, s.OwnerId)
-                    : new ScriptStateDto("idle", null, null, null, false, null, null);
-        }
+        ScriptRunStateSnapshot? s = FindInstance(ownerId)?.Scripts.Snapshot;
+        if (s == null) return new ScriptStateDto("idle", null, null, null, false, null);
         ScriptLastResultDto? last = s.LastResult is { } r
             ? new ScriptLastResultDto(r.RunId, r.Outcome, r.ErrorCode, r.ElapsedMs, r.Cleanup, r.DiagnosticPath)
             : null;
         return new ScriptStateDto(s.State, s.RunId, s.Name, s.StartedAt, s.StopRequested, last, s.OwnerId);
     }
 
-    private void OnScriptChanged()
-    {
-        ScriptRunStateSnapshot snapshot = Scripts.Snapshot;
-        PublishOwnerState(snapshot.OwnerId);
-        if (snapshot.RunId != null)
-        {
-            RunMeta? meta;
-            lock (_runsGate) meta = _runMeta.GetValueOrDefault(snapshot.RunId);
-            if (meta != null)
-                PublishRunFromMeta(snapshot.RunId);
-            return;
-        }
-        if (snapshot.LastResult is not { } last)
-            return;
-        RunMeta? finished;
-        lock (_runsGate) finished = _runMeta.GetValueOrDefault(last.RunId);
-        RunRecordDto record = new(
-            last.RunId,
-            finished?.Name ?? "",
-            finished?.Source,
-            finished?.SourceKind ?? "file",
-            last.Outcome,
-            last.ErrorCode,
-            null,
-            last.ElapsedMs,
-            last.Cleanup,
-            last.DiagnosticPath,
-            finished?.StartedAt ?? DateTimeOffset.UtcNow,
-            DateTimeOffset.UtcNow);
-        lock (_runsGate) UpsertRunLocked(record);
-        Events.PublishRun(record);
-    }
+    public RunListDto GetRuns(string? ownerId = null) => FindInstance(ownerId)?.History() ?? new RunListDto([]);
 
-    private void PublishRunFromMeta(string runId)
-    {
-        RunRecordDto record;
-        lock (_runsGate)
-        {
-            if (!_runMeta.TryGetValue(runId, out RunMeta? meta)) return;
-            record = new RunRecordDto(runId, meta.Name, meta.Source, meta.SourceKind, "running",
-                null, null, 0, "NotRequired", null, meta.StartedAt, null);
-            UpsertRunLocked(record);
-        }
-        Events.PublishRun(record);
-    }
+    public RunRecordDto? GetCurrentRun(string? ownerId = null) => GetRuns(ownerId).Runs.LastOrDefault(r => r.Status == "running");
 
-    private void UpsertRunLocked(RunRecordDto record)
-    {
-        for (int i = 0; i < _runRecords.Count; i++)
-        {
-            if (_runRecords[i].RunId != record.RunId) continue;
-            _runRecords[i] = record;
-            return;
-        }
-        _runRecords.Add(record);
-        if (_runRecords.Count > MaxRunRecords)
-            _runRecords.RemoveRange(0, _runRecords.Count - MaxRunRecords);
-    }
-
-    public RunListDto GetRuns()
-    {
-        lock (_runsGate)
-            return new RunListDto([.. _runRecords]);
-    }
-
-    public RunRecordDto? GetCurrentRun()
-    {
-        lock (_runsGate)
-        {
-            string? runId = Scripts.Snapshot.RunId;
-            if (runId == null) return null;
-            return _runRecords.LastOrDefault(r => r.RunId == runId && r.Status == "running")
-                ?? new RunRecordDto(runId, Scripts.Snapshot.Name, null, "file", "running", null, null, 0,
-                    "NotRequired", null, Scripts.Snapshot.StartedAt ?? DateTimeOffset.UtcNow, null);
-        }
-    }
+    internal void StopCurrentRun(string ownerId) => FindInstance(ownerId)?.Scripts.Stop();
 
     public bool StopRun(string? runId = null) => Scripts.Stop(runId);
 
@@ -935,16 +852,18 @@ public sealed class ServerRuntime : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Leases.Created -= OnLeaseCreated;
         Leases.Released -= OnLeaseReleased;
         Alerts.AlertDispatched -= OnAlertDispatched;
         Pad.Changed -= PublishStateToActiveOwners;
-        Scripts.StateChanged -= OnScriptChanged;
+        Leases.Dispose();
+        await Task.WhenAll(_instances.Values.Append(_system).Select(i => i.CloseAsync())).ConfigureAwait(false);
+        _instances.Clear();
 
         foreach (AlertsStreamEntry entry in _alertsStreams.Values)
             foreach (AlertsStreamSocket client in entry.Clients.Values)
                 try { client.Socket.Dispose(); } catch { }
         _alertsStreams.Clear();
-        Leases.Dispose();
         Audio.Dispose();
 
         foreach (CaptureSession session in _captureByOwner.Values.ToArray())
@@ -963,12 +882,6 @@ public sealed class ServerRuntime : IAsyncDisposable
         }
         _mcuByOwner.Clear();
 
-        try
-        {
-            Scripts.Stop();
-            await Scripts.WaitForIdleAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        }
-        catch { }
         Pad.Dispose();
         try { _fallbackScriptController.Dispose(); } catch { }
         if (_audio != null)

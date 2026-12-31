@@ -339,14 +339,14 @@
         <Grid Grid.Row="2" Background="{DynamicResource WorkbenchWindowBrush}">
         <Grid x:Name="ContentLayoutGrid"
               Margin="{DynamicResource WorkbenchCardPagePadding}"
-              RowDefinitions="*,18,240"
+              RowDefinitions="*,8,240"
               ColumnDefinitions="*,0,0">
 
                 <Grid Grid.Row="0"
                       Grid.Column="0"
                       Grid.ColumnSpan="3"
                       x:Name="FileTreeLayoutGrid"
-                      ColumnDefinitions="220,18,*">
+                      ColumnDefinitions="220,8,*">
 
                 <Border Grid.Column="0"
                         Classes="workbench-card">
@@ -357,7 +357,7 @@
                 </Border>
 
                 <GridSplitter Grid.Column="1"
-                              Width="18"
+                              Width="8"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               Background="Transparent"
@@ -463,7 +463,7 @@
                               Grid.ColumnSpan="3"
                               x:Name="BottomPanelSplitter"
                               IsVisible="{Binding IsBottomPanelVisible}"
-                              Height="18"
+                              Height="8"
                               HorizontalAlignment="Stretch"
                               VerticalAlignment="Stretch"
                               Background="Transparent"
@@ -478,7 +478,7 @@
                       x:Name="BottomPanel"
                       IsVisible="{Binding IsBottomPanelVisible}"
                       RowDefinitions="*,0,0"
-                      ColumnDefinitions="380,18,*">
+                      ColumnDefinitions="380,8,*">
                     <Border Grid.Row="0"
                             Grid.Column="0"
                             x:Name="MonitorCard"
@@ -508,7 +508,7 @@
                     <GridSplitter Grid.Row="0"
                                   Grid.Column="1"
                                   x:Name="BottomPanelColumnSplitter"
-                                  Width="18"
+                                  Width="8"
                                   HorizontalAlignment="Stretch"
                                   VerticalAlignment="Stretch"
                                   Background="Transparent"

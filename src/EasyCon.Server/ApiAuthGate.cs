@@ -59,7 +59,7 @@ public sealed class ApiAuthGate
 
     /// <summary>
     /// 路径维度 owner 白名单（不含方法限定的特例时按宽松口径返回）。
-    /// 需要带 owner 的精确 HTTP 方法组合（POST /runs、POST /runs/current/stop、DELETE /leases/current）
+    /// 运行记录、运行控制及 DELETE /leases/current
     /// 统一在 <see cref="RequiresOwner(string, string?)"/> 判定；身份完全来自 owner 头，路径不携带 owner/runId。
     /// </summary>
     public bool RequiresOwner(string path) => RequiresOwner(path, null);
@@ -89,10 +89,8 @@ public sealed class ApiAuthGate
         if (path.Equals(ApiRoutes.Leases, StringComparison.Ordinal)) return false;
         if (path.Equals(ApiRoutes.LeasesCurrent, StringComparison.Ordinal))
             return method == null || string.Equals(method, "DELETE", StringComparison.OrdinalIgnoreCase);
-        if (path.Equals(ApiRoutes.Runs, StringComparison.Ordinal))
-            return method == null || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
-        if (path.Equals(ApiRoutes.RunsCurrentStop, StringComparison.Ordinal))
-            return method == null || string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase);
+        if (path.Equals(ApiRoutes.Runs, StringComparison.Ordinal)
+            || path.StartsWith(ApiRoutes.Runs + "/", StringComparison.Ordinal)) return true;
         return false;
     }
 

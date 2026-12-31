@@ -52,6 +52,7 @@ public sealed class ApiHost : IAsyncDisposable
     private readonly McpEndpoint _mcp;
     private readonly ApiAuthGate _auth;
     private readonly Action? _shutdownRequested;
+    private Timer? _idleTimer;
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
@@ -79,7 +80,7 @@ public sealed class ApiHost : IAsyncDisposable
         _mcp = McpServerHost.CreateHttpEndpoint(registry, "easycon-server", runtime.Info.Version, mcpAllowDangerous);
     }
 
-    public Task StartAsync(CancellationToken ct)
+    public Task StartAsync(CancellationToken ct, TimeSpan? firstLeaseTimeout = null)
     {
         if (_port == 0)
         {
@@ -93,8 +94,27 @@ public sealed class ApiHost : IAsyncDisposable
         _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
         _listener.Prefixes.Add($"http://localhost:{_port}/");
         _listener.Start();
+        if (_shutdownRequested != null)
+        {
+            _idleTimer = new Timer(_ => ShutdownIfIdle(), null, firstLeaseTimeout ?? Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _runtime.Leases.BecameIdle += ScheduleIdleCheck;
+        }
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
         return Task.CompletedTask;
+    }
+
+    // 最后一份租约回收后留出响应和快速重连的时间；到期时再与新签发互斥地判空。
+    private void ScheduleIdleCheck() => _idleTimer?.Change(TimeSpan.FromMilliseconds(500), Timeout.InfiniteTimeSpan);
+
+    private void ShutdownIfIdle()
+    {
+        if (_cts?.IsCancellationRequested != false) return;
+        if (_runtime.Scripts.Snapshot.State == "running")
+        {
+            ScheduleIdleCheck();
+            return;
+        }
+        if (_runtime.Leases.TryBeginShutdown()) _shutdownRequested?.Invoke();
     }
 
     private static int FindFreePort()
@@ -125,6 +145,7 @@ public sealed class ApiHost : IAsyncDisposable
     private async Task HandleSafeAsync(HttpListenerContext ctx, CancellationToken ct)
     {
         bool closeResponse = true;
+        string? ownerId = null;
         try
         {
             string path = ctx.Request.Url?.AbsolutePath ?? "/";
@@ -147,7 +168,6 @@ public sealed class ApiHost : IAsyncDisposable
             // 受闸门端点一律强制 owner（缺头/过期 → 409）；身份完全来自请求头，路径不再携带 owner/runId。
             // 每租约单例资源（运行/手柄/租约自身）的停止与释放按头推导，只影响调用者自己的资源。
             string ownerHeader = ctx.Request.Headers[ApiAuth.OwnerHeaderName] ?? "";
-            string? ownerId = null;
             if (_auth.RequiresOwner(path, method))
             {
                 if (!TryRequireActiveOwner(ctx, ownerHeader, out ownerId))
@@ -204,7 +224,7 @@ public sealed class ApiHost : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _runtime.Log.AddLog($"[Server] {ctx.Request.HttpMethod} {ctx.Request.Url?.AbsolutePath}: {ex.Message}");
+            _runtime.LogForOwner(ownerId).AddLog($"[Server] {ctx.Request.HttpMethod} {ctx.Request.Url?.AbsolutePath}: {ex.Message}");
             try { WriteError(ctx, 500, ApiErrorCodes.Internal, ex.Message); } catch { }
         }
         finally
@@ -256,6 +276,8 @@ public sealed class ApiHost : IAsyncDisposable
                 : JsonSerializer.Deserialize<LeaseAcquireRequest>(body, ApiJson.Options) ?? new LeaseAcquireRequest();
             if (!_runtime.Leases.TryAcquire(request.Reuse, out LeaseDto lease, out string? errorCode))
             {
+                if (errorCode == ApiErrorCodes.NotConnected)
+                    throw new ApiException(503, errorCode, "后台服务正在退出，请重新连接");
                 WriteError(ctx, 409, errorCode ?? ApiErrorCodes.OwnerExpired, "指定的 owner 租约不存在或已过期");
                 return;
             }
@@ -364,14 +386,7 @@ public sealed class ApiHost : IAsyncDisposable
         }
         if (method == "POST" && path == ApiRoutes.RunsCurrentStop)
         {
-            // 停止按 owner 头推导：只停当前 owner 自己正在跑的运行；无运行或属于他人则空操作（200）。
-            ScriptRunStateSnapshot current = _runtime.Scripts.Snapshot;
-            if (current.State == "running"
-                && string.Equals(current.OwnerId, ownerId, StringComparison.Ordinal)
-                && current.RunId is string runId)
-            {
-                _runtime.StopRun(runId);
-            }
+            _runtime.StopCurrentRun(ownerId!);
             WriteJson(ctx, 200, _runtime.Snapshot(ownerId).Script);
             return;
         }
@@ -381,7 +396,7 @@ public sealed class ApiHost : IAsyncDisposable
             string? limitText = ctx.Request.QueryString["limit"];
             if (!string.IsNullOrWhiteSpace(limitText) && int.TryParse(limitText, out int parsed) && parsed > 0)
                 limit = Math.Min(parsed, 200);
-            RunRecordDto[] runs = [.. _runtime.GetRuns().Runs.Reverse().Take(limit)];
+            RunRecordDto[] runs = [.. _runtime.GetRuns(ownerId).Runs.Reverse().Take(limit)];
             WriteJson(ctx, 200, new RunListDto(runs));
             return;
         }
@@ -390,7 +405,7 @@ public sealed class ApiHost : IAsyncDisposable
             string tail = path[(ApiRoutes.Runs.Length + 1)..];
             if (method == "GET" && tail.Length > 0 && !tail.Contains('/'))
             {
-                RunRecordDto? record = _runtime.GetRuns().Runs.LastOrDefault(run => run.RunId == tail);
+                RunRecordDto? record = _runtime.GetRuns(ownerId).Runs.LastOrDefault(run => run.RunId == tail);
                 if (record == null) throw new ApiException(404, ApiErrorCodes.RunNotFound, $"找不到运行: {tail}");
                 WriteJson(ctx, 200, record);
                 return;
@@ -417,7 +432,7 @@ public sealed class ApiHost : IAsyncDisposable
         if (method == "PUT" && path == ApiRoutes.AlertsConfig)
         {
             AlertConfigDto request = await ReadJsonAsync<AlertConfigDto>(ctx, ct).ConfigureAwait(false);
-            WriteJson(ctx, 200, _runtime.Alerts.SaveConfig(request));
+            WriteJson(ctx, 200, _runtime.Alerts.SaveConfig(request, _runtime.LogForOwner(ownerId)));
             return;
         }
         if (method == "POST" && path == ApiRoutes.AlertsTest)
@@ -426,7 +441,7 @@ public sealed class ApiHost : IAsyncDisposable
             AlertTestRequest request = new();
             if (!string.IsNullOrWhiteSpace(body))
                 request = JsonSerializer.Deserialize<AlertTestRequest>(body, ApiJson.Options) ?? new AlertTestRequest();
-            WriteJson(ctx, 200, await _runtime.Alerts.TestAsync(request, ct).ConfigureAwait(false));
+            WriteJson(ctx, 200, await _runtime.Alerts.TestAsync(request, ct, _runtime.LogForOwner(ownerId)).ConfigureAwait(false));
             return;
         }
         if (method == "POST" && path == ApiRoutes.AlertsQqVerify)
@@ -511,6 +526,8 @@ public sealed class ApiHost : IAsyncDisposable
         }
         if (method == "POST" && path == ApiRoutes.Shutdown)
         {
+            if (_shutdownRequested != null && !_runtime.Leases.TryBeginShutdown())
+                throw new ApiException(409, ApiErrorCodes.DeviceBusy, "仍有运行实例，不能关闭后台服务");
             WriteJson(ctx, 200, new OkResponse());
             _shutdownRequested?.Invoke();
             return;
@@ -543,6 +560,8 @@ public sealed class ApiHost : IAsyncDisposable
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
+            if (!_runtime.Leases.IsActive(ownerId!))
+                throw new ApiException(409, ApiErrorCodes.OwnerExpired, "owner 租约已释放");
             ctx.Response.StatusCode = 200;
             ctx.Response.ContentType = "text/event-stream; charset=utf-8";
             ctx.Response.Headers["Cache-Control"] = "no-cache";
@@ -836,6 +855,9 @@ public sealed class ApiHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _runtime.Leases.BecameIdle -= ScheduleIdleCheck;
+        Timer? timer = Interlocked.Exchange(ref _idleTimer, null);
+        if (timer != null) await timer.DisposeAsync().ConfigureAwait(false);
         try { _cts?.Cancel(); } catch { }
         if (_listener is { IsListening: true })
         {

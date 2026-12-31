@@ -10,28 +10,34 @@ namespace EasyCon.Server;
 /// <summary>
 /// 服务端事件总线：SSE 订阅者各自一个有界 channel（满则丢最旧），日志每 50ms 批量成一条
 /// <c>log</c> 事件；状态/运行/告警在变化时立即发布。带 <c>OwnerId</c> 的事件仅推给该 owner 的
-/// 订阅者与系统（无 OwnerId）订阅者，全局事件（OwnerId 为空）广播给所有订阅者。
+/// 订阅者与系统订阅者；无租约的日志、运行和告警仅供系统订阅者读取。
 /// </summary>
 public sealed class EventHub : IDisposable
 {
     private const int BufferSize = 2000;
     private readonly ConcurrentDictionary<Guid, Subscriber> _subscribers = new();
-    private readonly ServerLogService _log;
-    private readonly Func<string?> _currentRunId;
+    private readonly ConcurrentDictionary<string, ServerLogService> _logs = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private readonly object _seqGate = new();
-    private readonly object _bufferGate = new();
     private readonly Queue<(long Id, string Frame, string? OwnerId)> _buffer = new();
     private long _seq;
 
     private sealed record Subscriber(Channel<string> Channel, string? OwnerId);
 
-    public EventHub(ServerLogService log, Func<string?> currentRunId)
+    public EventHub(ServerLogService log)
     {
-        _log = log;
-        _currentRunId = currentRunId;
+        _logs[""] = log;
         _loop = Task.Run(() => LoopAsync(_cts.Token));
+    }
+
+    internal void Register(ServerLogService log) => _logs[log.OwnerId!] = log;
+
+    internal void Release(string ownerId)
+    {
+        _logs.TryRemove(ownerId, out _);
+        foreach ((Guid id, Subscriber subscriber) in _subscribers)
+            if (subscriber.OwnerId == ownerId) Unsubscribe(id);
     }
 
     public int SubscriberCount => _subscribers.Count;
@@ -56,50 +62,17 @@ public sealed class EventHub : IDisposable
     public SseSubscription OpenSse(long? lastEventId, string? ownerId = null)
     {
         string? normalizedOwner = string.IsNullOrEmpty(ownerId) ? null : ownerId;
-        (Guid id, ChannelReader<string> reader) = Subscribe(normalizedOwner);
-        List<string> replay = [];
-        bool needsSnapshot = false;
-        lock (_bufferGate)
+        // 与实时发布共用序列锁，否则订阅和取回放之间的同一行日志会被发送两次。
+        lock (_seqGate)
         {
-            if (lastEventId is { } last && _buffer.Count > 0)
-            {
-                long first = _buffer.Peek().Id;
-                long newest = _seq;
-                if (last >= first - 1 && last <= newest)
-                {
-                    foreach ((long _, string frame, string? frameOwner) in _buffer)
-                    {
-                        if (last < frameId(frame) && Accepts(normalizedOwner, frameOwner))
-                            replay.Add(frame);
-                    }
-                }
-                else
-                {
-                    needsSnapshot = true;
-                }
-            }
-            else
-            {
-                needsSnapshot = true;
-            }
-            if (lastEventId is { } l2 && _buffer.Count > 0 && l2 < _buffer.Peek().Id - 1)
-                needsSnapshot = true;
-            if (lastEventId is { } l3 && l3 > _seq)
-                needsSnapshot = true;
-            if (lastEventId is { } l4 && _buffer.Count == 0)
-                needsSnapshot = true;
+            (Guid id, ChannelReader<string> reader) = Subscribe(normalizedOwner);
+            if (lastEventId is not { } last || _buffer.Count == 0 || last < _buffer.Peek().Id - 1 || last > _seq)
+                return new SseSubscription(id, reader, [], true);
+            List<string> replay = [];
+            foreach ((long seq, string frame, string? audience) in _buffer)
+                if (seq > last && Accepts(normalizedOwner, audience)) replay.Add(frame);
+            return new SseSubscription(id, reader, replay, false);
         }
-        return new SseSubscription(id, reader, replay, needsSnapshot);
-    }
-
-    private static long frameId(string frame)
-    {
-        int index = frame.IndexOf("id: ", StringComparison.Ordinal);
-        if (index < 0) return -1;
-        int start = index + 4;
-        int end = frame.IndexOf('\n', start);
-        if (end < 0) end = frame.Length;
-        return long.TryParse(frame.AsSpan(start, end - start), out long value) ? value : -1;
     }
 
     public void Unsubscribe(Guid id)
@@ -109,7 +82,7 @@ public sealed class EventHub : IDisposable
     }
 
     private static bool Accepts(string? subscriberOwner, string? envelopeOwner)
-        => subscriberOwner == null || string.IsNullOrEmpty(envelopeOwner) || string.Equals(subscriberOwner, envelopeOwner, StringComparison.Ordinal);
+        => subscriberOwner == null || envelopeOwner == null || string.Equals(subscriberOwner, envelopeOwner, StringComparison.Ordinal);
 
     private void Broadcast(string frame, string? ownerId)
     {
@@ -122,19 +95,18 @@ public sealed class EventHub : IDisposable
 
     private void PublishEnvelope(string kind, ServerEventEnvelope envelope)
     {
+        // null 表示广播，空串是系统实例的内部键，永远不是合法的租约 ID。
+        string? audience = envelope.OwnerId ?? (kind == "state" ? null : "");
         string json = JsonSerializer.Serialize(envelope, ApiJson.Options);
         long id;
         lock (_seqGate)
         {
             id = ++_seq;
             string frame = $"event: {kind}\nid: {id}\ndata: {json}\n\n";
-            lock (_bufferGate)
-            {
-                _buffer.Enqueue((id, frame, envelope.OwnerId));
-                while (_buffer.Count > BufferSize)
-                    _buffer.Dequeue();
-            }
-            Broadcast(frame, envelope.OwnerId);
+            _buffer.Enqueue((id, frame, audience));
+            while (_buffer.Count > BufferSize)
+                _buffer.Dequeue();
+            Broadcast(frame, audience);
         }
     }
 
@@ -144,10 +116,10 @@ public sealed class EventHub : IDisposable
     public void PublishOwnerSnapshot(string ownerId, ServerSnapshotDto snapshot) =>
         PublishEnvelope("state", new ServerEventEnvelope("state", Snapshot: snapshot, OwnerId: ownerId));
 
-    public void PublishRun(RunRecordDto run)
+    public void PublishRun(RunRecordDto run, string? ownerId = null)
     {
-        FlushLogs();
-        PublishEnvelope("run", new ServerEventEnvelope("run", Run: run));
+        if (_logs.TryGetValue(ownerId ?? "", out ServerLogService? log)) FlushLog(log);
+        PublishEnvelope("run", new ServerEventEnvelope("run", Run: run, OwnerId: ownerId));
     }
 
     public void PublishAlert(string alertKind, string message) =>
@@ -165,16 +137,25 @@ public sealed class EventHub : IDisposable
             Provider: alert.Provider,
             Ok: alert.Ok,
             Detail: alert.Detail,
-            OccurredAt: alert.OccurredAt));
+            OccurredAt: alert.OccurredAt,
+            OwnerId: alert.OwnerId));
     }
 
-    /// <summary>把待发日志批量推为一条 log 事件；无订阅者时不消耗（保留待订阅后发送）。</summary>
+    /// <summary>每个实例独立成批；实时分发与 Last-Event-ID 回放使用相同的接收者。</summary>
     public void FlushLogs()
     {
         if (_subscribers.IsEmpty) return;
-        IReadOnlyList<LogLineDto> lines = _log.DrainPending();
-        if (lines.Count == 0) return;
-        PublishEnvelope("log", new ServerEventEnvelope("log", RunId: _currentRunId(), Lines: lines));
+        foreach (ServerLogService log in _logs.Values) FlushLog(log);
+    }
+
+    private void FlushLog(ServerLogService log)
+    {
+        lock (_seqGate)
+        {
+            IReadOnlyList<LogLineDto> lines = log.DrainPending();
+            if (lines.Count == 0) return;
+            PublishEnvelope("log", new ServerEventEnvelope("log", RunId: log.RunId, Lines: lines, OwnerId: log.OwnerId));
+        }
     }
 
     private async Task LoopAsync(CancellationToken ct)

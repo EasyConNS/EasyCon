@@ -1,6 +1,5 @@
 using EasyCon.Server;
 using System.CommandLine;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -25,9 +24,9 @@ public static class ServeCommand
             Description = "允许 MCP 调用需要确认的危险工具",
             DefaultValueFactory = _ => false,
         };
-        var parentOption = new Option<int?>("--parent-pid")
+        var idleOption = new Option<bool>("--exit-when-idle")
         {
-            Description = "父进程 PID；父进程退出时 server 自动退出",
+            Description = "GUI 自启时若 30 秒内未获得首份租约也退出；最后一份租约释放后默认自动退出",
         };
         var ocrOption = new Option<string?>("--ocr-profile")
         {
@@ -43,7 +42,7 @@ public static class ServeCommand
         };
         command.Options.Add(portOption);
         command.Options.Add(mcpOption);
-        command.Options.Add(parentOption);
+        command.Options.Add(idleOption);
         command.Options.Add(ocrOption);
         command.Options.Add(pythonDllOption);
         command.Options.Add(ownerTtlOption);
@@ -51,7 +50,7 @@ public static class ServeCommand
             RunAsync(
                 parseResult.GetValue(portOption),
                 parseResult.GetValue(mcpOption),
-                parseResult.GetValue(parentOption),
+                parseResult.GetValue(idleOption),
                 parseResult.GetValue(ocrOption),
                 parseResult.GetValue(pythonDllOption),
                 parseResult.GetValue(ownerTtlOption),
@@ -59,7 +58,7 @@ public static class ServeCommand
         return command;
     }
 
-    private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, int? parentPid, string? ocrProfile,
+    private static async Task<int> RunAsync(int port, bool mcpAllowDangerous, bool exitWhenIdle, string? ocrProfile,
         string? pythonDllPath, string? ownerTtlText, CancellationToken ct)
     {
         TimeSpan? ownerTtl = ParseOwnerTtl(ownerTtlText);
@@ -70,17 +69,13 @@ public static class ServeCommand
             cts.Cancel();
         };
         Console.CancelKeyPress += onCancel;
-        if (parentPid is > 0)
-        {
-            _ = WatchParentAsync(parentPid.Value, cts);
-        }
 
         ServerRuntime runtime = new(ocrProfile, pythonDllPath: pythonDllPath, ownerTtl: ownerTtl);
         int actualPort = port;
         try
         {
             await using ApiHost host = new(runtime, actualPort, mcpAllowDangerous, () => cts.Cancel());
-            await host.StartAsync(cts.Token);
+            await host.StartAsync(cts.Token, exitWhenIdle ? TimeSpan.FromSeconds(30) : null);
             if (port == 0)
             {
                 actualPort = host.Port;
@@ -88,6 +83,8 @@ public static class ServeCommand
             Console.WriteLine($"EasyCon server 已启动: {host.BaseUrl}（MCP: {host.BaseUrl}/mcp）");
             Console.WriteLine("  GET  /                             运行状态首页");
             Console.WriteLine("  GET  /api/v1/health                健康检查");
+            Console.WriteLine("  POST /api/v1/leases                创建运行实例或续租");
+            Console.WriteLine("  DELETE /api/v1/leases/current      释放本实例；最后一个实例退出后自动关服");
             Console.WriteLine("  GET  /api/v1/snapshot              状态快照（设备/采集/脚本/选项/日志/告警）");
             Console.WriteLine("  GET  /api/v1/events                SSE 状态事件（Last-Event-ID 续传）");
             Console.WriteLine("  GET  /api/v1/devices/mcu/ports     单片机串口列表");
@@ -137,34 +134,6 @@ public static class ServeCommand
         {
             Console.CancelKeyPress -= onCancel;
             await runtime.DisposeAsync();
-        }
-    }
-
-    private static async Task WatchParentAsync(int parentPid, CancellationTokenSource cts)
-    {
-        try
-        {
-            using Process parent = Process.GetProcessById(parentPid);
-            while (!cts.IsCancellationRequested)
-            {
-                await Task.Delay(1000, cts.Token);
-                if (parent.HasExited)
-                {
-                    cts.Cancel();
-                    return;
-                }
-            }
-        }
-        catch (ArgumentException)
-        {
-            cts.Cancel();
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (InvalidOperationException)
-        {
-            cts.Cancel();
         }
     }
 

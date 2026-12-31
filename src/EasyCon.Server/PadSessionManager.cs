@@ -20,7 +20,7 @@ public sealed class PadSessionManager : IDisposable
     private const int FlashChunkBytes = 4096;
     internal static readonly TimeSpan SessionIdleTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly ServerLogService _log;
+    private readonly Func<string, ServerLogService> _logForOwner;
     private readonly Func<string, (IControllerSession? Controller, McuCommandQueue? Commands)> _mcuForOwner;
     private readonly PadOwnerBridge? _bridge;
     private readonly ConcurrentDictionary<string, PadSessionState> _sessions = new();
@@ -34,9 +34,9 @@ public sealed class PadSessionManager : IDisposable
     }
 
     internal PadSessionManager(Func<string, (IControllerSession? Controller, McuCommandQueue? Commands)> mcuForOwner,
-        ServerLogService log, PadOwnerBridge? bridge = null)
+        ServerLogService log, PadOwnerBridge? bridge = null, Func<string, ServerLogService>? logForOwner = null)
     {
-        _log = log;
+        _logForOwner = logForOwner ?? (_ => log);
         _mcuForOwner = mcuForOwner;
         _bridge = bridge;
     }
@@ -252,7 +252,7 @@ public sealed class PadSessionManager : IDisposable
         }
         catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
-        catch (Exception ex) { _log.AddLog($"手柄会话看门狗异常: {ex.Message}"); }
+        catch (Exception ex) { _logForOwner(session.OwnerId).AddLog($"手柄会话看门狗异常: {ex.Message}"); }
     }
 
     private async Task<(bool Busy, string? BusyMessage)> ProcessSocketFrameAsync(PadSessionState session, string text)
@@ -264,12 +264,12 @@ public sealed class PadSessionManager : IDisposable
         }
         catch (JsonException)
         {
-            _log.AddLog("手柄输入帧不是合法 JSON，已忽略");
+            _logForOwner(session.OwnerId).AddLog("手柄输入帧不是合法 JSON，已忽略");
             return (false, null);
         }
         if (frame == null)
         {
-            _log.AddLog("手柄输入帧为空，已忽略");
+            _logForOwner(session.OwnerId).AddLog("手柄输入帧为空，已忽略");
             return (false, null);
         }
         session.TouchActivity();
@@ -577,7 +577,7 @@ public sealed class PadSessionManager : IDisposable
         try { return _bridge.TouchLease(ownerId); }
         catch (Exception ex)
         {
-            _log.AddLog($"刷新 owner 租约失败: {ex.Message}");
+            _logForOwner(ownerId).AddLog($"刷新 owner 租约失败: {ex.Message}");
             return false;
         }
     }
@@ -587,7 +587,7 @@ public sealed class PadSessionManager : IDisposable
         try { return _bridge?.GetScriptOwnerId?.Invoke(ownerId); }
         catch (Exception ex)
         {
-            _log.AddLog($"查询脚本 owner 失败: {ex.Message}");
+            _logForOwner(ownerId).AddLog($"查询脚本 owner 失败: {ex.Message}");
             return null;
         }
     }
@@ -632,12 +632,12 @@ public sealed class PadSessionManager : IDisposable
         }
         catch (JsonException)
         {
-            _log.AddLog("手柄输入帧不是合法 JSON，已忽略");
+            _logForOwner(ownerId).AddLog("手柄输入帧不是合法 JSON，已忽略");
             return;
         }
         if (frame == null)
         {
-            _log.AddLog("手柄输入帧为空，已忽略");
+            _logForOwner(ownerId).AddLog("手柄输入帧为空，已忽略");
             return;
         }
         ApplyManualFrame(frame, ownerId);
@@ -650,7 +650,7 @@ public sealed class PadSessionManager : IDisposable
             (IControllerSession? ctrl, McuCommandQueue? queue) = _mcuForOwner(ownerId);
             if (ctrl == null || queue == null)
             {
-                _log.AddLog("当前 owner 租约未连接单片机，手柄输入帧已忽略");
+                _logForOwner(ownerId).AddLog("当前 owner 租约未连接单片机，手柄输入帧已忽略");
                 return;
             }
             queue.PostManual(() =>
@@ -662,11 +662,11 @@ public sealed class PadSessionManager : IDisposable
         }
         catch (ControllerOperationException ex) when (ex.ErrorCode != "Busy")
         {
-            _log.AddLog($"手柄输入未被接受: {ex.Message}");
+            _logForOwner(ownerId).AddLog($"手柄输入未被接受: {ex.Message}");
         }
         catch (ApiException ex)
         {
-            _log.AddLog($"手柄输入帧无效: {ex.Message}");
+            _logForOwner(ownerId).AddLog($"手柄输入帧无效: {ex.Message}");
         }
     }
 

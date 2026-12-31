@@ -21,6 +21,8 @@ public sealed class ServerLogService : ILogService, IDisposable
     private readonly List<LogLineDto> _pending = [];
     private readonly StringBuilder _partial = new();
     private readonly ILogger _fileLogger;
+    internal string? OwnerId { get; }
+    internal string? RunId { get; set; }
 
     public event Action<string?, string?>? LogAppended;
 
@@ -39,6 +41,15 @@ public sealed class ServerLogService : ILogService, IDisposable
                 outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}")
             .CreateLogger();
     }
+
+    // 只有文件输出共享；半行、历史和待推送的批次都属于本实例。
+    private ServerLogService(ILogger fileLogger, string ownerId)
+    {
+        _fileLogger = fileLogger;
+        OwnerId = ownerId;
+    }
+
+    internal ServerLogService ForOwner(string ownerId) => new(_fileLogger, ownerId);
 
     /// <summary>普通输出（PRINT / 内部日志）。</summary>
     public void Print(string message, bool newline = true) => Add(message, "info", null, newline);
@@ -119,6 +130,6 @@ public sealed class ServerLogService : ILogService, IDisposable
 
     public void Dispose()
     {
-        (_fileLogger as IDisposable)?.Dispose();
+        if (OwnerId == null) (_fileLogger as IDisposable)?.Dispose();
     }
 }

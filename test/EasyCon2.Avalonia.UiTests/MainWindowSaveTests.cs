@@ -1083,7 +1083,7 @@ public partial class MainWindowSaveTests
                         Assert.That(Grid.GetColumnSpan(outerSplitter), Is.EqualTo(3), $"{dock}: outer splitter column span");
                         Assert.That(outerSplitter.ResizeDirection, Is.EqualTo(GridResizeDirection.Rows), $"{dock}: outer splitter direction");
                         Assert.That(contentGrid.RowDefinitions[panelRow].Height.Value, Is.EqualTo(260).Within(0.5), $"{dock}: panel height");
-                        Assert.That(contentGrid.RowDefinitions[1].Height.Value, Is.EqualTo(18).Within(0.5), $"{dock}: panel splitter height");
+                        Assert.That(contentGrid.RowDefinitions[1].Height.Value, Is.EqualTo(8).Within(0.5), $"{dock}: panel splitter height");
                         Assert.That(contentGrid.ColumnDefinitions[0].Width.IsStar, Is.True, $"{dock}: content width");
                         Assert.That(panel.ColumnDefinitions[0].Width.Value, Is.EqualTo(360).Within(0.5), $"{dock}: monitor width");
                         Assert.That(panel.ColumnDefinitions[2].Width.IsStar, Is.True, $"{dock}: output width");
@@ -1114,7 +1114,7 @@ public partial class MainWindowSaveTests
                         Assert.That(Grid.GetRowSpan(outerSplitter), Is.EqualTo(1), $"{dock}: outer splitter row span");
                         Assert.That(outerSplitter.ResizeDirection, Is.EqualTo(GridResizeDirection.Columns), $"{dock}: outer splitter direction");
                         Assert.That(contentGrid.ColumnDefinitions[panelColumn].Width.Value, Is.EqualTo(360).Within(0.5), $"{dock}: panel width");
-                        Assert.That(contentGrid.ColumnDefinitions[1].Width.Value, Is.EqualTo(18).Within(0.5), $"{dock}: panel splitter width");
+                        Assert.That(contentGrid.ColumnDefinitions[1].Width.Value, Is.EqualTo(8).Within(0.5), $"{dock}: panel splitter width");
                         Assert.That(contentGrid.RowDefinitions[0].Height.IsStar, Is.True, $"{dock}: content height");
                         Assert.That(panel.RowDefinitions[0].Height.Value, Is.EqualTo(240).Within(0.5), $"{dock}: monitor height");
                         Assert.That(panel.RowDefinitions[2].Height.IsStar, Is.True, $"{dock}: output height");

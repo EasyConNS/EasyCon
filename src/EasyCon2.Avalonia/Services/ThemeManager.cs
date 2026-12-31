@@ -171,7 +171,7 @@ public sealed partial class ThemeManager : ObservableObject
         SetResource("WorkbenchClassicLayoutVisible", themeStyleName != RoundedStyleName);
         SetResource("WorkbenchTitleBarHeight", style.MenuHeight);
         SetResource("WorkbenchCardPagePadding", themeStyleName == RoundedStyleName
-            ? new Thickness(18, 8, 18, 18)
+            ? new Thickness(8)
             : new Thickness(0));
 
         var palette = GetColorScheme(SelectedColorSchemeName);

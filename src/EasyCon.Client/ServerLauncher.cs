@@ -1,17 +1,14 @@
 #nullable enable
 
-using EasyCon.Protocol;
 using System.Diagnostics;
-using System.Text;
 
 namespace EasyCon.Client;
 
 /// <summary>查找并启动同级 ezcon serve；UI 自己去连接它，不直接向它发命令。</summary>
 internal static class ServerLauncher
 {
-    public static bool TryStart(ServerConnectionOptions options, out Process? process, out string? error)
+    public static bool TryStart(ServerConnectionOptions options, out string? error)
     {
-        process = null;
         error = null;
         string? executable = FindExecutable(options.ServerExecutable);
         if (executable == null)
@@ -24,25 +21,17 @@ internal static class ServerLauncher
             ProcessStartInfo info = new()
             {
                 FileName = executable,
-                Arguments = $"serve --port {options.BaseUri.Port} --parent-pid {options.ParentProcessId}",
+                Arguments = $"serve --port {options.BaseUri.Port} --exit-when-idle",
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
                 WorkingDirectory = Path.GetDirectoryName(executable) ?? Environment.CurrentDirectory,
             };
-            Process? started = Process.Start(info);
+            using Process? started = Process.Start(info);
             if (started == null)
             {
                 error = "启动后台服务失败: 进程未创建";
                 return false;
             }
-            // 必须持续读取重定向管道，否则子进程写满缓冲区后会阻塞。
-            started.OutputDataReceived += (_, _) => { };
-            started.ErrorDataReceived += (_, _) => { };
-            started.BeginOutputReadLine();
-            started.BeginErrorReadLine();
-            process = started;
             return true;
         }
         catch (Exception ex)

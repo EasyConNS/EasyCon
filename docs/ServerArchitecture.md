@@ -10,7 +10,7 @@
 - `ezcon serve` 启动一个无头后台 server，独占 **MCU 连接、采集连接、脚本引擎会话、运行控制、告警分发、运行状态与运行日志**。
 - 前台 UI（Avalonia）不再是组合根：只负责编辑器、终端显示、连接面板、本地输入捕获与本地配置维护；运行/停止、设备连接、采集、识别、告警配置与分发全部经协议与 server 通信。
 - 运行脚本时，UI 传 **脚本项目路径**（保存的脚本文件）或 **未保存脚本文本**，server 负责编译、标签资源转换、能力装配、HostRunCoordinator 执行。
-- 前台 UI 自动拉起 server，并同步 `--parent-pid` / `POST /api/v1/shutdown` 生命周期。
+- 前台 UI 优先复用健康 server，按租约申请和释放运行实例；由 server 在最后一个实例离开后自行退出。
 - MCP 端点由 server 同端口提供（`/mcp`，端口 19391），不再由 GUI 另开 19390。
 - 同一套协议可服务 CLI、其他客户端与未来 Flow；脚本运行不依赖 UI 进程存活。
 - **依赖方向单向**：`Schema → Protocol → Client`，UI 只依赖契约/客户端/纯计算库，不依赖 Core/Capture/Device/Server，也不传递依赖 Maa / FlashCap / Tesseract / OpenCV / 串口 / Serilog 等宿主能力。
@@ -112,7 +112,7 @@
 - `args` 即 `#! args` 对话框得到的参数数组，由 UI 解析后传入。
 - 兼容档默认 `LegacyGui`；`serve --compatibility` 可改。
 - 请求体上限 4 MiB，UTF-8；`content` 与 `scriptPath` 互斥。
-- **单运行**：每个 server 同一时刻只跑一个脚本；运行中再次提交返回 `409 run-busy`（`details.currentRunId`）。
+- **每租约单运行**：每个 GUI 的运行实例同时只跑一个脚本，同一实例重复提交返回 `409 run-busy`（`details.currentRunId`）。不同租约可并行运行，分别保留状态、日志与运行记录。
 - 返回 `202 {runId, state:"running"}`；生命周期 `idle` → `running` → `idle`，带 `stopRequested` 与 `lastResult`（`HostRunCoordinator` 字段：BusinessStatus/ErrorCode/Elapsed/CleanupStatus/DiagnosticPath 等，报告仍落 `run-reports/run-*.json`，保留 128）。
 - 停止：`POST /api/v1/runs/current/stop`（按 `X-EasyCon-Owner` 头推导当前运行）幂等；取消令牌传到 ECS 和 Python 的自动连接，包括候选协议握手、中性报告确认与端口间等待；UI 以 SSE `state` 变 `idle` 视为结束。
 - 含按键动作的脚本：server 通过 `HostRunScope.RequireInput` 申请 MCU 租约，**脚本内按键由 server 的脚本引擎自己发出**（`scope.CreatePad`），不需要 UI 提供按键；UI 的键盘/手柄/VPad 是**手动输入**（pad 会话），只在没有脚本运行租约时生效（脚本运行中服务端以 `Busy` 拒绝手动输入，与旧 GUI 一致）。
@@ -145,7 +145,7 @@ owner 临时租约鉴权（`POST/GET /api/v1/leases`、`DELETE /api/v1/leases/cu
 | `GET /api/v1/leases` | 租约审计列表 | `{active:[…]}` |
 | `DELETE /api/v1/leases/current` | 释放租约 | 按 `X-EasyCon-Owner` 头推导目标租约（无路径 owner；无头 `409 owner-missing`）；**先终止该 owner 名下运行中的脚本**，再释放该 owner 的 MCU（属主持有者）/采集/pad 会话与 alerts WS（音频为全局共享资源不受影响） |
 | `GET /api/v1/snapshot` | 全量状态 | 重连/首次连接获取 |
-| `GET /api/v1/events` | SSE 事件流（需 owner） | 首事件 `snapshot`，随后 `state`/`log`/`alert`；支持 `Last-Event-ID`；事件信封含可空 `ownerId` |
+| `GET /api/v1/events` | SSE 事件流（需 owner） | 首次连接先发 `state` 快照；`state`/`log`/`run`/`alert` 按 `ownerId` 过滤，`Last-Event-ID` 回放同样过滤 |
 | `GET /api/v1/devices/mcu/ports` | 枚举串口（需 owner） | `{ports:[…]}` |
 | `POST /api/v1/devices/mcu/connect` | 连接 MCU（需 owner） | `{endpoint:"COM22"|"mock"|"auto"}`；按 owner 分片；跨 owner 占用返回 `409 device-busy` + `details.heldBy`；失败 `422` + `not-connected`（state.lastError） |
 | `POST /api/v1/devices/mcu/disconnect` | 断开 MCU（需 owner） | 释放本 owner 的 MCU 会话 → 快照 |
@@ -164,9 +164,9 @@ owner 临时租约鉴权（`POST/GET /api/v1/leases`、`DELETE /api/v1/leases/cu
 | `POST /api/v1/recognize` | 识别（上移） | `{type:"template-match"\|"ocr"\|"crop", …}`；不传 `imageBase64` 时直接取服务端最新帧，返回 `{match, matchInteger, box, route, roiPng, text, confidence, backend, frameId, sourceEpoch}`；无帧 `409 capture-not-found`；客户端经 `ConnectedServer.RecognizeAsync` 调用 |
 | `POST /api/v1/runs` | 启动脚本（需 owner） | 见 §3；`202` 或 `409 run-busy`（带 `details.currentRunId`/`details.heldBy`） |
 | `POST /api/v1/runs/current/stop` | 停止当前运行 | 按 owner 头推导；仅当当前运行归属该 owner 才停止，他 owner 调用为幂等空操作（`200`）；无头 `409 owner-missing` |
-| `GET /api/v1/runs/current` | 当前运行简要 | 与快照 `script` 相同 |
-| `GET /api/v1/runs/{runId}` | 运行记录 | `RunRecordDto`；未知 404 |
-| `GET /api/v1/runs?limit=20` | 最近运行 | `{runs:[…]}`（内存记录 + 落盘 report） |
+| `GET /api/v1/runs/current` | 当前运行简要（需 owner） | 与本实例快照 `script` 相同 |
+| `GET /api/v1/runs/{runId}` | 运行记录（需 owner） | `RunRecordDto`；未知或属于其他实例时 404 |
+| `GET /api/v1/runs?limit=20` | 最近运行（需 owner） | `{runs:[…]}`（本实例最多保留 64 条内存记录） |
 | `GET /api/v1/options` | 服务端运行选项 | `{ocrProfile}`（来自 server 持久化/Snapshot） |
 | `PATCH /api/v1/options` | 修改服务端运行选项 | `{ocrProfile?}`；未知字段 400；服务端持久化 |
 | `GET /api/v1/alerts/config` | 读取告警配置 | `AlertConfigDto`（`schema_version`/`timeout`/`alerts:[AlertChannelDto]`）；敏感字段不回传明文 |
@@ -180,7 +180,7 @@ owner 临时租约鉴权（`POST/GET /api/v1/leases`、`DELETE /api/v1/leases/cu
 | `POST /api/v1/pad/current` | 建立输入会话（需 owner） | 见 §4.5；每租约单例 get-or-create，绑定调用者 owner；`{sessionId, wsUrl}`，`wsUrl` 恒为 `/api/v1/pad/current/ws` |
 | `DELETE /api/v1/pad/current` | 关闭输入会话（需 owner） | 按 owner 头推导；幂等；触发释放 |
 | `GET /api/v1/pad/current/ws` | 输入/命令 WebSocket（需 owner） | 按 owner 头解析该 owner 的 pad 会话（无会话 `404 session-not-found`）；帧见 §4.5 |
-| `POST /api/v1/shutdown` | 关闭 server | UI 关闭自启 server 时调用；`{ok:true}` 后进程退出 |
+| `POST /api/v1/shutdown` | 管理端关闭 server | 有实例时拒绝（`409 device-busy`）；UI 退出不调用 |
 | `POST /mcp` | MCP Streamable HTTP | 与 `McpServerHost` 相同逻辑，默认 fail-closed 跳过需确认工具；`serve --mcp-allow-dangerous` 放开 |
 
 ### 4.2 快照（`ServerSnapshot`）
@@ -221,19 +221,19 @@ owner 临时租约鉴权（`POST/GET /api/v1/leases`、`DELETE /api/v1/leases/cu
 ```text
 event: state
 id: 42
-data: {……ServerSnapshot……}
+data: { "kind": "state", "ownerId": "…", "snapshot": {……ServerSnapshot……} }
 
 event: log
 id: 43
-data: { "runId": "…", "lines": [ { "level": "info", "text": "脚本运行完成", "color": null } ] }
+data: { "kind": "log", "ownerId": "…", "runId": "…", "lines": [ { "level": "info", "text": "脚本运行完成", "color": null } ] }
 
 event: alert
 id: 44
-data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "message": "…", "ok": true, "detail": null, "occurredAt": "2026-…" }
+data: { "kind": "alert", "ownerId": "…", "channel": "qq", "name": "qq bot", "provider": "qq", "message": "…", "ok": true, "detail": null, "occurredAt": "2026-…" }
 ```
 
 - 所有事件共用一个单调 `seq`（SSE `id`）；server 保留最近 2000 条事件；重连带 `Last-Event-ID` 时在缓冲内补发；缺口超出缓冲则只发新 `snapshot`（客户端也会拉 `GET /snapshot` 校准）。
-- 日志按 50ms 合批下发，`log` 事件带 `runId`；`alert` 事件是**告警分发结果**通知：server 内 `ServerAlertService` 读取 `alert.json`、分发 QQ/Webhook 并推送逐通道结果（含失败原因摘要），UI 仅展示不重发；旧客户端可忽略新增字段。
+- 每个实例独立拼接半行、保留历史、按 50ms 合批下发日志。`run`、`log` 和异步 `alert` 回执只投递给所属实例；没有 owner 的系统输出不广播给 GUI。
 - 心跳：每 15s 发 SSE 注释；客户端 45s 无数据判定断线，指数退避重连，重连后先拉快照。
 - 运行/日志在内存环形缓冲（供快照/MCP），同时由 server 写入用户配置目录 `LocalApplicationData/easycon/logs/easycon-server-*.log`（不写 APP 安装目录）；UI 仅经 SSE 展示，不重复落盘；UI 自身诊断单独由 UI 处理，不接管 server 运行日志。
 
@@ -317,7 +317,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - `CaptureSession` 把归一化结果写入快照 `capture.normalization`；`/capture/stream` 输出的 `RawCaptureFrame` 已按服务端归一化 BGR8 排列。
 - `ezcon run` 保持独立本地运行（不要求 server）；`ezcon --mcp` stdio 不受影响。
 - `McpServerHost` 新增同端口 HTTP 处理入口（stateless `StreamableHttpServerTransport`），由 `ApiHost` 在 `/mcp` 调用；server 侧 MCP 工具：`run_script`、`stop_script`、`get_device_status`、`get_logs`、`get_frame`、`atomicruntime` 等（通过 server 端口实现）。GUI 不再监听 19390。
-- 自动拉起：UI 查找同级 `ezcon`（或 PATH），以 `serve --port N --parent-pid <UI pid>` 启动；UI 退出时 `shutdown` 并等待；`--parent-pid` 监测父进程消失后自动退出，避免孤儿进程。已存在健康 server 时直接附着（不拥有）。
+- 自动拉起：先探测健康服务；若不可用，UI 查找同级 `ezcon`（或 PATH），以 `serve --port N --exit-when-idle` 启动。此参数让服务在 30 秒内未取得首份租约时退出，不再监视某个 GUI 的 PID。无论谁启动，GUI 都通过 `POST /leases` 申请自己的实例。
 
 ## 6. 前台 UI 改造
 
@@ -331,7 +331,7 @@ data: { "kind": "alert", "channel": "qq", "name": "qq bot", "provider": "qq", "m
 - **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
 - **日志**：server 独占运行日志落盘；UI 仅消费 SSE `log` 并展示（保留本地终端滚动缓冲），移除 UI 直接 Serilog 落盘；UI 自身诊断单独处理。
 - 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX 导出；「编辑器诊断 ≠ 运行授权」。
-- 退出行为：UI 关闭时 `ConnectedServer.ShutdownAsync` 释放其持有的 owner 租约（best-effort `DELETE /leases/current`）并停掉自启 server 后等待退出；服务端在释放该租约时同步终止该租约名下运行中的脚本并回收其设备（外部 server 进程本身不受影响，未关闭的租约由服务端闲置 TTL 兜底回收）。
+- 退出行为：`ConnectedServer.ShutdownAsync` 停止续签和事件流，只发送 `DELETE /leases/current`。服务端回收对应脚本和设备，失联实例由 TTL 兜底。最后一个实例清理完成后等待 500ms，复查无新租约且无系统脚本在运行，再停止签发并退出；仍有实例时继续服务。
 - 状态栏显示 server 状态（已连接/连接中/重连中/不可用/版本不兼容/地址），由 `ServerStatusViewModel` 驱动；无法连接时提示运行 `ezcon serve`。
 
 **功能迁移表**

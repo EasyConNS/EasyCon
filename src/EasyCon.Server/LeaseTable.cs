@@ -17,12 +17,16 @@ public sealed class LeaseTable : IDisposable
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Timer _timer;
     private int _disposed;
+    private bool _closing;
+    private int _releasing;
 
     public TimeSpan Ttl { get; }
 
     /// <summary>可选回调：按 owner 返回当前占用的设备名与手柄会话 ID（用于填充 <see cref="LeaseDto"/>）。</summary>
     public Func<string, (IReadOnlyList<string>? HeldDevices, IReadOnlyList<string>? HeldPadSessions)>? DescribeHoldings { get; set; }
 
+    internal event Action<string>? Created;
+    internal event Action? BecameIdle;
     public event Action<string>? Released;
 
     public LeaseTable(TimeSpan? ttl = null)
@@ -47,10 +51,17 @@ public sealed class LeaseTable : IDisposable
         Entry? result = null;
         lock (_gate)
         {
+            if (_closing)
+            {
+                lease = default!;
+                errorCode = ApiErrorCodes.NotConnected;
+                return false;
+            }
             if (string.IsNullOrWhiteSpace(reuse))
             {
                 string id = "easycon-owner-" + Guid.NewGuid().ToString("N");
                 Entry created = new() { OwnerId = id, CreatedAt = now, LastSeenAt = now, Ttl = Ttl };
+                Created?.Invoke(id);
                 _entries[id] = created;
                 result = created;
             }
@@ -82,6 +93,7 @@ public sealed class LeaseTable : IDisposable
             if (entry.ExpiresAt <= now)
             {
                 _entries.Remove(ownerId);
+                _releasing++;
                 expiredRemoved = true;
             }
             else
@@ -132,9 +144,23 @@ public sealed class LeaseTable : IDisposable
         if (string.IsNullOrWhiteSpace(ownerId)) return false;
         bool removed;
         lock (_gate)
+        {
             removed = _entries.Remove(ownerId);
+            if (removed) _releasing++;
+        }
         if (removed) RaiseReleased(ownerId);
         return removed;
+    }
+
+    // 判空与禁止新签发必须和 TryAcquire 互斥，避免已向新窗口发出租约又关服。
+    internal bool TryBeginShutdown()
+    {
+        lock (_gate)
+        {
+            if (_closing || _entries.Count != 0 || _releasing != 0) return false;
+            _closing = true;
+            return true;
+        }
     }
 
     public int SweepExpired(DateTimeOffset? now = null)
@@ -150,6 +176,7 @@ public sealed class LeaseTable : IDisposable
             }
             foreach (string key in expired)
                 _entries.Remove(key);
+            _releasing += expired.Count;
         }
         foreach (string key in expired)
             RaiseReleased(key);
@@ -182,11 +209,18 @@ public sealed class LeaseTable : IDisposable
 
     private void RaiseReleased(string ownerId)
     {
-        Action<string>? handler = Released;
-        if (handler == null) return;
-        foreach (Delegate d in handler.GetInvocationList())
+        try
         {
-            try { ((Action<string>)d)(ownerId); } catch { }
+            foreach (Delegate d in Released?.GetInvocationList() ?? [])
+            {
+                try { ((Action<string>)d)(ownerId); } catch { }
+            }
+        }
+        finally
+        {
+            bool idle;
+            lock (_gate) idle = --_releasing == 0 && _entries.Count == 0;
+            if (idle) BecameIdle?.Invoke();
         }
     }
 

@@ -15,6 +15,9 @@ namespace EasyCon.Server;
 public sealed class ServerAlertService : IAlertService, IDisposable
 {
     private readonly ServerLogService _log;
+    // ChannelDispatched 是共享 dispatcher 的异步回调，不能在回执到达时再猜测当前窗口。
+    private readonly AsyncLocal<ServerLogService?> _dispatchLog = new();
+    internal string? CurrentOwnerId => _dispatchLog.Value?.OwnerId;
     private readonly string _configPath;
     private readonly HttpClient? _http;
     private readonly Func<QQNotificationSettings, QQNotificationService>? _qqFactory;
@@ -56,7 +59,7 @@ public sealed class ServerAlertService : IAlertService, IDisposable
         }
     }
 
-    public AlertConfigDto SaveConfig(AlertConfigDto dto)
+    public AlertConfigDto SaveConfig(AlertConfigDto dto, ServerLogService? log = null)
     {
         lock (_gate)
         {
@@ -103,13 +106,15 @@ public sealed class ServerAlertService : IAlertService, IDisposable
             _config = saved;
             previous.ChannelDispatched -= OnChannelDispatched;
             previous.Dispose();
-            _log.AddLog("推送配置已更新");
+            (log ?? _log).AddLog("推送配置已更新");
             return ToDto(saved);
         }
     }
 
-    public async Task<AlertTestResultDto> TestAsync(AlertTestRequest? request, CancellationToken ct = default)
+    public async Task<AlertTestResultDto> TestAsync(AlertTestRequest? request, CancellationToken ct = default, ServerLogService? log = null)
     {
+        log ??= _log;
+        _dispatchLog.Value = log;
         request ??= new AlertTestRequest();
         string title = string.IsNullOrWhiteSpace(request.Title) ? "伊机控消息" : request.Title.Trim();
         string message = string.IsNullOrWhiteSpace(request.Message) ? "测试通知：请确认已收到这条消息。" : request.Message;
@@ -169,9 +174,9 @@ public sealed class ServerAlertService : IAlertService, IDisposable
         foreach (AlertDispatchResult result in results)
         {
             string text = FormatResult(result);
-            _log.AddLog($"[告警测试] {text}", result.Ok ? null : "Red");
+            log.AddLog($"[告警测试] {text}", result.Ok ? null : "Red");
             Publish(new AlertEventDto("alert", result.Message, result.ChannelId, result.Name, result.Provider,
-                result.Ok, result.Detail, DateTimeOffset.UtcNow));
+                result.Ok, result.Detail, DateTimeOffset.UtcNow, log.OwnerId));
         }
         IReadOnlyList<AlertChannelResultDto> channelResults =
             [.. results.Select(r => new AlertChannelResultDto(r.ChannelId, r.Name, r.Provider, r.Ok, r.Message, r.Detail))];
@@ -334,6 +339,21 @@ public sealed class ServerAlertService : IAlertService, IDisposable
 
     public void Dispatch(string content, string title = "伊机控消息", byte[]? image = null)
     {
+        _log.Alert(content);
+        DispatchAsyncInBackground(_log, content, title, image);
+    }
+
+    // ConsoleIoAdapter 已经通过实例的 IO 写过 ALERT，此处只负责分发。
+    internal IAlertService ForOwner(ServerLogService log) => new InstanceAlerts(this, log);
+
+    private sealed class InstanceAlerts(ServerAlertService alerts, ServerLogService log) : IAlertService
+    {
+        public void Dispatch(string content, string title = "伊机控消息", byte[]? image = null) =>
+            alerts.DispatchAsyncInBackground(log, content, title, image);
+    }
+
+    private void DispatchAsyncInBackground(ServerLogService log, string content, string title, byte[]? image)
+    {
         AlertDispatcher dispatcher;
         CancellationToken token;
         lock (_gate)
@@ -342,9 +362,9 @@ public sealed class ServerAlertService : IAlertService, IDisposable
             dispatcher = _dispatcher;
             token = _shutdown.Token;
         }
-        _log.Alert(content);
         Task task = Task.Run(async () =>
         {
+            _dispatchLog.Value = log;
             try
             {
                 await dispatcher.DispatchAsync(content, title, token, image).ConfigureAwait(false);
@@ -355,7 +375,7 @@ public sealed class ServerAlertService : IAlertService, IDisposable
             catch (Exception ex)
             {
                 if (!_disposed)
-                    _log.AddLog($"[告警] 推送失败: {ex.Message}", "Red");
+                    log.AddLog($"[告警] 推送失败: {ex.Message}", "Red");
             }
         }, CancellationToken.None);
         Track(task);
@@ -386,9 +406,10 @@ public sealed class ServerAlertService : IAlertService, IDisposable
     {
         if (_disposed) return;
         string text = FormatResult(result);
-        _log.AddLog($"[告警] {text}", result.Ok ? null : "Red");
+        ServerLogService log = _dispatchLog.Value ?? _log;
+        log.AddLog($"[告警] {text}", result.Ok ? null : "Red");
         Publish(new AlertEventDto("alert", result.Message, result.ChannelId, result.Name, result.Provider,
-            result.Ok, result.Detail, DateTimeOffset.UtcNow));
+            result.Ok, result.Detail, DateTimeOffset.UtcNow, log.OwnerId));
     }
 
     private void Publish(AlertEventDto alert)
