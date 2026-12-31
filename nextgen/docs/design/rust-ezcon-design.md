@@ -342,6 +342,13 @@ Rust 用 clap4（现 4 个诊断 bin 已用）。统一为单 bin `ezcon`（新 
 
 ### 3.2 `serve`（重点）
 
+> **2026-12-31 同步**：以下 .NET 规格是旧版基线；`easycon serve` 已新增 owner 租约设计。
+> Rust 侧已落地可复用的 `LeaseTable<RuntimeHooks>`、按 owner 隔离的资源域与完整 `/api/v1`
+> 路由面（health/leases/snapshot/events/options/MCU/capture/recognize/eval/runs/pad/alerts/audio/shutdown），
+> 完整契约见 [serve-owner-lease-design.md](serve-owner-lease-design.md)。其中 OCR/template-match
+> 识别与 `eval` 仍为明确的占位响应，资源释放也尚未等待运行清理完成；当前与 .NET `serve` 的
+> 逐接口差异及无感替换补齐顺序见 [serve-parity-gap.md](serve-parity-gap.md)。旧 `/api/*` 路由仍按本节保留。
+
 **.NET 规格**（`ServeCommand.cs:14-74`）：唯一选项 `--port`（int 默认 **19391**，无短名/无绑定地址选项）。
 横幅照常。`new FlowServiceState()`（独立模式自建宿主，**启动不连设备**，OCR 默认 "none"）→
 `FlowServiceHttp(state, port)`，`HttpListener` 前缀 `http://127.0.0.1:{port}/`（仅 loopback 无鉴权）。
@@ -367,6 +374,63 @@ Rust 用 clap4（现 4 个诊断 bin 已用）。统一为单 bin `ezcon`（新 
   `["none","tesseract","ppocr"]`（D3）。
 - **A2 偏离**：`/api/nodes`（画布节点目录）**弃用**；`/api/flow/run` 接受 **IR**（非 flow.json）；
   `/api/node/run` 映射 IR 原语试跑。`/api/health`/`/api/options`/`/api/device/*` 仍对齐 .NET。
+
+**Owner 租约同步（2026-12-31 已落地）**
+
+- **定位**：租约不是业务数据，而是“某个 owner 此刻被允许使用这台服务”的短期凭证；服务端由
+  `X-EasyCon-Owner` 推导请求者身份，不接受客户端用 query/body 冒充 owner。只参考 .NET
+  `LeaseTable`/`ApiAuthGate`/`OwnerLeaseArchitecture.md` 的架构与数据对象，实现按 Rust 习惯
+  重写（见新文档 §2–§4）。
+- **Rust 核心类型**（`nextgen/web-host/src/lease.rs`）：`OwnerId(Arc<str>)`、
+  `LeasePolicy{ttl,sweep_interval}`、`LeaseHooks` trait（`created`/`released`/`holdings`/
+  `idle`，默认空实现）、`NoHooks`（无监听器/测试用空钩子）、`LeaseTable<H>`（内部 `Mutex<State>` +
+  `BTreeMap<OwnerId,Entry>` + `closing`/`releasing` 计数）、DTO `LeaseView`/`LeaseList`/
+  `LeaseAcquireRequest`/`Holdings`、错误枚举 `AcquireError::{Closing,Expired}`。
+  `LeaseTable` 不依赖 tokio/线程：钩子在锁外调用并 `catch_unwind`；宿主负责周期
+  `sweep_expired`，测试可注入时钟。
+- **默认策略**：TTL **30 分钟**（无活动过期），清扫间隔 **30 秒**，内存态不落盘；新租约 id
+  `easycon-owner-<32hex>`；`--owner-ttl` 支持正分钟数或 `hh:mm:ss`/`d.hh:mm:ss`（可带小数秒）。
+- **HTTP 契约**（入口 `nextgen/web-host/src/v1.rs::router`，handler 在 `v1_api.rs`；JSON camelCase，统一错误信封
+  `{"error":{"code","message"}}`）：
+
+  | 方法 | 路径 | 鉴权/owner | 成功 |
+  |---|---|---|---|
+  | GET | `/api/v1/health` | Bearer | `ok/service/serviceVersion/apiVersion:1/serverId/startedAt/supportsOwner:true` |
+  | GET | `/api/v1/leases` | Bearer | `{"active":LeaseView[]}`（按 createdAt 升序） |
+  | POST | `/api/v1/leases` | Bearer；body `{}` 或 `{"reuse":"<id>"}` | 200 `LeaseView`；reuse 失效 409 `owner-expired`；closing 503 `not-connected`；空 body 等价 `{}` |
+  | DELETE | `/api/v1/leases/current` | Bearer + `X-EasyCon-Owner` | 200 `{"ok":true}`；缺头 409 `owner-missing`；未知/过期 409 `owner-expired` |
+
+  `/api/v1/*` 走 Bearer 中间件（本地默认 token `easycon-token-test`，与 .NET
+  `ApiAuth.DefaultToken` 一致；401 `unauthorized` + `WWW-Authenticate: Bearer`）。
+  `LeaseView = {ownerId,createdAt,lastSeenAt,ttlMs(剩余非负毫秒),heldDevices?,heldPadSessions?}`；
+  `RuntimeHooks` 已按 owner 填充 `held*`。其余 owner 路由契约：
+
+  | 接口组 | 路径 | 说明 |
+  |---|---|---|
+  | 快照/事件 | `GET snapshot`、`GET events` | 快照按 owner 投影；events 为 SSE，支持 `Last-Event-ID`/query 续传 |
+  | 选项/设备/采集 | `options`、`devices/mcu/{ports,connect,disconnect,command,debug}`、`capture/{sources,connect,disconnect,stream}` | 采集 raw WS；采集/Run 清理当前不等待完成 |
+  | 运行/求值/识别 | `POST runs`、`runs/current[/stop]`、`runs/{id}`、`POST recognize`、`POST eval` | Runs 接入 `easycon-ecs-run`；eval 与音频识别为占位；`recognize` 仅 crop 可用 |
+  | 告警/音频 | `alerts/config|test|stream`、`alerts/qq/{verify,bind}`、`audio/{devices,connect,disconnect,stream,recognize,labels}` | alerts stream 为事件流；audio PCM16LE 64 字节头 |
+  | 控制器/停机 | `pad/current`(POST/DELETE)、`pad/current/ws`、`POST shutdown` | pad 同 owner `run-busy`、跨 owner `device-busy`；shutdown 走租约关闭门 |
+
+  OLD `/api/*` 仍只走 `local_only` 同源防护，不要求 Bearer，也不冒充 `/api/v1`。
+- **生命周期**：POST 无 reuse → 新建租约；POST reuse 或 HTTP/WS 活动 → `touch` 续期；
+  release/过期 → 仅首次触发 `released`；最后一个租约回收完成 → `idle` 一次。
+  `try_begin_shutdown()` 与 `acquire` 共享同一把状态锁，保证“无租约判定”与并发 acquire
+  不同时成功。调用 `created`/`released`/`holdings`/`idle` 时账本锁已释放，
+  `releasing` 计数防止回调期间误判空闲。
+- **已装配**：`FlowState` 持有 `LeaseTable<RuntimeHooks>` + `Arc<V1Runtime>`，提供
+  `FlowState::with_lease_policy(hardware, app_dir, policy)` 与 `leases()`；`RuntimeHooks`
+  通过 `Weak<V1Runtime>` 在锁外触发 owner 清理。`serve_flow` 启动周期 `sweep_expired`，
+  退出时释放 owner 后关闭硬件；CLI `ServeArgs.owner_ttl` → `--owner-ttl`。
+- **生命周期现状与剩余项**：release/过期会取消当前运行、断开 MCU/采集、清理 pad/告警流与
+  owner 事件订阅；但 `release_owner` 不等待运行清理完成，`--exit-when-idle` 尚未接线，
+  `idle` 目前只唤醒而不终止服务；`GET /` 状态页、请求体 4MB 限制与统一 404 fallback 仍待补齐。
+  具体对照与 P0/P1 顺序见新文档 §6–§7 与 parity-gap 文档 §2、§4、§6–§7。
+- **验证**：`cargo test -p easycon-web --lib v1::tests`（8 passed，含租约/owner/ROI/WS 前置条件）；
+  `cargo test -p easycon-web --offline --lib lease::`（9 passed）；web-host 全量 lib 中
+  `flow::tests::video_connect_bad_index_is_400` 与 `flow::tests::video_info_starts_disconnected`
+  会阻塞在 `easycon_sense::video::devices()`（>5 分钟），本次按定向用例验证，未以全量绿宣称。
 
 ### 3.3 `--mcp`（暂缓，E 决议）
 

@@ -18,6 +18,10 @@ mod files;
 pub mod flow;
 pub mod hardware;
 mod ir_flow;
+pub mod lease;
+pub mod v1;
+mod v1_api;
+mod v1_runtime;
 mod webrtc;
 
 #[derive(Clone)]
@@ -68,13 +72,42 @@ pub async fn serve_flow(
     let authority = listener.local_addr()?.to_string();
     on_started(&authority);
     let app = flow::serve_router(state.clone(), authority.clone());
+    let runtime = state.v1().clone();
     let stopping = state.hardware().stop.clone();
-    axum::serve(listener, app)
+    let sweep_stop = stopping.clone();
+    let task_stop = sweep_stop.clone();
+    let leases = state.leases().clone();
+    let sweep_interval = leases.policy().sweep_interval;
+    let sweep = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(sweep_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    leases.sweep_expired();
+                }
+                _ = task_stop.cancelled() => break,
+            }
+        }
+    });
+    let runtime_stop = runtime.clone();
+    let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = runtime_stop.wait_shutdown() => {},
+            }
             stopping.cancel();
         })
-        .await?;
+        .await;
+    sweep_stop.cancel();
+    let _ = sweep.await;
+    runtime.release_all();
+    for lease in state.leases().active() {
+        state.leases().release(&lease.owner_id);
+    }
+    serve_result?;
     state.hardware().shutdown().await;
     Ok(authority)
 }

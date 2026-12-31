@@ -21,13 +21,17 @@
 | **M0 架构地基** | ✅ | CLI 骨架（clap4 bin `ezcon`，横幅/版本/退出码/dispatch，`cli/src/framework.rs`）+ 工作台装配 | framework 8 |
 | **M1 run** | ✅ | ecs-run 注入缝（`HostEffects`+`run_with_host`）+ `Requirements` 静态分析 + `LabelCatalog` + live/mock `PadEffects` 桥 | run 7 |
 | **M2 compile/labels/port/video/format** | ✅ | compile（ECL2）+ labels 原生 convert + port 有效串口过滤 + video 枚举 + format 格式化 | compile 6 / port / video 2 / format ecs 21+cli 9 / labels 6 |
-| **M3 serve** | ✅ | 14 端点对齐 + IR 任务流（纯 IR + post-hoc 事件）+ MJPEG/frame 预览 | web-host 33 |
+| **M3 serve** | ✅（v1 部分占位） | 14 端点对齐 + IR 任务流（纯 IR + post-hoc 事件）+ MJPEG/frame 预览 + owner 租约层与 `/api/v1` 全路由面（`LeaseTable<RuntimeHooks>`、owner 资源域；租约核心 9 + v1 8 测试） | v1 定向 8 / lease 9；全量 lib 有视频枚举慢用例 |
 | **M4 WebRTC 预览** | ✅ | str0m 0.26 + openh264 0.9，WHIP 式 offer/answer + 浏览器播放器 | web-host 35（+2 握手） |
 | **M5 mcp** | ⏸ 暂缓 | 用户决议 E：整个 MCP 本次不做 | — |
 | **M6 init/lsp** | init ✅ / lsp **暂缓** | init 脚手架（dev `1d742f2` 移植）✅；lsp 用户决定不做（m02976），子代理产物已回滚 | init 5 |
 | **M7 flow（agent/skills 暂缓）** | **本次不做** | flow CLI 用户决定不做（m02970）；agent/skills 按 E 延后 | — |
 
-**全 workspace `cargo build` + `cargo test` 绿**。cli 测试合计 ~54（13+11+6+9+6+7+2），web-host 35。
+**2026-12-31 状态**：`easycon-web` v1 定向测试 8 passed、lease 9 passed；`v1` 路由面已接通，
+但 `eval`（占位 200）、`recognize`（仅 crop）、音频识别（422 capability-missing）、
+release 等待清理、`--exit-when-idle` 等仍未完成，详见 `serve-parity-gap.md`。全量 web-host lib
+测试在本机会阻塞在 `easycon_sense::video::devices()`（`flow::tests::video_connect_bad_index_is_400`、
+`flow::tests::video_info_starts_disconnected`），不要把它们当成接口回归。
 
 ## 3. 关键决策（用户已批准，附对照）
 
@@ -47,7 +51,7 @@
 - **IR 引擎**（`nextgen/src/ir/`，crate `easycon-sense`）：`Document{ir_version,entry,definitions}` 组合子树（Seq/Choose/Par/Retry/Timeout/LoopUntil/Fallback/Catch/SubflowCall/Pipe/Bind/Eval/Primitive）。`execute_controlled(bindings,params,&RunControl)` → `Execution{outcome,trace,cleanup}`。**单线程 !Send**，每 run 需专用 current-thread tokio runtime（`project.rs:245` 模式）。
 - **18 IR 原语**（`primitives/catalog.rs`）：capture/read_audio/region_statistics/image_difference/match_template/ocr/audio_rms/pad_press/pad_release/pad_set_hat/pad_set_stick/pad_center_stick/pad_apply_report/pad_reset/type_text/sleep/clock_now/log。
 - **ecs-run 注入缝**：`HostEffects` trait + `Host::with_effects` + `exec_project`，让 CLI 注入 live/mock pad + capture，不改解释器内核。`Requirements` 静态分析（needs_capture/needs_pad）决定装配哪些资源。
-- **web-host**（`nextgen/web-host/`）：`FlowState`（IR run 注册表 + post-hoc trace 转换）。14 端点：health/snapshot/events/devices/capture/options/shutdown（逐字对齐 .NET）+ nodes/flow.run/flow.stop/flow.status/node.run（纯 IR）+ preview/frame/webrtc.offer/webrtc.player。
+- **web-host**（`nextgen/web-host/`）：`FlowState`（IR run 注册表 + post-hoc trace 转换 + `LeaseTable<RuntimeHooks>`/`Arc<V1Runtime>`）。旧 `/api/*` 保持 legacy；新增 `/api/v1` 全路由面（health/leases/snapshot/events/options/MCU/capture/recognize/eval/runs/pad/alerts/audio/shutdown，Bearer + owner 隔离）。
 - **采集栈**：`ccap`（设备 id 名字作用域、非稳定硬件 id → 恒 `temporary=true`）。`hardware.rs` `preview_rgb`/`PreviewFrame`/`encode_jpeg`（MJPEG + WebRTC 同源 RGB）。
 
 ## 5. 关键文件地图
@@ -61,10 +65,12 @@
 | `nextgen/ecs/src/format.rs` | `format_source(source,tokens)` whitespace+大写 |
 | `nextgen/src/ir/{engine.rs,value.rs,cancellation.rs,expr.rs}` | IR 引擎（crate easycon-sense，**源码在 nextgen/src/ 非 crates/**） |
 | `nextgen/src/{project.rs,run.rs,primitives/catalog.rs,vision/worker.rs}` | run 装配 / RunBindings / 原语目录 / native worker |
-| `nextgen/web-host/src/{lib.rs,flow.rs,ir_flow.rs,webrtc.rs,hardware.rs}` | serve 路由 / IR flow / WebRTC / 预览 |
+| `nextgen/web-host/src/{lib.rs,flow.rs,lease.rs,v1.rs,v1_api.rs,v1_runtime.rs,v1_runtime_services.rs,ir_flow.rs,webrtc.rs,hardware.rs}` | serve 路由 / owner 租约表与完整 `/api/v1`（handler、owner 运行时/服务域）/ IR flow / WebRTC / 预览 |
 | `nextgen/device/src/transport.rs` | `PortInfo.valid` + `platform_port_valid` |
 | `nextgen/lsp/`（已删除，lsp 暂缓） | 原 `easycon-lsp` crate 产物已回滚；规格见设计 §3.7 |
 | `nextgen/docs/design/rust-ezcon-design.md` | 设计主文档（§6.1 进度） |
+| `nextgen/docs/design/serve-owner-lease-design.md` | `serve` owner 租约：Rust 租约核心、HTTP 契约、装配与后续 owner 资源域迁移 |
+| `nextgen/docs/design/serve-parity-gap.md` | 当前 Rust `ezcon`/`serve` 与 .NET `ezcon serve` 的接口差异、CLI 差异与无感替换补齐路线 |
 
 ## 6. 交接：剩余工作（均按用户指示暂缓）
 
@@ -85,7 +91,8 @@ flow 子命令（IR Document，watchdog/退出码）本次不做。设计 §3.6 
 - M5 mcp（整个 MCP 本次不做）。
 - agent/skills（§9 延后）。
 
-> **当前收尾状态**：M0–M4 + M6 init 完成，全 workspace `cargo build`/`cargo test` 绿、无 warning。
+> **当前收尾状态**：M0–M4 + M6 init 完成；`easycon-web` v1/lease 定向测试绿。`serve` 的 `/api/v1`
+> 仍有占位能力与生命周期缺口（见 `serve-parity-gap.md`），全量 web-host lib 有本机视频枚举卡顿，不能宣称全绿。
 > 待实现命令：`lsp`（M6）、`flow`（M7）、`agent`（E 延后）——均印「尚未实现」exit1。
 
 ## 7. 验证命令
@@ -94,7 +101,10 @@ flow 子命令（IR Document，watchdog/退出码）本次不做。设计 §3.6 
 cd nextgen
 cargo build                          # 全 workspace
 cargo test -p easycon-cli            # cli ~54 测试
-cargo test -p easycon-web-host       # web-host 35 测试
+cargo test -p easycon-web --lib v1::tests        # /api/v1 + owner 定向 8 测试
+cargo test -p easycon-web --lib lease::tests     # 租约核心 9 测试
+cargo test -p easycon-web --lib flow::tests::video_connect_bad_index_is_400  # 本机可能阻塞（视频枚举）
+cargo test -p easycon-web --lib flow::tests::video_info_starts_disconnected    # 同上
 cargo test -p easycon-ecs            # format 21 测试
 cargo test                           # 全 workspace 绿
 # init 烟测
@@ -108,6 +118,7 @@ cargo run -p easycon-cli -- serve --port 19391
 ## 8. 注意事项 / 已知偏差
 
 - **A2 纯 IR 必然偏差**：serve 的 nodes/flow/node.run 节点词汇=IR 原语（非 .NET 13 节点），图格式=IR Document（非 flow.json），事件 post-hoc（非实时），无慢感知复用。设备/options/health 端点仍逐字对齐。
+- **`/api/v1` 占位与缺口**：`eval` 返回 200 `{ok:false,text:"Rust 服务端尚未实现 ECS 片段求值"}`；`recognize` 仅 crop 可用；音频模板识别 422 `capability-missing`；释放 owner 不等待 run 清理，`--exit-when-idle`/`GET /`/4MB 限制/统一 404 fallback 未接线；见 `serve-parity-gap.md`。
 - **compile ECL2 偏差**：`--no-strip` 接受但无操作（ECL2 无调试段）；成功消息省略 stripDebug 段；JSON 键序 serde 字典序（.NET 插入序，语义无关）。
 - **video 身份偏差**：ccap id 名字作用域 → 恒 `temporary=true`，非 .NET 稳定硬件 id 方案。
 - **Value 无 serde**：IR `Value` JSON lowering 手写（Frame/Image→base64 PNG，Record→object，Option→null|value）。

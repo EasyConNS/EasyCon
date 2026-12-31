@@ -1,4 +1,5 @@
-//! .NET-shaped `serve` HTTP surface (design §3.2, research-serve-http-spec.md §1).
+//! .NET-shaped `serve` HTTP surface (design §3.2, research-serve-http-spec.md §1,
+//! serve-owner-lease-design.md).
 //!
 //! Fourteen `/api/*` endpoints aligned to `FlowServiceHttp.cs` (camelCase JSON,
 //! 404 empty on unknown route, 500 `{error}` on unhandled exception). Decision A2:
@@ -29,9 +30,12 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::RwLock;
 
 use crate::hardware::{Hardware, Kind, Phase};
+use crate::lease::{LeasePolicy, LeaseTable};
+use crate::v1_runtime::{RuntimeHooks, V1Runtime};
 
 /// OCR backends offered by the Rust serve (decision D3 drops `maa`).
 pub const OCR_BACKENDS: [&str; 3] = ["none", "tesseract", "ppocr"];
@@ -79,6 +83,14 @@ pub(crate) struct FlowInner {
         tokio::sync::Mutex<std::collections::HashMap<String, crate::ir_flow::RunEntry>>,
     /// Monotonic HTTP run-id counter (`run-001`, `run-002`, …).
     pub(crate) seq: std::sync::atomic::AtomicU64,
+    /// In-memory owner leases (`/api/v1/leases`).
+    pub(crate) leases: LeaseTable<RuntimeHooks>,
+    /// Full `/api/v1` owner-scoped server state.
+    pub(crate) v1: Arc<V1Runtime>,
+    /// Process identity advertised by `/api/v1/health`.
+    pub(crate) server_id: String,
+    /// Process start timestamp in RFC 3339 form.
+    pub(crate) started_at: String,
 }
 
 /// Serve-specific state shared by all `/api/*` handlers.
@@ -89,6 +101,20 @@ pub struct FlowState {
 
 impl FlowState {
     pub fn new(hardware: Arc<Hardware>, app_dir: PathBuf) -> Self {
+        Self::with_lease_policy(hardware, app_dir, LeasePolicy::default())
+    }
+
+    /// Build serve state with a custom owner-lease policy (`serve --owner-ttl`).
+    pub fn with_lease_policy(
+        hardware: Arc<Hardware>,
+        app_dir: PathBuf,
+        policy: LeasePolicy,
+    ) -> Self {
+        let runtime = Arc::new(V1Runtime::new(app_dir.clone()));
+        let leases = LeaseTable::with_policy(policy, RuntimeHooks::new(&runtime));
+        runtime.attach_leases(leases.clone());
+        let server_id = runtime.server_id().to_owned();
+        let started_at = runtime.started_at_rfc3339();
         Self {
             inner: Arc::new(FlowInner {
                 hardware,
@@ -97,6 +123,10 @@ impl FlowState {
                 mock_mcu: AtomicBool::new(false),
                 runs: tokio::sync::Mutex::new(std::collections::HashMap::new()),
                 seq: std::sync::atomic::AtomicU64::new(0),
+                leases,
+                v1: runtime,
+                server_id,
+                started_at,
             }),
         }
     }
@@ -108,12 +138,23 @@ impl FlowState {
     pub fn app_dir(&self) -> &PathBuf {
         &self.inner.app_dir
     }
+
+    /// Owner-lease table shared by the `/api/v1` handlers and the sweep task.
+    pub fn leases(&self) -> &LeaseTable<RuntimeHooks> {
+        &self.inner.leases
+    }
+
+    /// Full owner-scoped `/api/v1` runtime.
+    pub fn v1(&self) -> &Arc<V1Runtime> {
+        &self.inner.v1
+    }
 }
 
 /// Build the .NET-shaped serve router. `authority` is the bound `127.0.0.1:port`
 /// used by the loopback same-origin guard (reused from the console host).
 pub fn serve_router(state: FlowState, authority: String) -> Router {
     Router::new()
+        .merge(crate::v1::router())
         .route("/api/health", get(health))
         .route("/api/options", get(get_options).post(post_options))
         .route("/api/device/video", get(video_info))

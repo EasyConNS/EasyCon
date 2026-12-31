@@ -146,6 +146,9 @@ pub struct ServeArgs {
     /// 监听端口
     #[arg(long, default_value_t = 19391)]
     pub port: u16,
+    /// owner 租约闲置超时（分钟数如 30，或 hh:mm:ss 时长；默认 30 分钟）
+    #[arg(long)]
+    pub owner_ttl: Option<String>,
 }
 
 /// `init` — design §3.4.
