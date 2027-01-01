@@ -133,8 +133,8 @@
     <x:String x:Key="Text.Msg.CompileStart">开始编译...</x:String>
     <x:String x:Key="Text.Msg.CompileFailFlash">编译失败，无法烧录</x:String>
     <x:String x:Key="Text.Msg.CompileEmptyFlash">编译结果为空，无法烧录</x:String>
-    <x:String x:Key="Text.Msg.Ecx10BUsePscEditor">ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录</x:String>
-    <x:String x:Key="Text.Msg.VersionMismatch">固件版本不匹配 (当前: 0x{0:X2}，需要: 0x{1:X2})，请先更新固件</x:String>
+    <x:String x:Key="Text.Msg.ScsUsePscEditor">SCS（10B ECX）字节码已生成，请使用独立的 PSC 编辑器进行烧录</x:String>
+    <x:String x:Key="Text.Msg.VersionMismatch">固件版本不匹配 (当前: 0x{0:X2}，最低需要: 0x{1:X2})，请先更新固件</x:String>
     <x:String x:Key="Text.Msg.Flashing">正在烧录 ({0} 字节)...</x:String>
     <x:String x:Key="Text.Msg.FlashOk">烧录成功</x:String>
     <x:String x:Key="Text.Msg.FlashFail">烧录失败</x:String>

@@ -28,13 +28,13 @@
 | [Pipeline.md](Pipeline.md) | 源码 → EcxImage 统一编译链路、链接期行为、单一事实源落点表 |
 | [ModuleImportRules.md](ModuleImportRules.md) | 模块导入规则 R1–R5/R7、自动边收敛、编译序与常见误区 |
 | [ModuleSystem.md](ModuleSystem.md) | 接口式独立编译、Merkle 缓存键、接口完备性清单、缓存 GC |
-| [Flow.md](Flow.md) | 节点编排（`*.flow.json`）：图格式、节点目录与语义、执行模型（看门狗/计时/停止/慢感知）、HTTP + MCP 接口、Python 画布（`frontend/`）、已知挂账 |
+| [Flow.md](Flow.md) | 节点编排（`*.flow.json`）：图格式、节点目录与语义、执行模型（看门狗/计时/停止/慢感知）、HTTP + MCP 接口、已知挂账 |
 
 ## ⚙️ 虚拟机与字节码（改 VM/格式/双端前必读）
 
 | 文档 | 内容 |
 |---|---|
-| [VMNext.md](VMNext.md) | ✅ 现状规格：VMN1 8B 容器、RV32I+M + PAD/SYS 指令域、寄存器/栈 ABI、投影门禁与独立 CVM；.NET 与 Rust 两侧编译器库均输出 VMN1 |
+| [VMNext.md](VMNext.md) | ✅ 现状规格：ECX（VMN1）8B 容器、RV32I+M + PAD/SYS 指令域、寄存器/栈 ABI、投影门禁与独立 CVM；.NET 与 Rust 两侧编译器库均输出 ECX（VMN1） |
 
 ## 📐 设计思路与方案
 
@@ -56,7 +56,7 @@
 - **改编译器/VM**：Pipeline → ModuleSystem → VMNext（`test/EasyCon.Tests/Bytecode/` 与 `nextgen/ecs-run/tests/`）
 - **改宿主/UI**：Framework → `AGENTS.md` 分层规则
 - **改 Maa/识别**：Maa → Functions（标签/OCR 函数）
-- **做编排/画布**：Flow（＋ `frontend/README.md`；改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）
+- **做编排/画布**：Flow（改节点必须同时改 `FlowNodeCatalog` 与 `FlowNodeRuntime`）
 
 ## 维护规则
 

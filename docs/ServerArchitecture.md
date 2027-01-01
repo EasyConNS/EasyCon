@@ -20,7 +20,7 @@
 - 不做多用户、远程部署、TLS/公网访问。
 - 不重写脚本引擎、设备层、HostRunCoordinator（复用现有 Core 实现，但分层边界重新划分）。
 - Flow 画布/执行仍暂停，统一 server 的 Flow 路由留阶段 3。
-- 不把编辑器编译/格式化/ECX 导出拆到 server：它们是纯计算，由 UI 引用的纯脚本库执行；server 运行时的编译才是权威。
+- 不把编辑器编译/格式化/ECX/SCS 导出拆到 server：它们是纯计算，由 UI 引用的纯脚本库执行；server 运行时的编译才是权威。
 - UI 不再保留本地识别/OCR、本地运行栈或本地告警分发回退。
 
 **三条原则**
@@ -62,7 +62,7 @@
 | `EasyCon.Protocol` | 无 | DTO、路由常量、错误码、`RawFrameCodec`（纯 wire 契约） |
 | `EasyCon.Client` | Schema、Protocol | `IServerClient` 及子客户端接口、连接状态机、快照缓存、SSE、`PadConnection`/`PadSessionHandle`、`IFrameStreamClient`/`FrameLease`、自动拉起与关闭；不含 Avalonia |
 | `EasyCon.Configuration` | Schema | 本地 JSON 配置存储（`ConfigManager`/`AppPaths`）：models/mcp/keymapping/UI 偏好；`Options`/`AlertConfig` 的序列化与读写原语供 server 复用，但所有权归 server |
-| `EasyCon.Script` | Schema | 脚本解析/编译/格式化/VMN1 与 10B ECX 导出/需求分析（纳入原 `ScriptCompileProfiles`、`ScriptHardwareRequirements`） |
+| `EasyCon.Script` | Schema | 脚本解析/编译/格式化/ECX（VMN1）与 SCS（10B ECX）导出/需求分析（纳入原 `ScriptCompileProfiles`、`ScriptHardwareRequirements`） |
 | `EasyCon.Lsp` | Script | 语言服务 |
 | `EasyCon.SDLInput` | Schema | SDL3 键盘/手柄绑定，仅依赖 Schema 端口与模型 |
 | `EasyCon.Device` | Schema | MCU 串口/TCP 实际设备协议与连接（`System.IO.Ports`） |
@@ -246,7 +246,7 @@ data: { "kind": "alert", "ownerId": "…", "channel": "qq", "name": "qq bot", "p
 
 **串口命令**：`McuSession` 持有服务端唯一的 FIFO 命令队列，最多 64 条（含执行中）。命令从入队到完成占用串口，其他命令按序等待。队列满、切换连接、自动连接、脚本占用输入时，冲突操作返回 `409 device-busy`。连接、断开和手动输入不排队；脚本在编译后按需申请输入，冲突时运行结果为 `Busy`。只读快照、枚举端口和调试日志开关不写串口。
 
-- `flash` 的 `bytes` 是非空的 Base64 字节流；`clear-flash` 写空脚本标记 `FF FF`。服务端在同一条命令内查询版本并写入，版本不是 `0x45` 时返回 `{ok:false,value:实际版本}`，不会写入。`remote-start` / `remote-stop` 控制离线脚本。
+- `flash` 的 `bytes` 是非空的 Base64 字节流；`clear-flash` 写空脚本标记 `FF FF`。服务端在同一条命令内查询版本并写入，版本低于 `0x45` 时返回 `{ok:false,value:实际版本}`，不会写入；高于 `0x45` 的固件按向后兼容处理。`remote-start` / `remote-stop` 控制离线脚本。
 - 画板算法在 GUI 侧执行，服务端只执行它逐条发来的按键命令：`input-begin`（`sessionId` 为 32 位无连字符 GUID）占住一个队列位置并取得手柄运行租约，之后 `input-press` / `input-release` / `input-click` / `input-stick` / `input-set-stick` 在同一会话内串行执行（`key` 为 `GamePadKey` 名称，`input-click` 与 `input-stick` 的 `duration` 为 1～10000 ms，`x`/`y` 为 0～255，`input-stick`/`input-set-stick` 仅支持 `LS`/`RS`），`input-end` 立即取消当前按键、写出中性报告并等待清理完成；`input-keepalive` 只刷新失联计时，不写串口。会话期间其他命令排队、连接切换/脚本以 `409 device-busy` 拒绝、手动输入以 `Busy` 拒绝。连续 15 秒没有任何会话命令或保活自动取消，防止客户端异常退出后仍占用手柄。
 
 ### 4.5 输入会话（pad）
@@ -326,11 +326,11 @@ data: { "kind": "alert", "ownerId": "…", "channel": "qq", "name": "qq bot", "p
 - **采集帧（无 OpenCV）**：`RemoteCaptureService` 消费 Client 的 `IFrameStreamClient` 帧流与 `FrameLease`（纯像素缓冲 + 元数据），本地仅保留“最新一帧”的紧凑像素存储（BGR8 字节），不出现 `Mat`/OpenCV；Monitor 直接把像素写入 `WriteableBitmap`（BGR→BGRA 转换在 UI 侧用托管代码完成）；TagEditor、AI 工具取帧、截图都走同一像素租约。按需拉流保持：Monitor 可见/脚本运行时保持帧需求，偶发取帧走一次性拉取。
 - **识别**：`RemoteRecognitionService` 经 `ConnectedServer.RecognizeAsync` 调用 `/api/v1/recognize`，标签测试只回传匹配度与 ROI 小图，工具层 OCR 复用同一服务；GUI 不再为识别装配本地 Maa/OCR，**未连接服务端时不保留本地识别/OCR 回退**。`TagEditorCoordinator` 的预览/裁剪/测试全部经 server 完成（不再使用 `MaaLabelConverter`/`MaaVisionService`/`Mat`）。
 - **输入与设备命令**：手动输入经 pad WS。画板逻辑（扫描、估算、绘制循环与计时）仍在 GUI 侧执行，`RemoteDrawingRunner` 把 `IPadInput` 的按键/摇杆动作经 pad WS `cmd` 帧（`input-begin` / `input-press` / `input-stick` / `input-end` 等）发给服务端独占执行，不再逐条发 HTTP。烧录（`flash` 流）、复位（`reset`）、远程启停（`remote-start`/`remote-stop`）、`clear-flash` 与输入会话均走 pad WS `cmd` 帧；HTTP `/devices/mcu/command` 仅保留有限白名单 op（`get-version`、`unpair`、`change-amiibo-index`、`change-controller-mode`、`change-controller-color`、`save-amiibo`、`record`）。
-- **脚本**：`ScriptService` 仅保留本地编译/格式化/ECX 导出与运行需求分析（依赖 `EasyCon.Script`，不依赖 Core）；`RemoteScriptService` 负责 `Run/RunFromContent/Stop` 与 server 选项同步（`GET/PATCH /options`），不再在本地执行脚本。
+- **脚本**：`ScriptService` 仅保留本地编译/格式化/ECX/SCS 导出与运行需求分析（依赖 `EasyCon.Script`，不依赖 Core）；`RemoteScriptService` 负责 `Run/RunFromContent/Stop` 与 server 选项同步（`GET/PATCH /options`），不再在本地执行脚本。
 - **告警**：`AlertConfigViewModel`/`QQNotificationViewModel` 经 `GET/PUT /api/v1/alerts/config`、`POST /api/v1/alerts/test`（含草稿 `ChannelConfig`）与 QQ verify/bind/cancel 端点操作 server 配置与绑定；UI 本地不再持有分发的 `AlertService`/`AlertDispatcher`，只展示 SSE `alert`。
 - **配置**：`models.json`、`mcp.json`、UI 偏好与 `keymapping.json` 由 `EasyCon.Configuration` 本地管理；`AlertConfig` 由 server 管理；UI 仍保留本地 `ConfigState` 读写。UI 删除对 `EasyCon2.UI.Common` 的依赖（资源内联或删除）。
 - **日志**：server 独占运行日志落盘；UI 仅消费 SSE `log` 并展示（保留本地终端滚动缓冲），移除 UI 直接 Serilog 落盘；UI 自身诊断单独处理。
-- 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX 导出；「编辑器诊断 ≠ 运行授权」。
+- 编辑器仍本地使用 `EasyCon.Script` 编译/格式化/ECX/SCS 导出；「编辑器诊断 ≠ 运行授权」。
 - 退出行为：`ConnectedServer.ShutdownAsync` 停止续签和事件流，只发送 `DELETE /leases/current`。服务端回收对应脚本和设备，失联实例由 TTL 兜底。最后一个实例清理完成后等待 500ms，复查无新租约且无系统脚本在运行，再停止签发并退出；仍有实例时继续服务。
 - 状态栏显示 server 状态（已连接/连接中/重连中/不可用/版本不兼容/地址），由 `ServerStatusViewModel` 驱动；无法连接时提示运行 `ezcon serve`。
 

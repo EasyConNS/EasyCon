@@ -88,7 +88,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
         CanVmn1 = probe.CanVmn1;
         Reason10B = probe.Reason10B;
         ReasonVmn1 = probe.ReasonVmn1;
-        // 烧录走本程序支持的 ECX；仅当 ECX 不可生成时回退 ECX 10B（由 PSC 编辑器烧录）。
+        // 烧录走本程序支持的 ECX（VMN1）；仅当 ECX 不可生成时回退 SCS（10B ECX，由 PSC 编辑器烧录）。
         SelectedFormat = probe.CanVmn1 ? EcxFormat.Vmn1 : EcxFormat.Ecx10B;
         IsExportDialogOpen = true;
     }
@@ -155,10 +155,10 @@ public partial class FlashFirmwareViewModel : ObservableObject
 
             SaveFlashBinary(bytes, format);
 
-            // 不同格式使用各自的烧录方式：ECX 10B 交由独立 PSC 编辑器烧录，本程序不下发单片机烧录协议。
+            // 不同格式使用各自的烧录方式：SCS（10B ECX）交由独立 PSC 编辑器烧录，本程序不下发单片机烧录协议。
             if (format == EcxFormat.Ecx10B)
             {
-                await ShowLocalizedStatusAsync("Text.Msg.Ecx10BUsePscEditor");
+                await ShowLocalizedStatusAsync("Text.Msg.ScsUsePscEditor");
                 return;
             }
 
@@ -260,7 +260,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
     {
         // 经手柄控制抽象下发串口命令（与画板经 IPadInput 同构），不直连设备服务命令通道
         DeviceCommandResultDto result = await _deviceService.GetDevice().CommandAsync(request);
-        if (result.Value is int version && version != McuProtocol.FlashVersion)
+        if (result.Value is int version && version < McuProtocol.FlashVersion)
             await ShowLocalizedStatusAsync("Text.Msg.VersionMismatch", version, McuProtocol.FlashVersion);
         else
             await ShowLocalizedStatusAsync(result.Ok ? successKey : failureKey);

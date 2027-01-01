@@ -163,6 +163,7 @@ public sealed record DeviceCommandResultDto(bool Ok, int? Value = null, string? 
 
 public static class McuProtocol
 {
+    /// <summary>离线烧录协议要求的最低固件版本；更高版本按向后兼容处理。</summary>
     public const byte FlashVersion = 0x45;
 }
 
@@ -256,7 +257,8 @@ public sealed record PadCommandResultDto(
     string? Cmd = null,
     string? Message = null,
     bool? Ok = null,
-    string? SessionId = null);
+    string? SessionId = null,
+    int? Value = null);
 
 /// <summary>告警配置（server 所有）；字段名与 server <c>alert.json</c> 一致。</summary>
 public sealed record AlertConfigDto(

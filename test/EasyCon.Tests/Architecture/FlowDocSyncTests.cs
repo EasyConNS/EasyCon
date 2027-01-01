@@ -13,7 +13,7 @@ namespace EasyCon.Tests.Architecture;
 /// <summary>
 /// docs/Flow.md 与 <c>src/EasyCon.Core/Flow/</c> 的同步契约：节点目录（类型 / 层 / 端口 / 参数）、
 /// 慢感知字段、OCR 后端、HTTP 路由、MCP 工具、文档里写死的常量与端口，全部双向比对。
-/// 文档漂移即红；代码与文档真的一致时才绿。散文（§2.1 语义、§7 挂账）不在此列。
+/// 文档漂移即红；代码与文档真的一致时才绿。散文（§2.1 语义、§6 挂账）不在此列。
 /// </summary>
 [TestFixture]
 public class FlowDocSyncTests
@@ -377,7 +377,7 @@ public class FlowDocSyncTests
     }
 
     [Test]
-    public void Constants_DefaultPortMatchesFrontendAndServeCommand()
+    public void Constants_DefaultPortMatchesServeCommand()
     {
         string text = Doc();
         int documentedPort = DocNumber(text, @"历史默认端口\s*\*\*(\d+)\*\*", "§4 历史默认端口");
@@ -388,21 +388,11 @@ public class FlowDocSyncTests
         Assert.That(int.Parse(serveMatch.Groups["port"].Value, CultureInfo.InvariantCulture), Is.EqualTo(documentedPort),
             "docs/Flow.md §4 的历史默认端口与 ServeCommand --port 默认值不一致");
 
-        string api = File.ReadAllText(Path.Combine(RepoRoot(), "frontend", "src", "easycon_flow", "api.py"));
-        Match apiMatch = Regex.Match(api, @"DEFAULT_BASE_URL\s*=\s*""http://127\.0\.0\.1:(?<port>\d+)""");
-        Assert.That(apiMatch.Success, Is.True, "frontend/src/easycon_flow/api.py 里找不到 DEFAULT_BASE_URL 的默认地址");
-        int frontendPort = int.Parse(apiMatch.Groups["port"].Value, CultureInfo.InvariantCulture);
-        Assert.That(frontendPort, Is.EqualTo(documentedPort),
-            "docs/Flow.md §4 的历史默认端口与前端 DEFAULT_BASE_URL 默认地址不一致");
-
         foreach (Match match in Regex.Matches(text, @"127\.0\.0\.1:(?<port>\d+)"))
         {
-            Assert.That(int.Parse(match.Groups["port"].Value, CultureInfo.InvariantCulture), Is.EqualTo(frontendPort),
-                $"docs/Flow.md 里出现的 127.0.0.1:{match.Groups["port"].Value} 与前端默认端口不一致");
+            Assert.That(int.Parse(match.Groups["port"].Value, CultureInfo.InvariantCulture), Is.EqualTo(documentedPort),
+                $"docs/Flow.md 里出现的 127.0.0.1:{match.Groups["port"].Value} 与历史默认端口不一致");
         }
-
-        Assert.That(Section(text, "## 4. HTTP API", "### 4.1"), Does.Contain("--backend"),
-            "docs/Flow.md §4 应说明前端用 --backend 指定后端地址");
     }
 
     // ---- 暂停开发的事实（入口已停用，文档必须继续这么写） ----
@@ -438,7 +428,7 @@ public class FlowDocSyncTests
     public void PausedHosts_DeadPortSwitchIsNotReferenced()
     {
         List<string> problems = [];
-        foreach (string directory in new[] { "src", Path.Combine("frontend", "src"), "ci" })
+        foreach (string directory in new[] { "src", "ci" })
         {
             foreach (string file in RepoFiles(directory, [".cs", ".py", ".sh", ".bat", ".json", ".yml", ".yaml", ".toml"]))
             {

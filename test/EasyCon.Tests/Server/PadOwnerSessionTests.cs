@@ -141,6 +141,7 @@ public sealed class PadOwnerSessionTests
         public readonly List<McuFlashProgressDto> Progress = new();
         public string? ScriptOwner;
         public bool ThrowBusyOnBegin;
+        public DeviceCommandResultDto? FlashResponse;
         public Func<string, bool> TouchLeaseImpl = _ => true;
 
         public PadOwnerBridge Create()
@@ -158,6 +159,8 @@ public sealed class PadOwnerSessionTests
                         Commands.Add(request);
                         if (request.Op == "input-begin" && ThrowBusyOnBegin)
                             return Task.FromException<DeviceCommandResultDto>(new ApiException(409, ApiErrorCodes.DeviceBusy, "input busy"));
+                        if (request.Op == "flash" && FlashResponse is { } flashResponse)
+                            return Task.FromResult(flashResponse);
                         return Task.FromResult(new DeviceCommandResultDto(true, Text: request.Op == "record" ? "REC" : null));
                     }
                 },
@@ -325,6 +328,45 @@ public sealed class PadOwnerSessionTests
         socket.EnqueueText(JsonSerializer.Serialize(new PadFrameDto("cmd", Cmd: "flash", Bytes: new byte[] { 7, 8 }), ApiJson.Options));
         await WaitUntilAsync(() => bridge.CommandCount == 2, TimeSpan.FromSeconds(5));
         Assert.That(bridge.CommandAt(1).Bytes, Is.EqualTo(new byte[] { 7, 8 }));
+
+        pad.Remove(id);
+        await loop.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Test]
+    public async Task SocketLoop_FlashResult_PropagatesDeviceVersionValue()
+    {
+        using FakeController controller = new();
+        using ServerLogService log = new();
+        await using McuCommandQueue commands = new();
+        BridgeHarness bridge = new() { FlashResponse = new DeviceCommandResultDto(false, 0x44) };
+        using PadSessionManager pad = new(controller, log, commands, bridge.Create());
+        string id = pad.Create(null, "owner-a").SessionId;
+        using FakeWebSocket socket = new();
+        Task loop = pad.HandleSocketAsync(id, socket, CancellationToken.None, "owner-a");
+
+        socket.EnqueueText(JsonSerializer.Serialize(new PadFrameDto("cmd", Cmd: "flash", Bytes: new byte[] { 1, 2 }), ApiJson.Options));
+        string errorText = await socket.ReadSentAsync(TimeSpan.FromSeconds(5));
+        using (JsonDocument doc = JsonDocument.Parse(errorText))
+        {
+            JsonElement root = doc.RootElement;
+            Assert.That(root.GetProperty("type").GetString(), Is.EqualTo("error"));
+            Assert.That(root.GetProperty("cmd").GetString(), Is.EqualTo("flash"));
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.False);
+            Assert.That(root.GetProperty("value").GetInt32(), Is.EqualTo(0x44));
+        }
+
+        bridge.FlashResponse = new DeviceCommandResultDto(true, 0x45);
+        socket.EnqueueText(JsonSerializer.Serialize(new PadFrameDto("cmd", Cmd: "flash", Bytes: new byte[] { 3, 4 }), ApiJson.Options));
+        string okText = await socket.ReadSentAsync(TimeSpan.FromSeconds(5));
+        using (JsonDocument doc = JsonDocument.Parse(okText))
+        {
+            JsonElement root = doc.RootElement;
+            Assert.That(root.GetProperty("type").GetString(), Is.EqualTo("result"));
+            Assert.That(root.GetProperty("cmd").GetString(), Is.EqualTo("flash"));
+            Assert.That(root.GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(root.GetProperty("value").GetInt32(), Is.EqualTo(0x45));
+        }
 
         pad.Remove(id);
         await loop.WaitAsync(TimeSpan.FromSeconds(5));

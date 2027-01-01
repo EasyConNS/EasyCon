@@ -57,6 +57,17 @@ public class OwnerLeaseRemoteGuiTests
     }
 
     [Test]
+    public async Task RemoteDeviceService_SharesSinglePadConnectionAcrossInputCommandsAndDrawing()
+    {
+        await using ConnectedServer server = new(new ServerConnectionOptions { AutoLaunch = false });
+        using RemoteDeviceService service = new(server, new DrawingBoardTestKit.RecordingLog());
+
+        RemoteControllerSession session = (RemoteControllerSession)service.GetDevice();
+        Assert.That(service.SharedPad, Is.SameAs(service.Commands.Pad));
+        Assert.That(service.SharedPad, Is.SameAs(session.InputPad));
+    }
+
+    [Test]
     public async Task RemoteAudioCaptureSource_RefreshDevices_DelegatesToServerAudioDevicesEndpoint()
     {
         StubServerClient server = new();

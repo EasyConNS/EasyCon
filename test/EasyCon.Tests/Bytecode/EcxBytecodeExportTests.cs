@@ -3,7 +3,7 @@ using EasyCon.Core.Script;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// ECX 导出（原始 10B 大端指令流）契约测试：格式、控制流/内置函数编码和三条硬限制，
+/// SCS（10B ECX）导出（原始 10B 大端指令流）契约测试：格式、控制流/内置函数编码和三条硬限制，
 /// 仅依赖仓库内的导出器，不依赖外部虚拟机实现。
 /// </summary>
 [TestFixture]

@@ -13,6 +13,7 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
 {
     private readonly ConnectedServer _server;
     private readonly ILogService _log;
+    private readonly PadConnection _pad;
     private readonly RemoteControllerSession _session;
     private readonly RemotePadCommandChannel _commands;
     private bool _showDebug;
@@ -26,11 +27,17 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
     {
         _server = server;
         _log = log;
-        _commands = new RemotePadCommandChannel(server);
-        _session = new RemoteControllerSession(server, log, _commands);
+        // 服务端每 owner 只允许一条 pad WebSocket，手动输入、画板与设备命令必须复用同一连接。
+        _pad = new PadConnection(server, "ui");
+        _commands = new RemotePadCommandChannel(server, _pad);
+        _session = new RemoteControllerSession(server, log, _commands, _pad);
         _server.SnapshotChanged += OnSnapshot;
         _server.StateChanged += OnStateChanged;
     }
+
+    public PadConnection SharedPad => _pad;
+
+    internal RemotePadCommandChannel Commands => _commands;
 
     public bool IsConnected => _server.Snapshot?.Mcu?.Connected ?? false;
     public string? ActiveEndpoint => _server.Snapshot?.Mcu?.Endpoint;
@@ -176,5 +183,6 @@ public sealed class RemoteDeviceService : IDeviceService, IDisposable
         _server.StateChanged -= OnStateChanged;
         _session.Dispose();
         _commands.Dispose();
+        try { _pad.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
     }
 }

@@ -1,9 +1,9 @@
 # 统一脚本编译链路
 
 > C# 侧单一编译链路：**源码 → Parser → ProjectCompiler（模块图 + lib/ 自动加载）→ 每模块独立编译 →
-> 链接后的完整操作数计划**。桌面 SSA 解释器直接解释内存计划；VMN1 投影器把同一计划
+> 链接后的完整操作数计划**。桌面 SSA 解释器直接解释内存计划；ECX（VMN1）投影器把同一计划
 > 编码为 8B 头 + RV32I+M/PAD/SYS 定长指令流（规格见 [VMNext.md](VMNext.md)），
-> 由独立的 C99 CVM 在执行测试中运行。现行 10B 大端定长 ECX 原始指令流仍由
+> 由独立的 C99 CVM 在执行测试中运行。SCS（10B ECX）大端定长原始指令流仍由
 > `EcxBytecodeExportService` 单独导出。
 
 ## 1. 架构
@@ -16,8 +16,8 @@
                      ├─ 桌面：IScriptEngine（EasyScriptEngine）→ EcxVm 桥
                      │        （CapabilitySet 能力装配：输入/控制台/环境/文件/采集/视觉/OCR/推理）
                      │        → SSA 解释器
-                     ├─ MCU ：VMN1 投影器 → .vmn → CVM（仅执行测试，准备移植给 MCU）
-                     └─ MCU ：EcxBytecodeExportService → 10B ECX 原始流 → .ecx
+                     ├─ MCU ：ECX（VMN1）投影器 → .vmn → CVM（仅执行测试，准备移植给 MCU）
+                     └─ MCU ：EcxBytecodeExportService → SCS（10B ECX）原始流 → .scs
 ```
 执行面：GUI/CLI 经 `IScriptEngine.FromSource/LoadFile` 得到 `IScriptSession`
 （`Info` = CompileResult 诊断/镜像/符号），`Run(token, capabilities)` 以**能力集**
@@ -26,9 +26,9 @@
 
 `EcsInstruction` 保留完整的整数槽位编号。桌面解释器按函数帧大小分配寄存器，
 直接运行链接后的指令。GUI 烧录和固件封装各自编译一次，从本次请求取得的计划导出。
-CLI `compile` 独立使用 10B ECX 原始流导出。
+CLI `compile` 独立使用 ECX（VMN1）导出。
 
-VMN1 导出先做离线诊断，再投影：检查计划可达的图像标签、宿主调用与规格门禁
+ECX（VMN1）导出先做离线诊断，再投影：检查计划可达的图像标签、宿主调用与规格门禁
 （32 位整数标量、无复合类型、512 槽上限、立即数/分支偏移范围）。
 `PRINT`/`ALERT`/`BEEP` 在投影期整句擦除并做不动点死代码消除；不满足门禁的脚本
 返回诊断，不生成字节。桌面执行成功不保证可导出。
@@ -66,7 +66,7 @@ VMN1 导出先做离线诊断，再投影：检查计划可达的图像标签、
 |------|------|
 | 指令格式/EXT 语义/结果槽（PC 计划） | `Bytecode/EcsFormat.cs`（漏登自检） |
 | 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（`Routes`/`IsIntrinsic` 派生；链接器消费 `FeatureBit`；离线导出消费 `McuAvailable`） |
-| VMN1 规格（容器/ISA/ABI/门禁） | [VMNext.md](VMNext.md)；CVM 实现 `src/EasyCon.Vm/native/vmn_vm.c` |
+| ECX（VMN1）规格（容器/ISA/ABI/门禁） | [VMNext.md](VMNext.md)；CVM 实现 `src/EasyCon.Vm/native/vmn_vm.c` |
 | 代码线性扫描 | `Bytecode/InstructionScanner.cs`（回调式，链接器各 pass 共享） |
 | 缓存键选项 | `CompileOptions.ProductFingerprint()`；产物自检 `ModuleArtifact.IntegrityCheck()` |
 | 模块诊断构造 | `DiagnosticBag.FromMessage` |

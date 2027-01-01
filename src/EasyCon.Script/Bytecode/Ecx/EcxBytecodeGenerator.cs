@@ -46,7 +46,7 @@ internal sealed record EcxBytecodeInstruction(byte Type, byte Cmd, uint Left, ui
 }
 
 /// <summary>
-/// ECS 绑定树 → ECX（10B 定长大端指令）直接代码生成器。
+/// ECS 绑定树 → SCS（10B 大端定长 ECX 指令）直接代码生成器。
 /// 不经 VM2 栈式 IR / ECX1，直接映射 ECX 控制流原语：
 /// 下划线常量直接内联其值、FUNC 定义与 CALL、IF/ELIF/ELSE/ENDIF、FOR/NEXT/BREAK、
 /// VAR/CALCULATE、RANDOM、PRINT、AMIIBO_LOAD 等。不符合导出限制的构造报 ECX0304 诊断。
@@ -271,7 +271,7 @@ public sealed class EcxBytecodeGenerator
     }
 
     /// <summary>
-    /// 用户拍板的三条 ECX 格式硬限制（任何一条不满足都禁止导出烧录）：
+    /// 用户拍板的三条 SCS（10B ECX）格式硬限制（任何一条不满足都禁止导出烧录）：
     /// 1. 函数不能有参数和返回值；
     /// 2. 所有变量必须都是全局变量（函数体内不得声明局部变量或局部循环变量）；
     /// 3. 不能有识图、OCR 等命令（标签引用与非白名单内置函数一律拒绝）。

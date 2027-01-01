@@ -75,7 +75,7 @@ interface_hash = SHA-256(CompilerVersion
 
 ## 5. 缓存系统（`Modules/ModuleCache.cs`）
 
-`ezcon modules` 启用脚本目录下的 `obj/` 磁盘缓存。GUI 和 `ezcon run` 使用进程缓存（`ezcon compile` 直接导出主脚本语法树的 VMN1 字节码，不经模块链接缓存）。
+`ezcon modules` 启用脚本目录下的 `obj/` 磁盘缓存。GUI 和 `ezcon run` 使用进程缓存（`ezcon compile` 直接导出主脚本语法树的 ECX（VMN1）字节码，不经模块链接缓存）。
 
 - **cacheKey** = SHA256(源码 ⊕ 文件模块的规范化源路径上下文 ⊕ Σ直接依赖接口哈希 ⊕ 编译器版本 ⊕ `CompileOptions.ProductFingerprint()`)。
   影响产物的选项集中在 ProductFingerprint（Optimize / ExtVars / syscall ABI / 产物代数）；其余选项不进键。

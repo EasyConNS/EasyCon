@@ -6,7 +6,7 @@ using EasyCon.Protocol;
 namespace EasyCon2.Avalonia.Services;
 
 /// <summary>
-/// 前台 UI 的脚本服务：编辑器里的编译/格式化/ECX 导出仍在 UI 进程完成（<see cref="ScriptService"/>）；
+/// 前台 UI 的脚本服务：编辑器里的编译/格式化/ECX/SCS 导出仍在 UI 进程完成（<see cref="ScriptService"/>）；
 /// 运行/停止交给后台 server，运行状态来自 server 快照。
 /// </summary>
 public sealed class RemoteScriptService : IScriptService, IDisposable

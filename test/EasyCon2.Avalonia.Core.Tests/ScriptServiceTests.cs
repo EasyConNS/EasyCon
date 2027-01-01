@@ -12,7 +12,7 @@ namespace EasyCon2.Avalonia.Core.Tests;
 
 /// <summary>
 /// ScriptService 冒烟测试：编译失败诊断、文件上下文与需求门控。
-/// UI 侧 ScriptService 只负责本地编译/格式化/ECX 导出；运行/停止已交给 server。
+/// UI 侧 ScriptService 只负责本地编译/格式化/ECX 与 SCS 导出；运行/停止已交给 server。
 /// </summary>
 [TestFixture]
 public partial class ScriptServiceTests

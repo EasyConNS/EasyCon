@@ -9,15 +9,29 @@ namespace EasyCon2.Avalonia.Services;
 /// GUI 前台设备命令通道：仅服务端允许列表中的指令走 HTTP MCU 命令端点，
 /// 其余指令（烧录、清烧录、远程启停、录制控制、复位等）一律经手柄 WebSocket 命令帧下发。
 /// </summary>
-public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposable
+public sealed class RemotePadCommandChannel : IDisposable
 {
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FlashTimeout = TimeSpan.FromSeconds(120);
+    private readonly ConnectedServer _server;
     private readonly SemaphoreSlim _ackGate = new(1, 1);
-    private PadConnection? _pad;
+    private readonly PadConnection _pad;
+    private readonly bool _ownsPad;
     private bool _disposed;
 
-    private PadConnection Pad => _pad ??= new PadConnection(server, "ui-cmd");
+    public RemotePadCommandChannel(ConnectedServer server)
+        : this(server, null)
+    {
+    }
+
+    public RemotePadCommandChannel(ConnectedServer server, PadConnection? sharedPad)
+    {
+        _server = server ?? throw new ArgumentNullException(nameof(server));
+        _ownsPad = sharedPad == null;
+        _pad = sharedPad ?? new PadConnection(server, "ui-cmd");
+    }
+
+    internal PadConnection Pad => _pad;
 
     public static bool UsesHttp(DeviceCommandRequest request)
     {
@@ -41,7 +55,7 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         if (UsesHttp(request))
-            return await server.McuCommandAsync(request, ct).ConfigureAwait(false);
+            return await _server.McuCommandAsync(request, ct).ConfigureAwait(false);
 
         try
         {
@@ -52,7 +66,7 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
                     Pad.SendFlashAsync(bytes, 4096, token)).ConfigureAwait(false);
                 if (!IsSuccess(result))
                     return BusyOrFailure(result);
-                return new DeviceCommandResultDto(true, Text: result.Message);
+                return new DeviceCommandResultDto(true, Value: result.Value, Text: result.Message);
             }
 
             if (request.Op.StartsWith("input-", StringComparison.Ordinal)
@@ -66,7 +80,7 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
                 Pad.SendCommandAsync(request, token)).ConfigureAwait(false);
             if (!IsSuccess(reply))
                 return BusyOrFailure(reply);
-            return new DeviceCommandResultDto(true, Text: reply.Message);
+            return new DeviceCommandResultDto(true, Value: reply.Value, Text: reply.Message);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -88,7 +102,7 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
         && !IsBusyMessage(msg.Message);
 
     private static DeviceCommandResultDto BusyOrFailure(PadCommandResultDto msg) =>
-        new(false, Text: IsBusyMessage(msg.Message) ? BusyText() : (msg.Message ?? "设备命令失败"));
+        new(false, Value: msg.Value, Text: IsBusyMessage(msg.Message) ? BusyText() : (msg.Message ?? "设备命令失败"));
 
     private static bool IsBusyMessage(string? message) =>
         message != null
@@ -116,6 +130,10 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
             }
             void OnError(string message)
             {
+                // 共享 pad 还承载手动输入/画板帧；它们的 device-busy 错误不代表当前命令失败。
+                // 当前命令自身的忙/失败会以 Cmd 匹配的回执先经 OnResult 完成。
+                if (IsBusyMessage(message))
+                    return;
                 completion.TrySetException(new InvalidOperationException(message));
             }
 
@@ -144,11 +162,9 @@ public sealed class RemotePadCommandChannel(ConnectedServer server) : IDisposabl
     {
         if (_disposed) return;
         _disposed = true;
-        PadConnection? pad = _pad;
-        _pad = null;
-        if (pad != null)
+        if (_ownsPad)
         {
-            try { pad.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception) { }
+            try { _pad.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception) { }
         }
         _ackGate.Dispose();
     }

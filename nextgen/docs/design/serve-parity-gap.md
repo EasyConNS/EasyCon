@@ -200,7 +200,7 @@ leases/current`、lease list/acquire 仍按各自规则消费 owner 头。仍待
 | 命令 | .NET | Rust 当前 | 差距/建议 |
 |---|---|---|---|
 | `run` | `file`、`--device/-d`、`--videotype/-vt`、`--verbose`（无短名）、`--port/-p`、`--profiles`、`--compatibility`、`--ocr-profile`；`.py` 自动转 `py`；完整设备/采集/按键/OCR/告警流程、Ctrl+C 130、日志文件 | `file`、`-d/--device`、`-p/--port`、`--videotype`、`-v/--verbose`、`--profiles`；只有 port/source 两项 profile；无 Python 跳转、无 compatibility/OCR profile、无 Ctrl+C 取消、无完整告警/OCR | 统一选项与短名（`-vt` 额外兼容、`-v` 是否保留需决定）、运行行为和输出/退出码逐项对齐；至少要把 serve 与 run 共用 Runner |
-| `compile` | 支持 labels、`--out/-o`、`--no-strip`、`--diagnostic-format`；诊断输出含位置/notes；成功文案一致 | 无 labels、无 `--no-strip`；JSON 诊断只输出 `{severity,message}` 到 **stdout**，stderr 打印 `错误:`；默认输出 `.vmn` | 补 `--no-strip` 的语义（VMN1 是否真的需要 strip 要对齐）、labels 预处理、诊断结构/stdout-stderr；保持字节码交叉测试 |
+| `compile` | 支持 labels、`--out/-o`、`--no-strip`、`--diagnostic-format`；诊断输出含位置/notes；成功文案一致 | 无 labels、无 `--no-strip`；JSON 诊断只输出 `{severity,message}` 到 **stdout**，stderr 打印 `错误:`；默认输出 `.vmn` | 补 `--no-strip` 的语义（ECX（VMN1）是否真的需要 strip 要对齐）、labels 预处理、诊断结构/stdout-stderr；保持字节码交叉测试 |
 | `format` | 引擎格式化/诊断；`-o` 输出文件；stdout 与错误由引擎决定 | 自研 `format_source` 仅缩进/`not` 补空格，parse 错误到 stderr，成功无尾换行 | 若要逐字替换，需统一格式化规则、诊断行号/文案、尾换行；否则保留为已知差异并让用户决定 |
 | `port` | `--list/-l` 列全部设备 | 有 `--list/-l`，另有 Rust-only `--all`；默认过滤 valid 端口 | 默认输出集合与 `--all` 语义不同；完全兼容要按 .NET 打印全部或把 `--all` 做成显式扩展（注意帮助/快照） |
 | `video` | `--list/-l`，`[{index}] {DisplayKey} (id={id}, temporary={bool})` | 实现基本一致；`temporary` 恒 true（ccap id 非持久），`--videotype` 后端映射 | 接受差异先确认客户端是否依赖 `temporary=false`/持久 id；否则需稳定设备标识层 |

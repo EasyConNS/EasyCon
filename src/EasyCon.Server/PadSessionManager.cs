@@ -467,13 +467,13 @@ public sealed class PadSessionManager : IDisposable
             if (result.Ok)
             {
                 try { _bridge?.FlashProgressChanged?.Invoke(session.OwnerId, new McuFlashProgressDto(session.OwnerId, 100, null)); } catch { }
-                await SendJsonAsync(session, new PadCommandResultDto("result", "flash", null, true, session.Id)).ConfigureAwait(false);
+                await SendJsonAsync(session, new PadCommandResultDto("result", "flash", null, true, session.Id, result.Value)).ConfigureAwait(false);
             }
             else
             {
                 string message = result.Text ?? "flash 失败：设备固件版本或写入结果不匹配";
                 try { _bridge?.FlashProgressChanged?.Invoke(session.OwnerId, new McuFlashProgressDto(session.OwnerId, 0, message)); } catch { }
-                await SendJsonAsync(session, new PadCommandResultDto("error", "flash", message, false, session.Id)).ConfigureAwait(false);
+                await SendJsonAsync(session, new PadCommandResultDto("error", "flash", message, false, session.Id, result.Value)).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -524,7 +524,7 @@ public sealed class PadSessionManager : IDisposable
             if (sendAck)
             {
                 string ackSession = cmd == "input-begin" ? request.SessionId ?? session.Id : session.Id;
-                await SendJsonAsync(session, new PadCommandResultDto("result", cmd, result.Text ?? result.Value?.ToString(), result.Ok, ackSession)).ConfigureAwait(false);
+                await SendJsonAsync(session, new PadCommandResultDto("result", cmd, result.Text ?? result.Value?.ToString(), result.Ok, ackSession, result.Value)).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

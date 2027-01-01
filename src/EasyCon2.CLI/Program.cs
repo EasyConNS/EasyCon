@@ -56,7 +56,7 @@ var videoCommand = new Command("video", "视频采集设备功能");
 var formatCommand = new Command("format", "格式化脚本");
 var irCommand = new Command("ir", "打印 SSA IR（中间表示）");
 var modulesCommand = new Command("modules", "输出模块项目的独立编译清单（依赖图/缓存/导出，ModuleSystem.md M7）");
-var compileCommand = new Command("compile", "脚本编译为 .ecx 指令流（10 字节定长 ECX 指令，供 MCU 烧录）");
+var compileCommand = new Command("compile", "脚本编译为 .vmn 字节码（ECX（VMN1）容器，供 MCU 烧录）");
 
 #region 命令行参数解析
 var scriptOption = new Argument<string>("file")

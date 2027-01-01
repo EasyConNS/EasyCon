@@ -4,7 +4,7 @@ using EasyCon.Script;
 namespace EasyCon.Tests.Bytecode;
 
 /// <summary>
-/// 使用仓库 examples 下的真实脚本验证 ECX 导出：光速过帧可导出且不含标题头、摇杆/按键编码正确；
+/// 使用仓库 examples 下的真实脚本验证 SCS（10B ECX）导出：光速过帧可导出且不含标题头、摇杆/按键编码正确；
 /// 违反三条硬限制（函数参数/返回值、非全局变量、识图 OCR）的示例脚本给出明确诊断。
 /// </summary>
 [TestFixture]

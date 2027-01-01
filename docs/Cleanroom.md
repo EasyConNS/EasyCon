@@ -40,7 +40,7 @@ EasyCon 将桌面端的游戏画面、游戏音频和脚本决策转换为 Ninte
 | F14 | 通知与配置 | ALERT、推送列表、QQ 图文通知、配置持久化、错误备份和运行报告 | 已接入；通知失败写日志，外部渠道仍依赖凭据与网络 |
 | F15 | 开发工具 | CLI 编译、格式化、IR 和模块分析；LSP 补全、悬浮、定义和文档符号 | 已接入；LSP 分析复用语法树，未与完整项目编译语义统一 |
 
-主程序以 .NET 10 为目标；GUI 使用 Avalonia；图像与推理使用 OpenCvSharp5，OCR 包括手写 Tesseract/Leptonica 绑定。Flow 画布是独立的 Python/PySide6/NodeGraphQt 应用，由 uv 管理。C VM 使用 C99。语言版本以各项目声明为准，例如 Device 显式使用 C# 13，不能把全仓描述为同一个语言档位。[E01][E02][E03][E08][E10][E11]
+主程序以 .NET 10 为目标；GUI 使用 Avalonia；图像与推理使用 OpenCvSharp5，OCR 包括手写 Tesseract/Leptonica 绑定。C VM 使用 C99。语言版本以各项目声明为准，例如 Device 显式使用 C# 13，不能把全仓描述为同一个语言档位。[E01][E02][E03][E08][E10][E11]
 
 ## 3. 模块架构
 
@@ -63,8 +63,7 @@ flowchart TD
     Core --> Device
     Core --> Capture["EasyCon.Capture"]
     Capture --> Tess["EzTesseract"]
-    Canvas["Python Flow 画布"] -. HTTP .-> Flow["Flow 服务：位于 Core，由 GUI 或 CLI 承载"]
-    Core --- Flow
+    Core --- Flow["Flow 服务：位于 Core，由 GUI 或 CLI 承载"]
     Script -. "ECX 镜像" .-> CVM["独立 C VM：不在 .slnx 中"]
 ```
 
@@ -112,9 +111,9 @@ CLI `run` 与 GUI 的脚本运行共用编译和能力装配，但装配的能�
 
 ### 4.2 用户运行 Flow
 
-画布从后端取得节点目录，保存或提交图 JSON；后端创建运行 ID、装配能力，沿 exec 边依次执行节点。数据输入按引用惰性求值，复杂逻辑交给 ECS 节点。服务保存状态、事件、节点输出和耗时；画布轮询并显示结果。
+Flow 后端提供节点目录、图执行和 HTTP API；当前独立前端已移除，开发处于暂停状态。后端创建运行 ID、装配能力，沿 exec 边依次执行节点。数据输入按引用惰性求值，复杂逻辑交给 ECS 节点。服务保存状态、事件、节点输出和耗时。
 
-GUI 内嵌服务与监看面板共用同一采集和控制器实例。独立 `serve` 使用自己的宿主。二者均复用 Core 的图执行实现；Python 画布仅编辑图与调用 API。[E03][E09]
+GUI 内嵌服务与监看面板共用同一采集和控制器实例。独立 `serve` 使用自己的宿主。二者均复用 Core 的图执行实现。[E03][E09]
 
 ### 4.3 AI 驱动工作区或设备
 
@@ -185,7 +184,7 @@ Interactive 使用进程缓存且不落磁盘；Distributable 使用内容寻址
 
 | 契约 | 行为 |
 |---|---|
-| 镜像 | 桌面运行内存计划；MCU 侧为 VMN1（8B 小端头 + 4B 定长 RV32I+M/PAD/SYS 指令，见 [VMNext.md](VMNext.md)），另有独立的 10B 大端定长 ECX 原始流出口 |
+| 镜像 | 桌面运行内存计划；MCU 侧为 ECX（VMN1）（8B 小端头 + 4B 定长 RV32I+M/PAD/SYS 指令，见 [VMNext.md](VMNext.md)），另有独立的 SCS（10B ECX）大端定长原始流出口 |
 | 帧预算 | 每函数最多 255 槽，槽号为 0～254；参数、出站窗口和活跃值共享预算，超限编译失败 |
 | 跳转与扫描 | 线格式跳转按字节偏移解释；扩展数据字不是指令，扫描必须按指令长度推进 |
 | 整数 | 32 位 INT/UINT 与 64 位 UINT64 按对应位宽回绕；移位量按位宽掩码处理 |
@@ -196,7 +195,7 @@ Interactive 使用进程缓存且不落磁盘；Distributable 使用内容寻址
 | 内部表示 | C# 值槽和 C 值槽布局不同；双端共享格式与行为，不共享原生结构体布局 |
 | 宿主调用 | VM 通过宿主回调取得设备、文件、OCR 等能力；部分调用有规定的能力缺省行为 |
 
-VMN1 CVM 从 8B 头 + `.text`/`.data` 字节流加载，仅用于执行测试（准备移植给 MCU），不被 .NET 或 Rust 桌面路径调用；.NET 侧仍用 SSA 解释器、Rust 侧仍用 TreeWalk 解释器。当前加载器主要校验容器格式与解析边界，不能据此宣称它对任意不可信字节码执行了完整验证。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
+ECX（VMN1）CVM 从 8B 头 + `.text`/`.data` 字节流加载，仅用于执行测试（准备移植给 MCU），不被 .NET 或 Rust 桌面路径调用；.NET 侧仍用 SSA 解释器、Rust 侧仍用 TreeWalk 解释器。当前加载器主要校验容器格式与解析边界，不能据此宣称它对任意不可信字节码执行了完整验证。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
 
 编译可得到 `.ecx` 与“能在特定设备执行”是不同验收项。仍需确认固件格式、能力、镜像容量和运行内存；Flow 图、依赖 PC 图像标签或游戏音频的程序不能据统一镜像格式推导为可脱机执行。[E13]
 
@@ -321,7 +320,7 @@ OCR 有三种不同部署路径：默认桌面 Tesseract、显式模型目录的
 
 ### 11.2 Flow HTTP
 
-服务当前绑定 loopback，默认端口 19391。GUI 的 `EC_FLOW_PORT` 可改端口，非正值禁用；画布的 `EC_FLOW_URL` 或 `--backend` 指定后端。该接口未提供身份认证，部署契约是本机调用。[E03][E09]
+服务当前绑定 loopback，默认端口 19391。GUI 的 `EC_FLOW_PORT` 可改端口，非正值禁用。该接口未提供身份认证，部署契约是本机调用。[E03][E09]
 
 | 方法 | 路径 | 请求或结果要点 |
 |---|---|---|
@@ -404,7 +403,6 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 | A14 | 多个 slow 条件中任一个要求更新就重算；首次 vision.changed 为未变化 | F10 | FlowExecutorTests |
 | A15 | 无限控制环触发看门狗；wait 与设备动作能响应停止，错误包含节点 ID | F10 | FlowExecutorTests、FlowServiceTests |
 | A16 | 单节点试跑直接或间接引用动作节点均拒绝；纯决策返回出口与输出 | F10 | FlowServiceTests、FlowNodeCatalogTests |
-| A17 | 画布图文件往返保留 exec、数据边、字面量、参数和 slow；新目录能动态建节点 | F10 | frontend selftest |
 | A18 | 无确认回调时动作拒绝；非视觉模型调用视觉工具拒绝；图像工具混轮拒绝 | F11 | WorkspaceToolsAndConfirmationTests、AgentOrchestratorFrameTests |
 | A19 | CLI 与 GUI 导出的目录各自符合注册集合；MCP 默认过滤需确认工具 | F11/F12 | McpServerHostTests、ToolPortBoundaryTests |
 | A20 | 声音标签完整保存再发布，同名不覆盖，JSON/WAV 不一致被拒绝 | F13 | AudioLabelTests、AudioClipRecordingTests |
@@ -421,14 +419,13 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 | 项目 | 当前事实 | 对重建的影响 |
 |---|---|---|
 | GUI 烧录 | BuildAsync 抛未实现；CLI compile 和底层 Flash 已存在 | 把编译导出与一键部署拆成两个验收项 |
-| MCU 能力预检 | 离线预检仅依据链接计划的宿主调用与 VMN1 门禁；设备能力查询、容量档案和自动下发未实施 | 不能推定任意脚本都可放入现有固件 |
+| MCU 能力预检 | 离线预检仅依据链接计划的宿主调用与 ECX（VMN1）门禁；设备能力查询、容量档案和自动下发未实施 | 不能推定任意脚本都可放入现有固件 |
 | Flow 节点扩展 | vision.label、ocr.screen、ai.agent、subgraph、动态 switch 未进入当前目录 | 不把设计设想算作既有功能 |
 | Flow 标签能力 | 服务上下文没有注入标签 Vision；有 script.run 不代表继承 GUI 全部能力 | 单独声明图节点及嵌套脚本可用能力 |
 | Flow 音频 | FlowHostContext 没有音频端口，script.run 不传音频源与脚本目录 | 不能把 GUI ECS 的声音支持扩大为 Flow 内脚本支持 |
 | Maa 覆盖范围 | 已接宿主、标签兼容和 OCR 试点；P3/P4/P5 的完整执行器、任务面板仍为后续范围 | 当前 Flow 仍沿自有 exec 执行器推进，不是已经切换为 Maa Pipeline |
 | GUI/CLI 差异 | 共用底层，但工具目录、声音与部分默认兼容档不同 | “能力对等”必须按入口实际注册与装配证明 |
 | Flow 文档选项 | Flow.md 仍列 none/tesseract/ppocr；代码目录已追加 maa | 本文依据目录与装配代码列出四种 |
-| Python 自检数 | AGENTS.md 记 43 项；本次当前代码实际通过 44 项 | 用实际输出记录验证，不复用旧数字 |
 | 能力装配约束 | 架构规定唯一装配；CLI format/ir 和 ScriptHostOptions 默认值仍直接创建空 CapabilitySet | 区分目标约束与静态例外，不声称代码已全仓消除直接构造 |
 | 空输入端口 | 桌面桥的按键回调对空 Input 使用条件调用；没有输入不一定报错 | 重建时固定“拒绝”或“无动作”的兼容策略，不能只依赖端口注释推断 |
 | LSP 与编译器 | LSP 维护独立编辑辅助分析，部分目录/签名另有定义 | 需要专门验证补全、诊断与完整编译的一致性 |
@@ -446,12 +443,9 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj -c Release --no-restore \
   --filter 'FullyQualifiedName~FlowExecutorTests|FullyQualifiedName~FlowNodeCatalogTests|FullyQualifiedName~ModuleInterfaceTests|FullyQualifiedName~AudioCapabilityTests|FullyQualifiedName~MaaBoundaryTests' \
   --verbosity minimal
-
-cd frontend
-uv run easycon-flow --self-test
 ```
 
-结果：选定 .NET 测试 **65 通过，0 失败，0 跳过**；Python 画布离线自检 **44 项通过**。构建产生已有编译警告，本次不作零警告或全量测试通过声明。最初使用 uv 离线运行时因 hatchling 未缓存未能构建，随后普通 uv 运行成功。
+结果：选定 .NET 测试 **65 通过，0 失败，0 跳过**。构建产生已有编译警告，本次不作零警告或全量测试通过声明。
 
 未执行全量 solution 测试、真实后端画布端到端检查、真实 Maa OCR 模型验收、硬件连接/烧录、真实音频采集及发行打包。第 14 节保留这些测试和验收入口，供后续使用。
 
@@ -469,11 +463,11 @@ uv run easycon-flow --self-test
 | E06 | [帧元数据](../src/EasyCon.Schema/Capture/FrameMetadata.cs)、[规范化](../src/EasyCon.Capture/FrameExecution.cs)、[帧中心](../src/EasyCon.Core/Maa/FrameHub.cs)、[硬件需求判定](../src/EasyCon.Script/Hosting/ScriptHardwareRequirements.cs) | 帧身份、坐标、实时采集需求 |
 | E07 | [标签兼容现状](Maa.md)、[Maa 宿主范围](Maa.md)、[转换器](../src/EasyCon.Core/Maa/MaaLabelConverter.cs)、[视觉适配](../src/EasyCon.Core/Maa/MaaVisionService.cs)、[评分适配](../src/EasyCon.Capture/LegacyAlgorithmAdapter.cs)、[OCR profile](../src/EasyCon.Core/Maa/MaaOcrProfile.cs) | 资源 generation、旧算法语义与 OCR 试点 |
 | E08 | [音频源](AudioSource.md)、[声音标签](AudioLabels.md)、[音频能力](../src/EasyCon.Schema/Capabilities/IAudioService.cs)、[声音会话](../src/EasyCon.Core/Capabilities/AudioLabelService.cs)、[后台识别](../src/EasyCon.Audio/AudioRecognition.cs)、[GUI 运行服务](../src/EasyCon2.Avalonia/Services/ScriptService.cs) | 平台、存储、后台峰值、失败和释放 |
-| E09 | [画布说明](../frontend/README.md)、[API 客户端](../frontend/src/easycon_flow/api.py)、[图映射](../frontend/src/easycon_flow/flowdoc.py)、[动态节点](../frontend/src/easycon_flow/nodes.py)、[自检](../frontend/src/easycon_flow/selftest.py) | 薄前端、目录驱动和图往返 |
+| E09 | 原 Python 画布前端已移除 | 不再作为当前实现 |
 | E10 | [工具契约](../src/EasyCon.Ai/LLM/Agent/Tools/IAiTool.cs)、[工具组装](../src/EasyCon.Ai/LLM/Agent/Tools/DefaultTools.cs)、[编排器](../src/EasyCon.Ai/LLM/Agent/AgentOrchestrator.cs)、[文件工具](../src/EasyCon.Ai/LLM/Agent/Tools/WorkspaceFileTools.cs)、[片段执行](../src/EasyCon.Ai/LLM/Agent/Tools/EvalEcsTool.cs)、[MCP 导出](../src/EasyCon.Ai/LLM/Agent/Mcp/McpServerHost.cs)、[客户端工厂](../src/EasyCon.Ai/LLM/ChatClientFactory.cs) | AI 工具边界、确认、视觉、并发和接口限制 |
 | E11 | [CLI 入口](../src/EasyCon2.CLI/Program.cs)、[CLI Agent](../src/EasyCon2.CLI/AgentCommand.cs)、[Flow 命令](../src/EasyCon2.CLI/FlowCommand.cs)、[Maa 命令](../src/EasyCon2.CLI/MaaHostCommand.cs)、[LSP 实现](../src/EasyCon.Lsp/EcsLanguageServer.cs) | 命令、入口差异与编辑辅助 |
 | E12 | [配置路径](../src/EasyCon.Configuration/AppPaths.cs)、[配置保存](../src/EasyCon.Configuration/ConfigManager.cs)、[通知入口](../src/EasyCon.Core/Notifications/AlertService.cs)、[渠道调度](../src/EasyCon.Core/Config/AlertDispatcher.cs)、[QQ 队列](../src/EasyCon.Core/Notifications/QQNotificationService.cs) | 数据归属、原子保存、通知生命周期 |
-| E13 | [VMN1 规格](VMNext.md)、[CVM 实现](../src/EasyCon.Vm/native/vmn_vm.c)、[CVM 构建](../ci/build-vm.sh) | 执行测试用 VMN1 CVM；设备下发链未接通 |
+| E13 | [ECX（VMN1）规格](VMNext.md)、[CVM 实现](../src/EasyCon.Vm/native/vmn_vm.c)、[CVM 构建](../ci/build-vm.sh) | 执行测试用 ECX（VMN1）CVM；设备下发链未接通 |
 | E14 | [主线 CI](../.github/workflows/ci.yml)、[Release 工作流](../.github/workflows/release.yml)、[Windows 发布](../ci/windows-x64.bat)、[macOS 发布](../ci/macos-app.sh)、[测试目录](../test/) | 发布目标和验证方式 |
 
 继续阅读建议：理解整体运行先读 Pipeline.md；需要模块兼容读 ModuleSystem.md；需要字节码兼容读 VMNext.md 并对照 CVM 实现和测试；需要图接口读 Flow.md 并核对当前节点目录；需要标签兼容读 maa/P2.md。本文对旧文档中的差异已单独列出，后续修改应同时更新相关规格。

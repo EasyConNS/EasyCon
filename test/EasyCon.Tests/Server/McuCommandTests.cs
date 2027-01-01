@@ -98,6 +98,10 @@ public sealed class McuCommandTests
         wire.Writes.Clear();
         Assert.That(await mcu.ExecuteAsync(new("flash", Bytes: [1])), Is.EqualTo(new DeviceCommandResultDto(false, 0x44)));
         Assert.That(wire.Writes, Is.EqualTo(new[] { "A585" }));
+        wire.Version = 0x46;
+        wire.Writes.Clear();
+        Assert.That(await mcu.ExecuteAsync(new("flash", Bytes: [1, 2, 3])), Is.EqualTo(new DeviceCommandResultDto(true, 0x46)));
+        Assert.That(wire.Writes, Is.EqualTo(new[] { "A585", "A50000030082", "010203" }));
     }
 
     [Test]

@@ -12,7 +12,7 @@ using ILogService = EasyCon.Core.Services.ILogService;
 namespace EasyCon2.Avalonia.Services;
 
 /// <summary>
-/// UI 本地脚本编译器：只做编译、格式化、ECX 烧录字节导出与需求分析（依赖 EasyCon.Script），
+/// UI 本地脚本编译器：只做编译、格式化、ECX/SCS 离线字节导出与需求分析（依赖 EasyCon.Script），
 /// 不装配设备/采集/识别能力，也不执行脚本——运行/停止由 <see cref="RemoteScriptService"/> 交给 server。
 /// </summary>
 public class ScriptService : IScriptCompilerService
@@ -124,7 +124,7 @@ public class ScriptService : IScriptCompilerService
         (string Source, string? FileName)? snapshot;
         lock (_compileGate)
             snapshot = _exportSource;
-        _ = stripDebug; // ECX 为纯 10B 指令流，无调试段
+        _ = stripDebug; // SCS 为纯 10B ECX 指令流，无调试段
         return ExportAsync(snapshot, stripDebug);
     }
 
@@ -167,15 +167,15 @@ public class ScriptService : IScriptCompilerService
             IEnumerable<string>? labels = string.IsNullOrWhiteSpace(fileName) ? null : LoadLabelNames(fileName);
             VmnExportResult export = await Task.Run(() => VmnExportService.Export(source, fileName, labels));
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
-                Log($"ECX 导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
+                Log($"ECX（VMN1）导出失败: {FormatDiagnosticLocation(diagnostic.Location, fileName)}: {diagnostic.Message}");
             if (!export.Success)
                 return [];
-            Log($"ECX 导出完成: {export.Bytes!.Length} 字节");
+            Log($"ECX（VMN1）导出完成: {export.Bytes!.Length} 字节");
             return export.Bytes;
         }
         catch (Exception ex)
         {
-            Log($"ECX 导出失败: {ex.Message}");
+            Log($"ECX（VMN1）导出失败: {ex.Message}");
             return [];
         }
     }
@@ -187,7 +187,7 @@ public class ScriptService : IScriptCompilerService
         {
             if (snapshot is not { } snap)
             {
-                Log("ECX 导出失败: 没有可导出的已编译脚本");
+                Log("SCS 导出失败: 没有可导出的已编译脚本");
                 return [];
             }
 
@@ -197,22 +197,22 @@ public class ScriptService : IScriptCompilerService
             foreach (Diagnostic diagnostic in export.Diagnostics.Where(d => d.IsError))
             {
                 string location = FormatDiagnosticLocation(diagnostic.Location, sourcePath);
-                Log($"ECX 导出失败: {location}: {diagnostic.Message}");
+                Log($"SCS 导出失败: {location}: {diagnostic.Message}");
             }
 
             if (!export.Success)
             {
                 if (!export.Diagnostics.Any(d => d.IsError))
-                    Log("ECX 导出失败: 脚本不满足 ECX 烧录限制");
+                    Log("SCS 导出失败: 脚本不满足 SCS 导出限制");
                 return [];
             }
 
-            Log($"ECX 导出完成: {export.Bytes!.Length} 字节");
+            Log($"SCS 导出完成: {export.Bytes!.Length} 字节");
             return export.Bytes;
         }
         catch (Exception ex)
         {
-            Log($"ECX 导出失败: {ex.Message}");
+            Log($"SCS 导出失败: {ex.Message}");
             return [];
         }
     }

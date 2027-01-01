@@ -60,7 +60,6 @@ public partial class App : Application
             _ = Task.Run(() => RunAlertStreamAsync(server, logService, appLifetime.Token));
             RemoteAudioCaptureSource audioSource = new(server);
             AudioHistoryBuffer audioHistory = new(audioSource);
-            PadConnection drawingPad = new(server, "drawing");
             var scriptService = new RemoteScriptService(server, logService);
             server.Start();
             // Linux 平台暂无底层控制实现，先用 Mock 占位；VPadService（虚拟手柄）改为组合根构造后
@@ -96,7 +95,7 @@ public partial class App : Application
                 return window;
             });
             windowService.Register(WindowKeys.DrawingBoard, () => DrawingBoardWindow.Create(
-                new RemoteDrawingRunner(drawingPad, () => deviceService.IsConnected), new SkiaImageProcessor(), uiDispatcher, logService));
+                new RemoteDrawingRunner(deviceService.SharedPad, () => deviceService.IsConnected), new SkiaImageProcessor(), uiDispatcher, logService));
             var mainWindow = new MainWindow { DataContext = mainWindowViewModel };
             desktop.MainWindow = mainWindow;
             // 显式关停，不用 OnMainWindowClose：其 TryShutdown 会被关停瞬间仍在窗口列表里的
@@ -114,7 +113,7 @@ public partial class App : Application
             // 预热按键映射窗口所需的资源（Icons.json / 控制器 SVG），避免首次打开时延迟闪现
             UiPreloader.Warmup();
 
-            WireExitCleanup(desktop, controllerService, captureService, deviceService, scriptService, audioSource, audioHistory, drawingPad, appLifetime, server, logService);
+            WireExitCleanup(desktop, controllerService, captureService, deviceService, scriptService, audioSource, audioHistory, appLifetime, server, logService);
         }
         base.OnFrameworkInitializationCompleted();
     }
@@ -212,7 +211,7 @@ public partial class App : Application
     }
 
     /// <summary>关窗清理：desktop.Exit 单一清理入口，服务释放统一在此（带防御）。</summary>
-    private static void WireExitCleanup(IClassicDesktopStyleApplicationLifetime desktop, IControllerService controllerService, ICaptureService captureService, IDeviceService deviceService, IScriptService scriptService, IAudioCaptureSource audioSource, AudioHistoryBuffer audioHistory, PadConnection drawingPad, CancellationTokenSource appLifetime, ConnectedServer server, CoreLogService logService)
+    private static void WireExitCleanup(IClassicDesktopStyleApplicationLifetime desktop, IControllerService controllerService, ICaptureService captureService, IDeviceService deviceService, IScriptService scriptService, IAudioCaptureSource audioSource, AudioHistoryBuffer audioHistory, CancellationTokenSource appLifetime, ConnectedServer server, CoreLogService logService)
     {
         desktop.Exit += (_, _) =>
         {
@@ -223,7 +222,6 @@ public partial class App : Application
             try { audioSource.Dispose(); } catch { }
             try { if (deviceService is IDisposable dd) dd.Dispose(); } catch { }
             try { if (scriptService is IDisposable sd) sd.Dispose(); } catch { }
-            try { drawingPad.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(2)); } catch { }
 #pragma warning disable VSTHRD002 // Exit 事件为同步签名：只能限时同步等待异步服务收尾
             try { server.ShutdownAsync().Wait(TimeSpan.FromSeconds(6)); } catch { }
 #pragma warning restore VSTHRD002

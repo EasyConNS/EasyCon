@@ -19,6 +19,7 @@ public sealed class RemoteControllerSession : IControllerDevice
     private readonly ConnectedServer _server;
     private readonly ILogService _log;
     private readonly PadConnection _pad;
+    private readonly bool _ownsPad;
     private readonly RemotePadCommandChannel? _commands;
     private readonly Channel<PadFrameDto> _frames;
     private readonly CancellationTokenSource _cts = new();
@@ -27,11 +28,17 @@ public sealed class RemoteControllerSession : IControllerDevice
     private readonly SwitchReport _report = new();
 
     public RemoteControllerSession(ConnectedServer server, ILogService log, RemotePadCommandChannel? commands = null)
+        : this(server, log, commands, null)
+    {
+    }
+
+    public RemoteControllerSession(ConnectedServer server, ILogService log, RemotePadCommandChannel? commands, PadConnection? sharedPad)
     {
         _server = server;
         _log = log;
         _commands = commands;
-        _pad = new PadConnection(server, "ui");
+        _ownsPad = sharedPad == null;
+        _pad = sharedPad ?? new PadConnection(server, "ui");
         _frames = Channel.CreateBounded<PadFrameDto>(new BoundedChannelOptions(512)
         {
             SingleReader = true,
@@ -39,6 +46,8 @@ public sealed class RemoteControllerSession : IControllerDevice
         });
         _writer = Task.Run(WriteLoopAsync);
     }
+
+    internal PadConnection InputPad => _pad;
 
     private McuStateDto? Mcu => _server.Snapshot?.Mcu;
 
@@ -142,7 +151,10 @@ public sealed class RemoteControllerSession : IControllerDevice
         _cts.Cancel();
         _frames.Writer.TryComplete();
         try { _writer.Wait(TimeSpan.FromSeconds(1)); } catch (Exception) { }
-        try { _pad.CloseAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+        if (_ownsPad)
+        {
+            try { _pad.CloseAsync().Wait(TimeSpan.FromSeconds(2)); } catch (Exception) { }
+        }
         _cts.Dispose();
     }
 

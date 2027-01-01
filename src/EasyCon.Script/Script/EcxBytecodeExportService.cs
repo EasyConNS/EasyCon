@@ -7,7 +7,7 @@ namespace EasyCon.Core.Script;
 
 public sealed record EcxBytecodeExportOptions
 {
-    /// <summary>兼容调用方保留的标题；原始 ECX 不写标题段。</summary>
+    /// <summary>兼容调用方保留的标题；SCS 原始流不写标题段。</summary>
     public string Title { get; init; } = "";
 }
 
@@ -25,9 +25,9 @@ public sealed class EcxBytecodeExportResult
 }
 
 /// <summary>
-/// 将 ECS 脚本源码直接导出为 ECX 字节流（10B 大端定长记录）。
-/// 上位机烧录到 ECX 虚拟机时按 .ecx 后缀保存/下发原始 ECX 内容。
-/// 严格拒绝违反 ECX 限制的脚本：函数有参数或返回值、非全局变量、识图/OCR 等命令。
+/// 将 ECS 脚本源码直接导出为 SCS（10B ECX）字节流（10B 大端定长记录）。
+/// 上位机交给独立 PSC 编辑器烧录时按 .scs 后缀保存/下发原始 SCS 内容。
+/// 严格拒绝违反 SCS 限制的脚本：函数有参数或返回值、非全局变量、识图/OCR 等命令。
 /// 下划线 `_NAME` 常量直接内联其值，不导出数值选项和标题段。
 /// </summary>
 public static class EcxBytecodeExportService

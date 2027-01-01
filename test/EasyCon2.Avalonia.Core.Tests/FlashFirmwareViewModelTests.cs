@@ -86,7 +86,7 @@ public class FlashFirmwareViewModelTests
         {
             Commands.Add(request);
             await Task.Delay(5, token).ConfigureAwait(false);
-            return new(FlashResult && Version == 0x45, Version);
+            return new(FlashResult && Version >= 0x45, Version);
         }
 
         public bool UnPair() => false;
@@ -180,13 +180,13 @@ public class FlashFirmwareViewModelTests
     private static Dictionary<string, string> Locale() => new()
     {
         ["Text.Msg.CompileStart"] = "开始编译...",
-        ["Text.Msg.VersionMismatch"] = "固件版本不匹配 (当前: 0x{0:X2}，需要: 0x{1:X2})，请先更新固件",
+        ["Text.Msg.VersionMismatch"] = "固件版本不匹配 (当前: 0x{0:X2}，最低需要: 0x{1:X2})，请先更新固件",
         ["Text.Msg.Flashing"] = "正在烧录 ({0} 字节)...",
         ["Text.Msg.FlashOk"] = "烧录成功",
         ["Text.Msg.FlashFail"] = "烧录失败",
         ["Text.Msg.FlashError"] = "烧录失败: {0}",
         ["Text.Msg.ConnectFirst"] = "请先连接单片机",
-        ["Text.Msg.Ecx10BUsePscEditor"] = "ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录",
+        ["Text.Msg.ScsUsePscEditor"] = "SCS（10B ECX）字节码已生成，请使用独立的 PSC 编辑器进行烧录",
     };
 
     private static (FakeLogService Log, List<string> OffThreadKeys, List<string> Statuses, FlashFirmwareViewModel ViewModel) RunCompileFlash(
@@ -268,8 +268,36 @@ public class FlashFirmwareViewModelTests
                 Assert.That(offThreadKeys, Is.Empty);
                 Assert.That(device.Commands.Select(command => command.Op), Is.EqualTo(new[] { "flash" }));
                 Assert.That(log.Messages, Is.Empty);
-                Assert.That(statuses, Does.Contain("固件版本不匹配 (当前: 0x44，需要: 0x45)，请先更新固件"));
+                Assert.That(statuses, Does.Contain("固件版本不匹配 (当前: 0x44，最低需要: 0x45)，请先更新固件"));
                 Assert.That(statuses.Any(message => message.StartsWith("烧录失败", StringComparison.Ordinal)), Is.False);
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+        }
+    }
+
+    [Test]
+    public void CompileFlash_NewerFirmwareVersion_SucceedsAsBackwardCompatible()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService { Version = 0x46 };
+            var (log, offThreadKeys, statuses, _) = RunCompileFlash(context, device, [1, 2, 3]);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(offThreadKeys, Is.Empty);
+                Assert.That(device.Commands.Select(command => command.Op), Is.EqualTo(new[] { "flash" }));
+                Assert.That(log.Messages, Is.Empty);
+                Assert.That(statuses, Does.Contain("烧录成功"));
+                Assert.That(statuses.Any(message => message.StartsWith("固件版本不匹配", StringComparison.Ordinal)), Is.False);
             });
         }
         finally
@@ -340,7 +368,7 @@ public class FlashFirmwareViewModelTests
             Assert.Multiple(() =>
             {
                 Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
-                Assert.That(statuses, Does.Contain("ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
+                Assert.That(statuses, Does.Contain("SCS（10B ECX）字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
             });
         }
         finally
@@ -491,7 +519,7 @@ public class FlashFirmwareViewModelTests
             {
                 Assert.That(script.CompiledFormats, Is.EqualTo(new[] { EcxFormat.Ecx10B }));
                 Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
-                Assert.That(statuses, Does.Contain("ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
+                Assert.That(statuses, Does.Contain("SCS（10B ECX）字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
                 Assert.That(statuses.Any(message => message.StartsWith("正在烧录", StringComparison.Ordinal)), Is.False);
                 Assert.That(statuses, Does.Not.Contain("请先连接单片机"));
                 Assert.That(device.Commands, Is.Empty);

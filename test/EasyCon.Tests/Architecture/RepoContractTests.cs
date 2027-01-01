@@ -620,7 +620,7 @@ public class RepoContractTests
     {
         Regex backticked = new("`([^`]+)`");
         Regex looksLikeRepoPath = new(
-            @"^(src|test|docs|ci|tools|frontend|\.github)/",
+            @"^(src|test|docs|ci|tools|\.github)/",
             RegexOptions.IgnoreCase);
 
         List<string> missing = [];

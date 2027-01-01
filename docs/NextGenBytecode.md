@@ -1,6 +1,6 @@
 # NextGen ECS 执行架构设计：PC TreeWalk + MCU 精简字节码
 
-状态：**🗄️ 历史设计存档（ECL2）**。ECL2 已不再作为 MCU 目标格式：.NET 与 Rust 两侧编译器库现均输出 VMN1（见 [VMNext.md](VMNext.md)），ECL2 仅保留在 `nextgen/ecs-run/tests/` 中作为对比测试；原 C99 lean VM 与 CLI compile/lsp/flow 子命令已删除。PC 侧 Rust TreeWalk 与 .NET SSA 解释器不变。下文保留 2026-12-17 时的 ECL2 设计记录。
+状态：**🗄️ 历史设计存档（ECL2）**。ECL2 已不再作为 MCU 目标格式：.NET 与 Rust 两侧编译器库现均输出 ECX（VMN1）（见 [VMNext.md](VMNext.md)），ECL2 仅保留在 `nextgen/ecs-run/tests/` 中作为对比测试；原 C99 lean VM 与 CLI compile/lsp/flow 子命令已删除。PC 侧 Rust TreeWalk 与 .NET SSA 解释器不变。下文保留 2026-12-17 时的 ECL2 设计记录。
 
 ## 0. 本轮已定方向（决策记录）
 

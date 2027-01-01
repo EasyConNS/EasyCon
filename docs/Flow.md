@@ -2,10 +2,10 @@
 
 > **暂停开发，入口已停用**：GUI 不启动 HTTP 接口、不注册 Flow 工具；CLI 不注册 Flow 命令，仅保留独立 server 入口 `serve`。下文仅记录保留的实现，不代表当前可用入口。
 > **定位**：EasyCon PC 侧节点编排系统——`*.flow.json` 图格式、节点目录与语义、
-> 执行模型（看门狗 / 计时 / 停止 / 慢感知）、HTTP 与 MCP 接口、Python 画布前端。
+> 执行模型（看门狗 / 计时 / 停止 / 慢感知）、HTTP 与 MCP 接口。
 > 权威源：`src/EasyCon.Core/Flow/`（`FlowGraph` / `FlowNodeCatalog` / `FlowNodeRuntime` /
-> `FlowExecutor` / `FlowServiceState` / `FlowServiceHttp` / `FlowServiceTools`）与
-> `frontend/src/easycon_flow/`。冲突时以代码为准并修本文。
+> `FlowExecutor` / `FlowServiceState` / `FlowServiceHttp` / `FlowServiceTools`）。
+> 冲突时以代码为准并修本文。
 > 相关文档：能力装配见 [Framework.md](Framework.md)，脚本语言见 [Script.md](Script.md)，
 > 字节码契约见 [VMNext.md](VMNext.md)。
 
@@ -14,8 +14,8 @@
 1. **图只在 PC 执行**。烧录单片机的产物永远只有纯 ECS 脚本（`.ecx`）；图不参与编译、不提供烧录入口。
 2. **图是编排，不是语言**。图里的决策能力只有 `compare` / `text.contains` / `state.step`
    （外加感知节点）——复杂逻辑一律走 `script.run` 逃逸阀（写 ECS，拿 `ARG` 传参、`PRINT` 回传）。
-3. **节点功能全部由后端提供**。前端（Python 画布）不含任何节点实现；节点类型、端口、参数 schema
-   来自 `GET /api/nodes`，其源头是 `FlowNodeCatalog`。后端加节点不需要改前端。
+3. **节点功能全部由后端提供**。客户端不含任何节点实现；节点类型、端口、参数 schema
+   来自 `GET /api/nodes`，其源头是 `FlowNodeCatalog`。后端加节点不需要改客户端。
 4. **危险操作 fail-closed**：单节点试跑拒绝 actuation 层；MCP 默认不导出需要确认的工具。
 
 ---
@@ -200,8 +200,7 @@ FlowExecutor.Run(token)
 
 ## 4. HTTP API（loopback，无鉴权）
 
-历史默认端口 **19391**（`ServeCommand --port` 的默认值）。当前 GUI 不监听该端口；前端用
-`--backend` 指定后端地址（默认 `http://127.0.0.1:19391`）。绑定 `127.0.0.1`，不要暴露到外网。
+历史默认端口 **19391**（`ServeCommand --port` 的默认值）。当前 GUI 不监听该端口；绑定 `127.0.0.1`，不要暴露到外网。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -254,39 +253,7 @@ FlowExecutor.Run(token)
 
 ---
 
-## 6. Python 画布前端（`frontend/`）
-
-技术栈 PySide6 + NodeGraphQt（不引入 ComfyUI/torch）；环境用 **uv** 管理
-（`pyproject.toml` + `uv.lock`，`src/` 布局，console script `easycon-flow`）。
-详见 [`frontend/README.md`](../frontend/README.md)。
-
-| 文件 | 职责 |
-|---|---|
-| `frontend/pyproject.toml` / `uv.lock` / `.python-version` | 依赖与锁定（PEP 621 + uv）；Python 固定 3.14 |
-| `frontend/src/easycon_flow/flowdoc.py` | flow.json 文档模型 + 画布映射（纯 Python，无 Qt，可单测） |
-| `frontend/src/easycon_flow/api.py` | 后端 HTTP 客户端 |
-| `frontend/src/easycon_flow/nodes.py` | 目录 → NodeGraphQt 节点类；画布 ↔ 状态搬运（含预置属性名冲突规避 `p_` 前缀）；参数在节点体内嵌同值控件（bool/int/enum 直接编辑，path 带「…」选文件，text 带多行编辑对话框，与右侧属性面板双向同步） |
-| `frontend/src/easycon_flow/window.py` | 主窗口：画布 / 节点库 / 属性（含 slow） / 设备面板 / 运行面板 |
-| `frontend/src/easycon_flow/selftest.py` | 离线自检 + 对真后端的端到端往返（`--backend`） |
-| `frontend/src/easycon_flow/uitest.py` | 无头 UI 冒烟（建窗、载图、跑图、试跑节点；需要后端） |
-
-启动与自检：
-
-```bash
-cd frontend
-uv sync                                  # 建 .venv 并按 uv.lock 装依赖
-uv run easycon-flow                      # 打开界面（等价 ./run.sh）
-uv run easycon-flow --self-test          # 离线自检（断言数随实现变化，以输出为准）
-uv run easycon-flow --self-test --backend http://127.0.0.1:19391   # 追加真后端往返检查（flow 后端当前不随 GUI/CLI 启动）
-QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://127.0.0.1:19391
-```
-
-依赖坑：NodeGraphQt 0.6.x 仍 `import distutils`，Python ≥3.12 已移除该模块 →
-`pyproject.toml` 里的 `setuptools` 是**必需项**（提供兼容层）。
-
----
-
-## 7. 已知限制与挂账
+## 6. 已知限制与挂账
 
 | 项 | 现状 / 原因 |
 |---|---|
@@ -298,6 +265,6 @@ QT_QPA_PLATFORM=offscreen uv run python -m easycon_flow.uitest --backend http://
 | 数据入边新鲜度 | 纯数据边（上游不在 exec 路径上）整轮只求值一次（§1.3）；需要逐轮新鲜时把来源节点接进 exec 路径 |
 | `slow` 与 GUI 联动（暂停/继续） | 未实现：目前只有停止（协作式取消），没有暂停/单步 |
 
-> 新增节点必须同时登记 `FlowNodeCatalog`（前端据此渲染）与 `FlowNodeRuntime`（执行语义）；
+> 新增节点必须同时登记 `FlowNodeCatalog`（客户端据此渲染）与 `FlowNodeRuntime`（执行语义）；
 > `FlowNodeCatalogTests.Catalog_EveryNodeTypeIsImplementedByRuntime` 会遍历目录逐个执行，
 > 抓出「目录里有、运行时没有」的漂移。

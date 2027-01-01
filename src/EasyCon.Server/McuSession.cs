@@ -427,7 +427,8 @@ public sealed class McuSession : IAsyncDisposable
     private DeviceCommandResultDto Flash(byte[] bytes)
     {
         int version = _controller.GetVersion();
-        return new(version == McuProtocol.FlashVersion && _controller.Flash(bytes), version);
+        // 烧录协议按最低兼容版本判断：高于 FlashVersion 的固件视为向后兼容。
+        return new(version >= McuProtocol.FlashVersion && _controller.Flash(bytes), version);
     }
 
     private DeviceCommandResultDto Reset()

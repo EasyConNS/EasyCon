@@ -133,8 +133,8 @@
     <x:String x:Key="Text.Msg.CompileStart">Compiling...</x:String>
     <x:String x:Key="Text.Msg.CompileFailFlash">Compile failed, cannot flash</x:String>
     <x:String x:Key="Text.Msg.CompileEmptyFlash">Compile produced no output, cannot flash</x:String>
-    <x:String x:Key="Text.Msg.Ecx10BUsePscEditor">ECX 10B bytecode generated; use the standalone PSC editor to flash it</x:String>
-    <x:String x:Key="Text.Msg.VersionMismatch">Firmware version mismatch (current: 0x{0:X2}, required: 0x{1:X2}), please update the firmware</x:String>
+    <x:String x:Key="Text.Msg.ScsUsePscEditor">SCS (10B ECX) bytecode generated; use the standalone PSC editor to flash it</x:String>
+    <x:String x:Key="Text.Msg.VersionMismatch">Firmware version mismatch (current: 0x{0:X2}, minimum required: 0x{1:X2}), please update the firmware</x:String>
     <x:String x:Key="Text.Msg.Flashing">Flashing ({0} bytes)...</x:String>
     <x:String x:Key="Text.Msg.FlashOk">Flash succeeded</x:String>
     <x:String x:Key="Text.Msg.FlashFail">Flash failed</x:String>

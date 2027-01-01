@@ -67,7 +67,7 @@ public partial class ScriptServiceTests
             Assert.That(cliEquivalent.Success, Is.True, string.Join("; ", cliEquivalent.Diagnostics));
             Assert.That(guiBytes, Is.EqualTo(cliEquivalent.Bytes));
             Assert.That(log.Snapshot(), Does.Not.Contain("v1 Assemble"));
-            Assert.That(log.Snapshot(), Does.Contain("ECX 导出完成: " + guiBytes.Length + " 字节"));
+            Assert.That(log.Snapshot(), Does.Contain("SCS 导出完成: " + guiBytes.Length + " 字节"));
         });
     }
 
@@ -109,7 +109,7 @@ public partial class ScriptServiceTests
 
         Assert.That(await service.CompileAsync("RETURN OCR_INIT(\"eng\")\n", null), Is.True);
         Assert.That(await service.BuildAsync(stripDebug: true), Is.Empty);
-        Assert.That(log.Snapshot().Any(message => message.Contains("ECX 导出失败", StringComparison.Ordinal)),
+        Assert.That(log.Snapshot().Any(message => message.Contains("SCS 导出失败", StringComparison.Ordinal)),
             Is.True);
     }
 
@@ -120,7 +120,7 @@ public partial class ScriptServiceTests
         FakeLogService log = new();
         ScriptService service = new(log);
         string reads = string.Concat(Enumerable.Range(1, callCount).Select(i => $"$data{i} = OCR_CONF()\n"));
-        string scriptText = "# 多条 ECX 导出违规应全部列出\n" + reads;
+        string scriptText = "# 多条 SCS 导出违规应全部列出\n" + reads;
         string path = CreateScriptFile("ecx-limit.ecs", scriptText);
 
         var (compiled, bytes) = await service.CompileAndBuildAsync(scriptText, path, stripDebug: true);
@@ -132,9 +132,9 @@ public partial class ScriptServiceTests
             Assert.That(compiled, Is.True);
             Assert.That(bytes, Is.Empty);
             Assert.That(fullExport.Success, Is.False);
-            Assert.That(messages.Count(m => m.StartsWith("ECX 导出失败: ", StringComparison.Ordinal) &&
+            Assert.That(messages.Count(m => m.StartsWith("SCS 导出失败: ", StringComparison.Ordinal) &&
                 m.Contains("ECX 不支持内置函数", StringComparison.Ordinal)), Is.EqualTo(expectedCount));
-            Assert.That(messages.Any(m => m.StartsWith("ECX 导出失败: ") && m.Contains("ecx-limit.ecs") && m.EndsWith(fullExport.Diagnostics.First(d => d.IsError).Message)), Is.True);
+            Assert.That(messages.Any(m => m.StartsWith("SCS 导出失败: ") && m.Contains("ecx-limit.ecs") && m.EndsWith(fullExport.Diagnostics.First(d => d.IsError).Message)), Is.True);
         });
     }
 
@@ -150,7 +150,7 @@ public partial class ScriptServiceTests
         byte[] bytes = await service.BuildAsync(stripDebug: true);
 
         Assert.That(bytes, Is.Empty);
-        Assert.That(log.Snapshot(), Does.Contain("ECX 导出失败: 没有可导出的已编译脚本"));
+        Assert.That(log.Snapshot(), Does.Contain("SCS 导出失败: 没有可导出的已编译脚本"));
     }
 
     private sealed class CompileContinuationContext : SynchronizationContext
