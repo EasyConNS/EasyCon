@@ -51,24 +51,6 @@
             </Border>
 
             <Border Classes="settings-card"
-                    x:Name="FeatureFirmwareCard">
-                <StackPanel Spacing="12">
-                    <TextBlock Classes="card-title"
-                               Text="{loc:Translate Text.Feature.Firmware}"/>
-                    <Grid Classes="feature-row"
-                          ColumnDefinitions="*,Auto"
-                          ColumnSpacing="10">
-                        <ComboBox ItemsSource="{Binding Firmware.FirmwareOptions}"
-                                  SelectedItem="{Binding Firmware.SelectedFirmware}"
-                                  HorizontalAlignment="Stretch"/>
-                        <Button Grid.Column="1"
-                                Content="{loc:Translate Text.Feature.Generate}"
-                                Command="{Binding Firmware.GenerateFirmwareCommand}"/>
-                    </Grid>
-                </StackPanel>
-            </Border>
-
-            <Border Classes="settings-card"
                     x:Name="FeatureControllerCard">
                 <Grid Classes="feature-row"
                       ColumnDefinitions="*,Auto">

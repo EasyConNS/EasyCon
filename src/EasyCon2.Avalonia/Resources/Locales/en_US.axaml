@@ -133,6 +133,7 @@
     <x:String x:Key="Text.Msg.CompileStart">Compiling...</x:String>
     <x:String x:Key="Text.Msg.CompileFailFlash">Compile failed, cannot flash</x:String>
     <x:String x:Key="Text.Msg.CompileEmptyFlash">Compile produced no output, cannot flash</x:String>
+    <x:String x:Key="Text.Msg.Ecx10BUsePscEditor">ECX 10B bytecode generated; use the standalone PSC editor to flash it</x:String>
     <x:String x:Key="Text.Msg.VersionMismatch">Firmware version mismatch (current: 0x{0:X2}, required: 0x{1:X2}), please update the firmware</x:String>
     <x:String x:Key="Text.Msg.Flashing">Flashing ({0} bytes)...</x:String>
     <x:String x:Key="Text.Msg.FlashOk">Flash succeeded</x:String>
@@ -142,15 +143,6 @@
     <x:String x:Key="Text.Msg.ClearFlashOk">Flash cleared</x:String>
     <x:String x:Key="Text.Msg.ClearFlashFail">Failed to clear flash</x:String>
     <x:String x:Key="Text.Msg.ClearFlashError">Failed to clear flash: {0}</x:String>
-    <x:String x:Key="Text.Msg.NoScriptForFirmware">No script for firmware generation</x:String>
-    <x:String x:Key="Text.Msg.CompileFailFirmware">Compile failed, cannot generate firmware</x:String>
-    <x:String x:Key="Text.Msg.CompileEmptyFirmware">Compile produced no output, cannot generate firmware</x:String>
-    <x:String x:Key="Text.Msg.FirmwareGenerateStart">Generating firmware ({0})...</x:String>
-    <x:String x:Key="Text.Msg.FirmwareDirMissing">Firmware directory missing - check the Firmware folder next to the program</x:String>
-    <x:String x:Key="Text.Msg.FirmwareFileMissing">No firmware file found for {0}</x:String>
-    <x:String x:Key="Text.Msg.FirmwareGenerated">Firmware generated: {0}</x:String>
-    <x:String x:Key="Text.Msg.FirmwareError">Firmware generation failed: {0}</x:String>
-
     <!-- Recording -->
     <x:String x:Key="Text.Btn.RecordStart">Record Script</x:String>
     <x:String x:Key="Text.Btn.RecordStop">Stop Recording</x:String>
@@ -244,8 +236,6 @@
     <!-- Feature center page -->
     <x:String x:Key="Text.Feature.CompileFlash">Compile &amp; Flash</x:String>
     <x:String x:Key="Text.Feature.ClearFlash">Clear Flash</x:String>
-    <x:String x:Key="Text.Feature.Generate">Generate</x:String>
-    <x:String x:Key="Text.Feature.Firmware">Firmware</x:String>
     <x:String x:Key="Text.Feature.RemoteRun">Remote Run</x:String>
     <x:String x:Key="Text.Feature.RemoteStop">Remote Stop</x:String>
     <x:String x:Key="Text.Feature.ControllerBt">Bluetooth Controller</x:String>

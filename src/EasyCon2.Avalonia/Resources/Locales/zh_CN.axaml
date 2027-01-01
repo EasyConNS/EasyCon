@@ -133,6 +133,7 @@
     <x:String x:Key="Text.Msg.CompileStart">开始编译...</x:String>
     <x:String x:Key="Text.Msg.CompileFailFlash">编译失败，无法烧录</x:String>
     <x:String x:Key="Text.Msg.CompileEmptyFlash">编译结果为空，无法烧录</x:String>
+    <x:String x:Key="Text.Msg.Ecx10BUsePscEditor">ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录</x:String>
     <x:String x:Key="Text.Msg.VersionMismatch">固件版本不匹配 (当前: 0x{0:X2}，需要: 0x{1:X2})，请先更新固件</x:String>
     <x:String x:Key="Text.Msg.Flashing">正在烧录 ({0} 字节)...</x:String>
     <x:String x:Key="Text.Msg.FlashOk">烧录成功</x:String>
@@ -142,15 +143,6 @@
     <x:String x:Key="Text.Msg.ClearFlashOk">清除烧录成功</x:String>
     <x:String x:Key="Text.Msg.ClearFlashFail">清除烧录失败</x:String>
     <x:String x:Key="Text.Msg.ClearFlashError">清除烧录失败: {0}</x:String>
-    <x:String x:Key="Text.Msg.NoScriptForFirmware">没有可生成固件的脚本</x:String>
-    <x:String x:Key="Text.Msg.CompileFailFirmware">编译失败，无法生成固件</x:String>
-    <x:String x:Key="Text.Msg.CompileEmptyFirmware">编译结果为空，无法生成固件</x:String>
-    <x:String x:Key="Text.Msg.FirmwareGenerateStart">正在生成固件 ({0})...</x:String>
-    <x:String x:Key="Text.Msg.FirmwareDirMissing">固件目录不存在，请确认程序Firmware目录下是否有对应固件文件</x:String>
-    <x:String x:Key="Text.Msg.FirmwareFileMissing">未找到 {0} 对应的固件文件</x:String>
-    <x:String x:Key="Text.Msg.FirmwareGenerated">固件已生成: {0}</x:String>
-    <x:String x:Key="Text.Msg.FirmwareError">生成固件失败: {0}</x:String>
-
     <!-- 录制 -->
     <x:String x:Key="Text.Btn.RecordStart">录制脚本</x:String>
     <x:String x:Key="Text.Btn.RecordStop">停止录制</x:String>
@@ -244,8 +236,6 @@
     <!-- 功能中心页 -->
     <x:String x:Key="Text.Feature.CompileFlash">编译烧录</x:String>
     <x:String x:Key="Text.Feature.ClearFlash">清除烧录</x:String>
-    <x:String x:Key="Text.Feature.Generate">生成</x:String>
-    <x:String x:Key="Text.Feature.Firmware">固件</x:String>
     <x:String x:Key="Text.Feature.RemoteRun">远程运行</x:String>
     <x:String x:Key="Text.Feature.RemoteStop">远程停止</x:String>
     <x:String x:Key="Text.Feature.ControllerBt">蓝牙手柄设置</x:String>

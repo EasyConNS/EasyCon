@@ -5,27 +5,20 @@ using EasyCon.Protocol;
 using EasyCon2.Avalonia.Localization;
 using EasyCon2.Avalonia.Services;
 using System;
-using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows.Input;
 
 namespace EasyCon2.Avalonia.Connection;
 
 /// <summary>
-/// 本地编译与生成固件；版本校验和设备写入由服务端在同一条命令内执行。
+/// 本地编译与烧录脚本；版本校验和设备写入由服务端在同一条命令内执行。
 /// </summary>
 public partial class FlashFirmwareViewModel : ObservableObject
 {
-    /// <summary>HexWriter 写入脚本的偏移。</summary>
-    private const int FirmwareScriptOffset = 924;
-
     private readonly IDeviceService _deviceService;
     private readonly IScriptCompilerService _scriptService;
     private readonly IUiDispatcher _ui;
-    private readonly IFileStorage _fileStorage;
-    private readonly IFileSystem _fileSystem;
     private readonly Func<string?> _getEditorText;
     private readonly Func<string?> _getScriptPath;
     private readonly Func<string?> _getProjectDirectory;
@@ -34,16 +27,8 @@ public partial class FlashFirmwareViewModel : ObservableObject
     [ObservableProperty]
     private bool _isFlashing = false;
 
-    // 固件类型列表
-    [ObservableProperty]
-    private ObservableCollection<string> _firmwareOptions = new() { "leonardo" };
-
-    [ObservableProperty]
-    private string _selectedFirmware = "leonardo";
-
     public ICommand CompileFlashCommand { get; }
     public ICommand ClearFlashCommand { get; }
-    public ICommand GenerateFirmwareCommand { get; }
     public ICommand ConfirmExportCommand { get; }
     public ICommand CancelExportCommand { get; }
 
@@ -68,30 +53,29 @@ public partial class FlashFirmwareViewModel : ObservableObject
     [ObservableProperty]
     private EcxFormat _selectedFormat;
 
-    private enum ExportAction { Burn, Firmware }
-    private ExportAction _pendingExport;
+    public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, IUiDispatcher uiDispatcher)
+        : this(deviceService, scriptService, logService, getEditorText, getScriptPath, () => null, uiDispatcher)
+    {
+    }
 
-    public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, Func<string?> getProjectDirectory, IUiDispatcher uiDispatcher, IFileStorage? fileStorage = null, IFileSystem? fileSystem = null)
+    public FlashFirmwareViewModel(IDeviceService deviceService, IScriptCompilerService scriptService, ILogService logService, Func<string?> getEditorText, Func<string?> getScriptPath, Func<string?> getProjectDirectory, IUiDispatcher uiDispatcher)
     {
         _deviceService = deviceService;
         _scriptService = scriptService;
         _ = logService; // 保留构造签名兼容；功能中心操作日志改由页面状态文本展示
         _ui = uiDispatcher;
-        _fileStorage = fileStorage ?? new LocalFileStorage();
-        _fileSystem = fileSystem ?? LocalFileSystem.Instance;
         _getEditorText = getEditorText;
         _getScriptPath = getScriptPath;
         _getProjectDirectory = getProjectDirectory;
 
         CompileFlashCommand = new AsyncRelayCommand(CompileFlashAsync);
         ClearFlashCommand = new AsyncRelayCommand(ClearFlashAsync);
-        GenerateFirmwareCommand = new AsyncRelayCommand(GenerateFirmwareAsync);
         ConfirmExportCommand = new AsyncRelayCommand(ConfirmExportAsync);
         CancelExportCommand = new RelayCommand(CancelExport);
     }
 
     /// <summary>探测两种格式可行性并打开选择弹框；均不可生成时记录错误不弹框。</summary>
-    private async Task OpenExportDialogAsync(ExportAction action)
+    private async Task OpenExportDialogAsync()
     {
         var editorText = _getEditorText();
         ExportFormatProbe probe = await _scriptService.ProbeFormatsAsync(editorText!, _getScriptPath());
@@ -104,8 +88,8 @@ public partial class FlashFirmwareViewModel : ObservableObject
         CanVmn1 = probe.CanVmn1;
         Reason10B = probe.Reason10B;
         ReasonVmn1 = probe.ReasonVmn1;
-        SelectedFormat = probe.Can10B ? EcxFormat.Ecx10B : EcxFormat.Vmn1;
-        _pendingExport = action;
+        // 烧录走本程序支持的 ECX；仅当 ECX 不可生成时回退 ECX 10B（由 PSC 编辑器烧录）。
+        SelectedFormat = probe.CanVmn1 ? EcxFormat.Vmn1 : EcxFormat.Ecx10B;
         IsExportDialogOpen = true;
     }
 
@@ -114,11 +98,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
     private async Task ConfirmExportAsync()
     {
         IsExportDialogOpen = false;
-        EcxFormat format = SelectedFormat;
-        if (_pendingExport == ExportAction.Burn)
-            await DoFlashAsync(format);
-        else
-            await DoFirmwareAsync(format);
+        await DoFlashAsync(SelectedFormat);
     }
 
     private Task ShowStatusAsync(string message) => _ui.InvokeAsync(() =>
@@ -136,18 +116,6 @@ public partial class FlashFirmwareViewModel : ObservableObject
 
     private async Task CompileFlashAsync()
     {
-        if (!_deviceService.IsConnected)
-        {
-            await ShowLocalizedStatusAsync("Text.Msg.ConnectFirst");
-            return;
-        }
-
-        if (!_deviceService.SupportsLegacyCommands)
-        {
-            await ShowStatusAsync("当前连接不支持伊机控离线脚本烧录，请使用电脑端运行脚本。");
-            return;
-        }
-
         var editorText = _getEditorText();
         if (string.IsNullOrWhiteSpace(editorText))
         {
@@ -158,7 +126,7 @@ public partial class FlashFirmwareViewModel : ObservableObject
         if (IsFlashing)
             return;
 
-        await OpenExportDialogAsync(ExportAction.Burn);
+        await OpenExportDialogAsync();
     }
 
     private async Task DoFlashAsync(EcxFormat format)
@@ -185,7 +153,28 @@ public partial class FlashFirmwareViewModel : ObservableObject
                 return;
             }
 
-            SaveFlashBinary(bytes, _getProjectDirectory());
+            SaveFlashBinary(bytes, format);
+
+            // 不同格式使用各自的烧录方式：ECX 10B 交由独立 PSC 编辑器烧录，本程序不下发单片机烧录协议。
+            if (format == EcxFormat.Ecx10B)
+            {
+                await ShowLocalizedStatusAsync("Text.Msg.Ecx10BUsePscEditor");
+                return;
+            }
+
+            // 选择格式与生成字节码不依赖单片机；真正烧录前才检查连接与固件协议支持。
+            if (!_deviceService.IsConnected)
+            {
+                await ShowLocalizedStatusAsync("Text.Msg.ConnectFirst");
+                return;
+            }
+
+            if (!_deviceService.SupportsLegacyCommands)
+            {
+                await ShowStatusAsync("当前连接不支持伊机控离线脚本烧录，请使用电脑端运行脚本。");
+                return;
+            }
+
             await ShowLocalizedStatusAsync("Text.Msg.Flashing", bytes.Length);
             await SubmitFlashAsync(new("flash", Bytes: bytes), "Text.Msg.FlashOk", "Text.Msg.FlashFail");
         }
@@ -199,18 +188,42 @@ public partial class FlashFirmwareViewModel : ObservableObject
         }
     }
 
-    private static void SaveFlashBinary(byte[] bytes, string? projectDirectory)
+    private void SaveFlashBinary(byte[] bytes, EcxFormat format)
     {
+        string extension = format == EcxFormat.Ecx10B ? ".scs" : ".ecx";
+        string? projectDirectory = _getProjectDirectory();
         if (!string.IsNullOrWhiteSpace(projectDirectory))
         {
-            Directory.CreateDirectory(projectDirectory);
-            File.WriteAllBytes(Path.Combine(projectDirectory, "~tmp.bin"), bytes);
-            return;
+            string fullProjectDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectDirectory));
+            string projectName = Path.GetFileName(fullProjectDirectory);
+            if (!string.IsNullOrWhiteSpace(projectName))
+            {
+                Directory.CreateDirectory(fullProjectDirectory);
+                File.WriteAllBytes(Path.Combine(fullProjectDirectory, projectName + extension), bytes);
+                return;
+            }
         }
 
-        string tempDirectory = Path.Combine(Path.GetTempPath(), "ezcon-compile");
+        string? scriptPath = _getScriptPath();
+        if (!string.IsNullOrWhiteSpace(scriptPath))
+        {
+            string fullScriptPath = Path.GetFullPath(scriptPath);
+            string? scriptDirectory = Path.GetDirectoryName(fullScriptPath);
+            if (!string.IsNullOrWhiteSpace(scriptDirectory))
+            {
+                Directory.CreateDirectory(scriptDirectory);
+                string scriptFileName = Path.GetFileNameWithoutExtension(fullScriptPath) + extension;
+                File.WriteAllBytes(Path.Combine(scriptDirectory, scriptFileName), bytes);
+                return;
+            }
+        }
+
+        string tempRoot = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
+        string tempDirectory = Path.Combine(tempRoot, "easycon-compile");
         Directory.CreateDirectory(tempDirectory);
-        string fileName = Convert.ToHexString(MD5.HashData(bytes)) + ".bin";
+        string hash = Convert.ToHexString(MD5.HashData(bytes));
+        string timestamp = DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        string fileName = timestamp + hash[..16] + extension;
         File.WriteAllBytes(Path.Combine(tempDirectory, fileName), bytes);
     }
 
@@ -253,122 +266,4 @@ public partial class FlashFirmwareViewModel : ObservableObject
             await ShowLocalizedStatusAsync(result.Ok ? successKey : failureKey);
     }
 
-    private async Task GenerateFirmwareAsync()
-    {
-        var editorText = _getEditorText();
-        if (string.IsNullOrWhiteSpace(editorText))
-        {
-            await ShowLocalizedStatusAsync("Text.Msg.NoScriptForFirmware");
-            return;
-        }
-
-        await OpenExportDialogAsync(ExportAction.Firmware);
-    }
-
-    private async Task DoFirmwareAsync(EcxFormat format)
-    {
-        var editorText = _getEditorText();
-        await ShowLocalizedStatusAsync("Text.Msg.CompileStart");
-
-        string firmware = SelectedFirmware;
-        (bool compiled, byte[] bytes) result;
-        using (ScriptService.SuppressLogging())
-            result = await _scriptService.CompileAndBuildAsync(editorText, _getScriptPath(), format);
-        var (compiled, bytes) = result;
-        if (!compiled)
-        {
-            await ShowLocalizedStatusAsync("Text.Msg.CompileFailFirmware");
-            return;
-        }
-
-        if (bytes == null || bytes.Length == 0)
-        {
-            await ShowLocalizedStatusAsync("Text.Msg.CompileEmptyFirmware");
-            return;
-        }
-
-        await ShowLocalizedStatusAsync("Text.Msg.FirmwareGenerateStart", firmware);
-
-        try
-        {
-            // 检查固件目录
-            var firmwarePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Firmware");
-            if (!_fileSystem.DirectoryExists(firmwarePath))
-            {
-                await ShowLocalizedStatusAsync("Text.Msg.FirmwareDirMissing");
-                return;
-            }
-
-            // 查找对应的固件文件
-            var firmwareFile = GetFirmwareFile(firmwarePath, firmware);
-            if (firmwareFile == null)
-            {
-                await ShowLocalizedStatusAsync("Text.Msg.FirmwareFileMissing", firmware);
-                return;
-            }
-
-            // 读取固件模板并写入脚本。hex 读写与逐行改写在 UI 续体上直接做会冻结
-            // 界面数百毫秒，与同文件烧录/清除一样移到线程池执行
-            var scriptBytes = bytes;
-            var scriptOffset = FirmwareScriptOffset;
-            var protocolVersion = McuProtocol.FlashVersion;
-            var outputPath = await Task.Run(() =>
-            {
-                var hexContent = _fileStorage.ReadAllText(firmwareFile);
-                var outputFileName = Path.GetFileNameWithoutExtension(firmwareFile) + "+Script" + Path.GetExtension(firmwareFile);
-                var output = Path.Combine(Environment.CurrentDirectory, outputFileName);
-                var temporary = output + ".tmp-" + Guid.NewGuid().ToString("N");
-
-                // 使用HexWriter写入脚本到固件。UTF8Encoding(false) 与两参 WriteAllText
-                // 重载语义一致（UTF-8 无 BOM）
-                var resultHex = EasyCon.Script.Asm.HexWriter.WriteHex(hexContent, scriptBytes, scriptOffset, protocolVersion);
-                try
-                {
-                    _fileStorage.WriteAllText(temporary, resultHex, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                    _fileSystem.MoveFile(temporary, output, overwrite: true);
-                }
-                catch
-                {
-                    if (_fileSystem.FileExists(temporary))
-                        _fileSystem.DeleteFile(temporary);
-                    throw;
-                }
-                return output;
-            });
-
-            await ShowLocalizedStatusAsync("Text.Msg.FirmwareGenerated", outputPath);
-        }
-        catch (Exception ex)
-        {
-            await ShowLocalizedStatusAsync("Text.Msg.FirmwareError", ex.Message);
-        }
-    }
-
-    private static string? GetFirmwareFile(string firmwarePath, string coreName)
-    {
-        var dir = new DirectoryInfo(firmwarePath);
-        if (!dir.Exists) return null;
-
-        var max = 0;
-        string? filename = null;
-        foreach (var fi in dir.GetFiles("*.hex"))
-        {
-            var m = Regex.Match(
-                fi.Name,
-                $@"^{coreName} v(\d+)\.hex$",
-                RegexOptions.IgnoreCase);
-
-            if (m.Success)
-            {
-                var ver = int.Parse(m.Groups[1].Value);
-                if (ver > max)
-                {
-                    max = ver;
-                    filename = fi.FullName;
-                }
-            }
-        }
-
-        return filename;
-    }
 }

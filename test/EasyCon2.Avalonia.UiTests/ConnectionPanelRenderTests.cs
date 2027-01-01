@@ -33,7 +33,7 @@ public partial class MainWindowSaveTests
         {
             TestServices services = new() { Ports = ["fake"] };
             ((IDeviceService)services).TryConnect("fake");
-            FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, () => null, AvaloniaUiDispatcher.Instance);
+            FlashFirmwareViewModel vm = new(services, new ScriptService(services), services, () => "A 50", () => null, AvaloniaUiDispatcher.Instance);
             List<bool> notifications = [];
             vm.PropertyChanged += (_, _) => notifications.Add(Dispatcher.UIThread.CheckAccess());
             Task compile = ((IAsyncRelayCommand)vm.CompileFlashCommand).ExecuteAsync(null);

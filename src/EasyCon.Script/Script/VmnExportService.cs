@@ -11,7 +11,7 @@ using System.Collections.Immutable;
 
 namespace EasyCon.Core.Script;
 
-/// <summary>VMN1 镜像导出结果；CLI 使用同一编译/导出路径。</summary>
+/// <summary>ECX 镜像导出结果；CLI 使用同一编译/导出路径。</summary>
 public sealed class VmnExportResult
 {
     internal VmnExportResult(CompileResult compilation, byte[]? bytes, IReadOnlyList<Diagnostic> diagnostics)
@@ -28,7 +28,7 @@ public sealed class VmnExportResult
 }
 
 /// <summary>
-/// 检查链接计划的离线能力需求，再由主脚本语法树编码为 VMN1 镜像（与 Rust compile_vmn 逐字节一致）。
+/// 检查链接计划的离线能力需求，再由主脚本语法树编码为 ECX 镜像（与 Rust compile_vmn 逐字节一致）。
 /// </summary>
 public static class VmnExportService
 {
@@ -130,7 +130,7 @@ public static class VmnExportService
         (TextLocation location, EcsFunction function, _) = dependencies[0];
         string names = string.Join("、", dependencies.Select(d => d.Name).Distinct(StringComparer.Ordinal));
         Diagnostic diagnostic = Diagnostic.Error(location,
-            $"脚本依赖 PC 宿主能力（{names}），无法生成 VMN1 离线镜像。首处依赖位于模块 '{function.Module}' 的函数 '{function.Name}'",
+            $"脚本依赖 PC 宿主能力（{names}），无法生成 ECX 离线镜像。首处依赖位于模块 '{function.Module}' 的函数 '{function.Name}'",
             DiagnosticCodes.OfflineCapability);
         return diagnostic.WithNotes([.. dependencies.Where(d => d.Location != location).GroupBy(d => d.Location)
             .Select(group => new DiagnosticNote(group.Key, string.Join("；", group.Select(d =>

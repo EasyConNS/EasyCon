@@ -534,11 +534,11 @@ rootCommand.Subcommands.Add(modulesCommand);
 compileCommand.Arguments.Add(scriptOption);
 var outOption = new Option<string>("--out", "-o")
 {
-    Description = "输出 .vmn 路径（内容为 VMN1 字节码；缺省 = 脚本同名 .vmn）",
+    Description = "输出 .vmn 路径（内容为 ECX 字节码；缺省 = 脚本同名 .vmn）",
 };
 var stripOption = new Option<bool>("--no-strip")
 {
-    Description = "兼容保留参数（VMN1 为纯字节码镜像）",
+    Description = "兼容保留参数（ECX 为纯字节码镜像）",
 };
 var diagFormatOption = new Option<string>("--diagnostic-format")
 {
@@ -588,7 +588,7 @@ compileCommand.SetAction(async (parseResult, cancellationToken) =>
     if (!jsonDiag)
     {
         int byteCount = export.Bytes!.Length;
-        Console.WriteLine($"已生成 {outPath}（{byteCount} B，VMN1 字节码）");
+        Console.WriteLine($"已生成 {outPath}（{byteCount} B，ECX 字节码）");
     }
     return 0;
 });

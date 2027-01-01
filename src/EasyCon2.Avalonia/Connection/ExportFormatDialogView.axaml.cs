@@ -11,8 +11,8 @@ using System.ComponentModel;
 namespace EasyCon2.Avalonia.Connection;
 
 /// <summary>
-/// 双格式导出选择浮层：与未保存退出确认同风格的灰色蒙版模态。
-/// 两种格式以水平并排的自绘圆角卡片独立点选；不可生成者置灰，导出按钮只导出选中格式。
+/// 双格式烧录选择浮层：与未保存退出确认同风格的灰色蒙版模态。
+/// 两种格式以水平并排的自绘圆角卡片独立点选；不可生成者置灰，确认后按选中格式烧录。
 /// </summary>
 public partial class ExportFormatDialogView : UserControl
 {

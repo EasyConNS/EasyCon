@@ -674,7 +674,7 @@ public partial class MainWindowSaveTests
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "ConfigSidebar" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureRemoteCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureFirmwareCompileCard" && border.IsEffectivelyVisible), Is.True);
-                Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureFirmwareCard" && border.IsEffectivelyVisible), Is.True);
+                Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureFirmwareCard"), Is.False);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureControllerCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "FeatureDrawingCard" && border.IsEffectivelyVisible), Is.True);
                 Assert.That(window.GetVisualDescendants().OfType<UserConfigPage>().Any(page => page.IsEffectivelyVisible), Is.False);

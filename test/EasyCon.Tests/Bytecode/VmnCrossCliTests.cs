@@ -148,6 +148,17 @@ public sealed class VmnCrossCliTests
             FOR $i = 3 TO 1
                 A 995
             NEXT
+            FOR 5
+                A 100
+                WAIT 500
+            NEXT
+            FOR 3
+                A DOWN
+            NEXT
+            FOR 2
+                B 40
+                WAIT $n
+            NEXT
             RETURN 0
             """;
 

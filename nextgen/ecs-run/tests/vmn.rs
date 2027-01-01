@@ -272,3 +272,48 @@ fn example_frame_scripts_match_pc_and_cvm() {
         );
     }
 }
+
+#[test]
+fn immediate_pad_loop_uses_register_counter_and_matches_pc() {
+    let Some(vm) = vmn_vm() else { return };
+    for (source, expected_size, expected_events) in [
+        ("FOR 5\nA 100\nWAIT 500\nNEXT\n", 32, 10),
+        ("FOR 5\nA 100\nWAIT 500\nA DOWN\nNEXT\n", 36, 15),
+        ("FOR 5\nA DOWN\nNEXT\n", 28, 5),
+    ] {
+        let bytes = compile_vmn(source).unwrap();
+        assert_eq!(bytes.len(), expected_size, "unexpected size for {source:?}");
+        let pc = run(source);
+        assert_eq!(pc.error, None, "PC error for {source:?}");
+        let result = execute_vmn(&vm, &bytes);
+        assert_eq!(
+            result.code, 0,
+            "VMN1 error for {source:?}: {:?}",
+            result.events
+        );
+        assert_eq!(result.events, pc.events, "event mismatch for {source:?}");
+        assert_eq!(
+            result.events.len(),
+            expected_events,
+            "event count for {source:?}"
+        );
+    }
+}
+
+#[test]
+fn counter_clobbering_body_falls_back_to_stack_counter_and_matches_pc() {
+    let Some(vm) = vmn_vm() else { return };
+    let safe = compile_vmn("FOR 5\nA DOWN\nNEXT\n").unwrap();
+    let clobber = compile_vmn("FOR 5\n$x = 1\nA 100\nNEXT\n").unwrap();
+    assert!(
+        clobber.len() > safe.len() + 8,
+        "clobbering body must keep a stack counter"
+    );
+    let source = "FOR 5\n$x = 1\nA 100\nNEXT\n";
+    let pc = run(source);
+    assert_eq!(pc.error, None);
+    let result = execute_vmn(&vm, &clobber);
+    assert_eq!(result.code, 0, "VMN1 error: {:?}", result.events);
+    assert_eq!(result.events, pc.events, "event mismatch");
+    assert_eq!(result.events.len(), 5);
+}

@@ -656,6 +656,25 @@ impl Emitter {
         });
     }
 
+    fn is_safe_immediate_pad_body(&self, body: &[Stmt]) -> bool {
+        body.iter().all(|stmt| match &stmt.kind {
+            StmtKind::Empty => true,
+            StmtKind::Wait(e) => self.const_eval(e).is_ok_and(fits_imm10),
+            StmtKind::KeyPress { key, duration } => {
+                let Some(code) = keys::key_code(key) else {
+                    return false;
+                };
+                let const_ms = match duration {
+                    Some(d) => self.const_eval(d).ok(),
+                    None => Some(DEFAULT_KEY_MS),
+                };
+                code <= 31 && const_ms.is_some_and(fits_imm10)
+            }
+            StmtKind::KeyAction { key, .. } => keys::key_code(key).is_some_and(|code| code <= 31),
+            _ => false,
+        })
+    }
+
     fn emit_frame_sp(&mut self, callee: u16, restore: bool) {
         let at = self.emit(addi(X_SP, X_SP, 0));
         self.fixups.push(Fixup {
@@ -1231,14 +1250,28 @@ impl Emitter {
                 }
 
                 let saved_fixed = self.num_fixed;
-                let cnt = self.alloc_fixed()?;
+                let mut register_counter = false;
+                let mut counter_init = 0;
                 if let Ok(c) = self.const_eval(n) {
-                    self.emit_li(X_T0, c);
-                } else {
-                    self.emit_value_t0(n)?;
+                    counter_init = c;
+                    register_counter = fits_i12(c) && self.is_safe_immediate_pad_body(body);
                 }
-                self.store_slot(cnt, X_T0);
-                self.release_temps();
+                let cnt = if register_counter {
+                    // Immediate-PAD-only bodies never touch a temp register, so
+                    // the counter can stay in t0 instead of a frame slot.
+                    self.emit(addi(X_T0, X_ZERO, counter_init));
+                    0
+                } else {
+                    let cnt = self.alloc_fixed()?;
+                    if let Ok(c) = self.const_eval(n) {
+                        self.emit_li(X_T0, c);
+                    } else {
+                        self.emit_value_t0(n)?;
+                    }
+                    self.store_slot(cnt, X_T0);
+                    self.release_temps();
+                    cnt
+                };
                 let exit = self.label();
                 if self.const_eval(n).is_err() {
                     // Runtime count may be non-positive; register t0 still holds cnt value.
@@ -1254,9 +1287,13 @@ impl Emitter {
                 let lp = self.loops.pop().unwrap();
                 let inc = self.label();
                 self.label_at(inc);
-                self.load_slot(X_T0, cnt);
-                self.emit(addi(X_T0, X_T0, -1));
-                self.store_slot(cnt, X_T0);
+                if register_counter {
+                    self.emit(addi(X_T0, X_T0, -1));
+                } else {
+                    self.load_slot(X_T0, cnt);
+                    self.emit(addi(X_T0, X_T0, -1));
+                    self.store_slot(cnt, X_T0);
+                }
                 self.emit_branch(bne(X_T0, X_ZERO, 0), start);
                 self.label_at(exit);
                 for b in lp.breaks {
@@ -1999,10 +2036,22 @@ impl Emitter {
             .enumerate()
             .map(|(i, f)| i != 0 && f.num_slots == 0 && f.calls.is_empty())
             .collect();
+        let simple_entry: Vec<bool> = self
+            .funcs
+            .iter()
+            .enumerate()
+            .map(|(i, f)| i == 0 && f.num_slots == 0 && f.calls.is_empty())
+            .collect();
         let mut extra_strip: Vec<std::collections::HashSet<usize>> =
             vec![std::collections::HashSet::new(); num_funcs];
         for (i, f) in self.funcs.iter().enumerate() {
             let strip = &mut extra_strip[i];
+            if simple_entry[i] {
+                // No locals, temps or calls: entry never touches sp/s0.
+                for k in 0..5 {
+                    strip.insert(k);
+                }
+            }
             if simple_leaf[i] {
                 strip.insert(0);
                 strip.insert(1);
@@ -2046,7 +2095,7 @@ impl Emitter {
             }
             for fix in &f.fixups {
                 if *remap.get(fix.at).unwrap_or(&usize::MAX) == usize::MAX
-                    && matches!(fix.kind, FixupKind::Frame(..))
+                    && matches!(fix.kind, FixupKind::Frame(..) | FixupKind::InitSp)
                 {
                     continue;
                 }

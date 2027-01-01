@@ -8,6 +8,7 @@ using EasyCon2.Avalonia.Services;
 using EasyDevice;
 using EasyScript;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace EasyCon2.Avalonia.Core.Tests;
@@ -59,8 +60,10 @@ public class FlashFirmwareViewModelTests
         public List<DeviceCommandRequest> Commands { get; } = [];
         public int Version { get; set; } = 0x45;
         public bool FlashResult { get; set; } = true;
+        public bool Connected { get; set; } = true;
+        public bool SupportsLegacyCommands { get; set; } = true;
 
-        public bool IsConnected => true;
+        public bool IsConnected => Connected;
         public bool ShowDebugInfo { get; set; }
         public event Action? ConnectionLost
         {
@@ -124,6 +127,7 @@ public class FlashFirmwareViewModelTests
 
     private sealed class FakeScriptService(byte[] bytes) : IScriptService
     {
+        public List<EcxFormat> CompiledFormats { get; } = [];
         public bool IsRunning => false;
         public event Action<bool>? IsRunningChanged
         {
@@ -140,11 +144,17 @@ public class FlashFirmwareViewModelTests
         public Task<ExportFormatProbe> ProbeFormatsAsync(string scriptText, string? fileName) =>
             Task.FromResult(new ExportFormatProbe(true, null, true, null));
         public Task<(bool Compiled, byte[] Bytes)> CompileAndBuildAsync(string scriptText, string? fileName, EcxFormat format) =>
-            Task.FromResult((true, bytes));
+            RecordCompile(format);
         public ScriptRequirements GetRequirements() => new(false, false, true, false);
         public void Run(string scriptPath, string[]? args = null) { }
         public void RunFromContent(string content, string[]? args = null, string? fileName = null) { }
         public void Stop() { }
+
+        private Task<(bool Compiled, byte[] Bytes)> RecordCompile(EcxFormat format)
+        {
+            CompiledFormats.Add(format);
+            return Task.FromResult((true, bytes));
+        }
     }
 
     /// <summary>把所有 await 续体排队回到当前测试线程，模拟真实 UI 线程的 SynchronizationContext。</summary>
@@ -175,10 +185,14 @@ public class FlashFirmwareViewModelTests
         ["Text.Msg.FlashOk"] = "烧录成功",
         ["Text.Msg.FlashFail"] = "烧录失败",
         ["Text.Msg.FlashError"] = "烧录失败: {0}",
+        ["Text.Msg.ConnectFirst"] = "请先连接单片机",
+        ["Text.Msg.Ecx10BUsePscEditor"] = "ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录",
     };
 
-    private static (FakeLogService Log, List<string> OffThreadKeys, List<string> Statuses) RunCompileFlash(
-        PumpSynchronizationContext context, FakeDeviceService device, byte[] bytes, Func<string?>? getProjectDirectory = null)
+    private static (FakeLogService Log, List<string> OffThreadKeys, List<string> Statuses, FlashFirmwareViewModel ViewModel) RunCompileFlash(
+        PumpSynchronizationContext context, FakeDeviceService device, byte[] bytes,
+        Action<FlashFirmwareViewModel>? beforeConfirm = null, FakeScriptService? scriptService = null,
+        string? scriptPath = null, string? projectDirectory = null)
     {
         Dictionary<string, string> locale = Locale();
         List<string> offThreadKeys = [];
@@ -195,15 +209,16 @@ public class FlashFirmwareViewModelTests
         };
 
         var log = new FakeLogService();
-        var viewModel = new FlashFirmwareViewModel(device, new FakeScriptService(bytes), log,
-            () => "PRINT 1", () => null, getProjectDirectory ?? (() => null), SynchronousUiDispatcher.Instance);
+        var viewModel = new FlashFirmwareViewModel(device, scriptService ?? new FakeScriptService(bytes), log,
+            () => "PRINT 1", () => scriptPath, () => projectDirectory, SynchronousUiDispatcher.Instance);
         viewModel.StatusReported += message => statuses.Add(message);
         Task command = ((IAsyncRelayCommand)viewModel.CompileFlashCommand).ExecuteAsync(null);
         context.Run(command);
+        beforeConfirm?.Invoke(viewModel);
         // 烧录先弹格式选择框，确认导出后才真正烧录
         Task confirm = ((IAsyncRelayCommand)viewModel.ConfirmExportCommand).ExecuteAsync(null);
         context.Run(confirm);
-        return (log, offThreadKeys, statuses);
+        return (log, offThreadKeys, statuses, viewModel);
     }
 
     [Test]
@@ -216,7 +231,7 @@ public class FlashFirmwareViewModelTests
             var context = new PumpSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
             var device = new FakeDeviceService();
-            var (log, offThreadKeys, statuses) = RunCompileFlash(context, device, [1, 2, 3]);
+            var (log, offThreadKeys, statuses, _) = RunCompileFlash(context, device, [1, 2, 3]);
 
             Assert.Multiple(() =>
             {
@@ -246,7 +261,7 @@ public class FlashFirmwareViewModelTests
             var context = new PumpSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
             var device = new FakeDeviceService { Version = 0x44 };
-            var (log, offThreadKeys, statuses) = RunCompileFlash(context, device, [1, 2, 3]);
+            var (log, offThreadKeys, statuses, _) = RunCompileFlash(context, device, [1, 2, 3]);
 
             Assert.Multiple(() =>
             {
@@ -275,45 +290,22 @@ public class FlashFirmwareViewModelTests
     }
 
     [Test]
-    public void CompileFlash_OpenProject_WritesProjectTempBinary()
-    {
-        SynchronizationContext? previousContext = SynchronizationContext.Current;
-        Func<string, string>? previousResolver = L10nBridge.Resolver;
-        string projectDirectory = Path.Combine(Path.GetTempPath(), "easycon-flash-tests", Guid.NewGuid().ToString("N"));
-        byte[] bytes = [4, 5, 6];
-        try
-        {
-            var context = new PumpSynchronizationContext();
-            SynchronizationContext.SetSynchronizationContext(context);
-            var device = new FakeDeviceService();
-            RunCompileFlash(context, device, bytes, () => projectDirectory);
-
-            Assert.That(Path.Combine(projectDirectory, "~tmp.bin"), Does.Exist);
-            Assert.That(File.ReadAllBytes(Path.Combine(projectDirectory, "~tmp.bin")), Is.EqualTo(bytes));
-        }
-        finally
-        {
-            SynchronizationContext.SetSynchronizationContext(previousContext);
-            L10nBridge.Resolver = previousResolver;
-            if (Directory.Exists(projectDirectory))
-                Directory.Delete(projectDirectory, recursive: true);
-        }
-    }
-
-    [Test]
-    public void CompileFlash_NoProject_WritesMd5NamedBinaryToTemp()
+    public void CompileFlash_NoProjectOrScript_WritesTimestampAndMd5PrefixEcxToCompileTempDirectory()
     {
         SynchronizationContext? previousContext = SynchronizationContext.Current;
         Func<string, string>? previousResolver = L10nBridge.Resolver;
         byte[] bytes = [7, 8, 9];
-        string path = Path.Combine(Path.GetTempPath(), "ezcon-compile",
-            Convert.ToHexString(MD5.HashData(bytes)) + ".bin");
+        string tempRoot = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
+        string timestamp = DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        string hashPrefix = Convert.ToHexString(MD5.HashData(bytes))[..16];
+        string path = Path.Combine(tempRoot, "easycon-compile",
+            timestamp + hashPrefix + ".ecx");
         try
         {
             var context = new PumpSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
             var device = new FakeDeviceService();
-            RunCompileFlash(context, device, bytes);
+            _ = RunCompileFlash(context, device, bytes);
 
             Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
         }
@@ -323,6 +315,194 @@ public class FlashFirmwareViewModelTests
             L10nBridge.Resolver = previousResolver;
             if (File.Exists(path))
                 File.Delete(path);
+        }
+    }
+
+    [Test]
+    public void CompileFlash_NoProjectOrScript_SelectedEcx10B_WritesTimestampAndMd5PrefixScsToCompileTempDirectory()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        byte[] bytes = [27, 28, 29];
+        string tempRoot = OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
+        string timestamp = DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        string hashPrefix = Convert.ToHexString(MD5.HashData(bytes))[..16];
+        string path = Path.Combine(tempRoot, "easycon-compile",
+            timestamp + hashPrefix + ".scs");
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService();
+            var (_, _, statuses, _) = RunCompileFlash(context, device, bytes,
+                beforeConfirm: vm => vm.SelectedFormat = EcxFormat.Ecx10B);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+                Assert.That(statuses, Does.Contain("ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Test]
+    public void CompileFlash_WithProjectDirectory_WritesEcxNamedAfterProjectDirectory()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        byte[] bytes = [11, 12, 13];
+        string projectDirectory = Path.Combine(Path.GetTempPath(), "ezcon-project-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(projectDirectory, Path.GetFileName(projectDirectory) + ".ecx");
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            _ = RunCompileFlash(context, new FakeDeviceService(), bytes,
+                scriptPath: Path.Combine(projectDirectory, "ignored.ecs"), projectDirectory: projectDirectory);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+                Assert.That(File.Exists(Path.Combine(projectDirectory, "ignored.ecx")), Is.False);
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (Directory.Exists(projectDirectory))
+                Directory.Delete(projectDirectory, true);
+        }
+    }
+
+    [Test]
+    public void CompileFlash_WithScriptPath_WritesEcxNamedAfterScript()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        byte[] bytes = [21, 22, 23];
+        string scriptDirectory = Path.Combine(Path.GetTempPath(), "ezcon-script-" + Guid.NewGuid().ToString("N"));
+        string scriptPath = Path.Combine(scriptDirectory, "main.ecs");
+        string path = Path.Combine(scriptDirectory, "main.ecx");
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            _ = RunCompileFlash(context, new FakeDeviceService(), bytes, scriptPath: scriptPath);
+
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (Directory.Exists(scriptDirectory))
+                Directory.Delete(scriptDirectory, true);
+        }
+    }
+
+    [Test]
+    public void CompileFlash_Disconnected_StillOpensFormatDialog()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService { Connected = false };
+            var log = new FakeLogService();
+            var vm = new FlashFirmwareViewModel(device, new FakeScriptService([1, 2, 3]), log,
+                () => "PRINT 1", () => null, () => null, SynchronousUiDispatcher.Instance);
+            L10nBridge.Resolver = key => Locale().GetValueOrDefault(key, key);
+
+            Task command = ((IAsyncRelayCommand)vm.CompileFlashCommand).ExecuteAsync(null);
+            context.Run(command);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsExportDialogOpen, Is.True);
+                Assert.That(vm.SelectedFormat, Is.EqualTo(EcxFormat.Vmn1));
+                Assert.That(vm.StatusMessage, Is.Empty);
+                Assert.That(device.Commands, Is.Empty);
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+        }
+    }
+
+    [Test]
+    public void ConfirmFlash_Vmn1_Disconnected_GeneratesBytecodeThenAsksToConnect()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService { Connected = false };
+            var script = new FakeScriptService([4, 5, 6]);
+            var (_, _, statuses, _) = RunCompileFlash(context, device, [4, 5, 6], scriptService: script);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(script.CompiledFormats, Is.EqualTo(new[] { EcxFormat.Vmn1 }));
+                Assert.That(statuses, Does.Contain("请先连接单片机"));
+                Assert.That(statuses.Any(message => message.StartsWith("正在烧录", StringComparison.Ordinal)), Is.False);
+                Assert.That(device.Commands, Is.Empty);
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+        }
+    }
+
+    [Test]
+    public void ConfirmFlash_Ecx10B_GeneratesBytecodeAndPromptsForPscEditorWithoutFlashing()
+    {
+        SynchronizationContext? previousContext = SynchronizationContext.Current;
+        Func<string, string>? previousResolver = L10nBridge.Resolver;
+        byte[] bytes = [17, 18, 19];
+        string scriptDirectory = Path.Combine(Path.GetTempPath(), "ezcon-ecx10b-" + Guid.NewGuid().ToString("N"));
+        string scriptPath = Path.Combine(scriptDirectory, "legacy.ecs");
+        string path = Path.Combine(scriptDirectory, "legacy.scs");
+        try
+        {
+            var context = new PumpSynchronizationContext();
+            SynchronizationContext.SetSynchronizationContext(context);
+            var device = new FakeDeviceService { Connected = false };
+            var script = new FakeScriptService(bytes);
+            var (_, _, statuses, _) = RunCompileFlash(context, device, bytes,
+                beforeConfirm: vm => vm.SelectedFormat = EcxFormat.Ecx10B, scriptService: script, scriptPath: scriptPath);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(script.CompiledFormats, Is.EqualTo(new[] { EcxFormat.Ecx10B }));
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(bytes));
+                Assert.That(statuses, Does.Contain("ECX 10B 字节码已生成，请使用独立的 PSC 编辑器进行烧录"));
+                Assert.That(statuses.Any(message => message.StartsWith("正在烧录", StringComparison.Ordinal)), Is.False);
+                Assert.That(statuses, Does.Not.Contain("请先连接单片机"));
+                Assert.That(device.Commands, Is.Empty);
+            });
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            L10nBridge.Resolver = previousResolver;
+            if (Directory.Exists(scriptDirectory))
+                Directory.Delete(scriptDirectory, true);
         }
     }
 }

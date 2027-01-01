@@ -7,8 +7,8 @@ using System.Reflection;
 namespace EasyCon.Script.Bytecode.Vmn;
 
 /// <summary>
-/// Scalar AST → VMN1 lowering, line-for-line equivalent to nextgen/ecs-run/src/vmn.rs.
-/// Both .NET and Rust emit VMN1 directly from their source AST with the same constant pool,
+/// Scalar AST → ECX lowering, line-for-line equivalent to nextgen/ecs-run/src/vmn.rs.
+/// Both .NET and Rust emit ECX directly from their source AST with the same constant pool,
 /// slot allocation, branch layout, dead-code elimination and stack-budget rules.
 /// </summary>
 internal sealed class Vmn1AstEmitter
@@ -311,7 +311,7 @@ internal sealed class Vmn1AstEmitter
     private int AllocFixed()
     {
         if (numFixed >= MaxSlots)
-            throw new Vmn1EncodingException($"VMN1 function exceeds {MaxSlots} local slots");
+            throw new Vmn1EncodingException($"ECX function exceeds {MaxSlots} local slots");
         int k = numFixed++;
         tempPtr = numFixed;
         numSlots = Math.Max(numSlots, numFixed);
@@ -321,7 +321,7 @@ internal sealed class Vmn1AstEmitter
     private int AllocTemp()
     {
         if (tempPtr >= MaxSlots)
-            throw new Vmn1EncodingException($"VMN1 function exceeds {MaxSlots} local slots");
+            throw new Vmn1EncodingException($"ECX function exceeds {MaxSlots} local slots");
         int k = tempPtr++;
         numSlots = Math.Max(numSlots, tempPtr);
         return k;
@@ -415,7 +415,7 @@ internal sealed class Vmn1AstEmitter
                 Emit(Xori(a, a, 1));
                 break;
             default:
-                throw new Vmn1EncodingException($"operator {op} is not supported by VMN1");
+                throw new Vmn1EncodingException($"operator {op} is not supported by ECX");
         }
     }
 
@@ -442,7 +442,7 @@ internal sealed class Vmn1AstEmitter
                     Emit(Xori(XT0, XT0, 1));
                     break;
                 default:
-                    throw new Vmn1EncodingException($"unary operator '{ue.Operator.Value}' is not supported by VMN1");
+                    throw new Vmn1EncodingException($"unary operator '{ue.Operator.Value}' is not supported by ECX");
             }
             return true;
         }
@@ -606,11 +606,11 @@ internal sealed class Vmn1AstEmitter
             case Continue:
                 return;
             case ImportStmt:
-                throw new Vmn1EncodingException("IMPORT is not supported by VMN1 standalone byte output");
+                throw new Vmn1EncodingException("IMPORT is not supported by ECX standalone byte output");
             case StructStmt or StructDeclBlock or StructFieldStmt:
-                throw new Vmn1EncodingException("STRUCT is not supported by VMN1 scalar subset");
+                throw new Vmn1EncodingException("STRUCT is not supported by ECX scalar subset");
             case ExternFuncStmt:
-                throw new Vmn1EncodingException("EXTERN FUNC is not supported by VMN1");
+                throw new Vmn1EncodingException("EXTERN FUNC is not supported by ECX");
             case ConstantDeclStmt c:
                 GateExpr(c.Expression);
                 return;
@@ -643,7 +643,7 @@ internal sealed class Vmn1AstEmitter
                 return;
             case LoopCtrl lc:
                 if (lc.Level > 1)
-                    throw new Vmn1EncodingException("multi-level BREAK/CONTINUE is not supported by VMN1");
+                    throw new Vmn1EncodingException("multi-level BREAK/CONTINUE is not supported by ECX");
                 return;
             case ReturnStmt r:
                 if (r.Expression != null)
@@ -663,7 +663,7 @@ internal sealed class Vmn1AstEmitter
                 GateCallLike(cs.Call);
                 return;
             default:
-                throw new Vmn1EncodingException($"statement '{st.GetType().Name}' is not supported by VMN1 scalar subset");
+                throw new Vmn1EncodingException($"statement '{st.GetType().Name}' is not supported by ECX scalar subset");
         }
     }
 
@@ -681,12 +681,12 @@ internal sealed class Vmn1AstEmitter
     private static void GateCallLike(CallExpression call)
     {
         if (call.Namespace != null)
-            throw new Vmn1EncodingException("indirect or namespaced calls are not supported by VMN1");
+            throw new Vmn1EncodingException("indirect or namespaced calls are not supported by ECX");
         string upper = call.Identifier.Value.ToUpperInvariant();
         if (upper is "PRINT" or "ALERT" or "BEEP")
             return;
         if (upper is "LEN" or "STRING" or "APPEND")
-            throw new Vmn1EncodingException($"{upper} is not supported by VMN1 scalar subset");
+            throw new Vmn1EncodingException($"{upper} is not supported by ECX scalar subset");
         foreach (BaseExpr a in call.Arguments)
             GateExpr(a);
     }
@@ -699,16 +699,16 @@ internal sealed class Vmn1AstEmitter
                 if (l.Value is int or bool)
                     return;
                 if (l.Value is double or float)
-                    throw new Vmn1EncodingException("floating point is not supported by VMN1");
-                throw new Vmn1EncodingException("strings are not supported by VMN1");
+                    throw new Vmn1EncodingException("floating point is not supported by ECX");
+                throw new Vmn1EncodingException("strings are not supported by ECX");
             case VariableExpr or ConstVarExpr or DiscardExpr:
                 return;
             case RuntimeValueExpr rv when rv.Name == "__TIME__":
                 return;
             case RuntimeValueExpr rv:
-                throw new Vmn1EncodingException($"runtime value '{rv.Name}' is not supported by VMN1");
+                throw new Vmn1EncodingException($"runtime value '{rv.Name}' is not supported by ECX");
             case ImageLabelExpr:
-                throw new Vmn1EncodingException("image labels are not supported by VMN1");
+                throw new Vmn1EncodingException("image labels are not supported by ECX");
             case ParenthesizedExpression pe:
                 GateExpr(pe.Expression);
                 return;
@@ -717,24 +717,24 @@ internal sealed class Vmn1AstEmitter
                 return;
             case BinaryExpression be:
                 if (be.Operator.Type == TokenType.IN)
-                    throw new Vmn1EncodingException($"operator 'In' is not supported by VMN1");
+                    throw new Vmn1EncodingException($"operator 'In' is not supported by ECX");
                 GateExpr(be.ValueLeft);
                 GateExpr(be.ValueRight);
                 return;
             case CallExpression ce:
                 if (ce.Namespace != null)
-                    throw new Vmn1EncodingException("indirect or namespaced calls are not supported by VMN1");
+                    throw new Vmn1EncodingException("indirect or namespaced calls are not supported by ECX");
                 string upper = ce.Identifier.Value.ToUpperInvariant();
                 if (upper is not ("PRINT" or "ALERT" or "BEEP" or "RAND" or "TIME" or "LEN" or "STRING" or "APPEND" or "INT"))
                 {
                     if (NSKeys.GetKey(ce.Identifier.Value.ToUpperInvariant()) != GamePadKey.None || IsStickName(ce.Identifier.Value))
-                        throw new Vmn1EncodingException($"call form of '{ce.Identifier.Value}' is not supported by VMN1");
+                        throw new Vmn1EncodingException($"call form of '{ce.Identifier.Value}' is not supported by ECX");
                 }
                 foreach (BaseExpr a in ce.Arguments)
                     GateExpr(a);
                 return;
             default:
-                throw new Vmn1EncodingException($"composite or unsupported expression '{e.GetType().Name}' is outside the VMN1 scalar subset");
+                throw new Vmn1EncodingException($"composite or unsupported expression '{e.GetType().Name}' is outside the ECX scalar subset");
         }
     }
 
@@ -748,7 +748,7 @@ internal sealed class Vmn1AstEmitter
             return;
         string t = type.Identifier.Value.ToUpperInvariant();
         if (type.IsArray || (t != "INT" && t != "BOOL"))
-            throw new Vmn1EncodingException($"type '{type.TypeName}' is not supported by VMN1 (only INT/BOOL scalars)");
+            throw new Vmn1EncodingException($"type '{type.TypeName}' is not supported by ECX (only INT/BOOL scalars)");
     }
 
     // ── Name / global collection ─────────────────────────────────────────
@@ -1057,7 +1057,7 @@ internal sealed class Vmn1AstEmitter
         TokenType.XOR_ASSIGN => VBinOp.Xor,
         TokenType.SHL_ASSIGN => VBinOp.Shl,
         TokenType.SHR_ASSIGN => VBinOp.Shr,
-        _ => throw new Vmn1EncodingException($"assignment operator '{t}' is not supported by VMN1"),
+        _ => throw new Vmn1EncodingException($"assignment operator '{t}' is not supported by ECX"),
     };
 
     // ── Statements ───────────────────────────────────────────────────────
@@ -1269,12 +1269,12 @@ internal sealed class Vmn1AstEmitter
                         return;
                     }
                     if (cs.Call.Namespace != null)
-                        throw new Vmn1EncodingException("namespaced calls are not supported by VMN1");
+                        throw new Vmn1EncodingException("namespaced calls are not supported by ECX");
                     CallExpr(cs.Call.Identifier.Value, cs.Call.Arguments, true);
                     return;
                 }
             default:
-                throw new Vmn1EncodingException($"statement '{st.GetType().Name}' is not supported by VMN1");
+                throw new Vmn1EncodingException($"statement '{st.GetType().Name}' is not supported by ECX");
         }
     }
 
@@ -1427,7 +1427,7 @@ internal sealed class Vmn1AstEmitter
                 Emit(Xori(XT0, XT0, 1));
                 break;
             default:
-                throw new Vmn1EncodingException($"operator {op} is not supported by VMN1");
+                throw new Vmn1EncodingException($"operator {op} is not supported by ECX");
         }
         StoreSlot(dst, XT0);
     }
@@ -1462,7 +1462,7 @@ internal sealed class Vmn1AstEmitter
                     return ConstSlot(i);
                 if (l.Value is bool b)
                     return ConstSlot(b ? 1 : 0);
-                throw new Vmn1EncodingException("only integer and boolean literals are supported by VMN1");
+                throw new Vmn1EncodingException("only integer and boolean literals are supported by ECX");
             case VariableExpr v:
                 return ReadVar(v.Tag);
             case ConstVarExpr cv when cv.Tag == "__TIME__":
@@ -1474,7 +1474,7 @@ internal sealed class Vmn1AstEmitter
             case RuntimeValueExpr rv when rv.Name == "__TIME__":
                 return TimeExpr();
             case RuntimeValueExpr rv:
-                throw new Vmn1EncodingException($"runtime value '{rv.Name}' is not supported by VMN1");
+                throw new Vmn1EncodingException($"runtime value '{rv.Name}' is not supported by ECX");
             case ParenthesizedExpression pe:
                 if (TryConstEval(pe, out int foldedP))
                     return ConstSlot(foldedP);
@@ -1499,7 +1499,7 @@ internal sealed class Vmn1AstEmitter
                             Emit(Xori(XT0, XT0, 1));
                             break;
                         default:
-                            throw new Vmn1EncodingException($"unary operator '{ue.Operator.Value}' is not supported by VMN1");
+                            throw new Vmn1EncodingException($"unary operator '{ue.Operator.Value}' is not supported by ECX");
                     }
                     StoreSlot(dst, XT0);
                     return dst;
@@ -1510,7 +1510,7 @@ internal sealed class Vmn1AstEmitter
                     if (op == VBinOp.LogicAnd || op == VBinOp.LogicOr)
                         return ShortCircuit(op == VBinOp.LogicOr, be.ValueLeft, be.ValueRight);
                     if (op == null)
-                        throw new Vmn1EncodingException($"operator '{be.Operator.Value}' is not supported by VMN1");
+                        throw new Vmn1EncodingException($"operator '{be.Operator.Value}' is not supported by ECX");
                     int lhsVal = Expr(be.ValueLeft);
                     int rhsVal = Expr(be.ValueRight);
                     int dst = AllocTemp();
@@ -1520,11 +1520,11 @@ internal sealed class Vmn1AstEmitter
             case CallExpression ce:
                 {
                     if (ce.Namespace != null)
-                        throw new Vmn1EncodingException("namespaced calls are not supported by VMN1");
+                        throw new Vmn1EncodingException("namespaced calls are not supported by ECX");
                     return CallExpr(ce.Identifier.Value, ce.Arguments, false);
                 }
             default:
-                throw new Vmn1EncodingException($"expression '{e.GetType().Name}' is not supported by VMN1");
+                throw new Vmn1EncodingException($"expression '{e.GetType().Name}' is not supported by ECX");
         }
     }
 
@@ -1597,7 +1597,7 @@ internal sealed class Vmn1AstEmitter
                     return ConstSlot(0);
                 }
             case "LEN" or "STRING" or "APPEND":
-                throw new Vmn1EncodingException($"{upper} is not supported by VMN1 scalar subset");
+                throw new Vmn1EncodingException($"{upper} is not supported by ECX scalar subset");
             default:
                 {
                     if (!funcNames.TryGetValue(name, out ushort func))
@@ -1711,18 +1711,35 @@ internal sealed class Vmn1AstEmitter
             }
 
             int savedFixed = numFixed;
-            int cnt = AllocFixed();
+            bool registerCounter = false;
+            int counterInit = 0;
             if (constN is int cVal)
             {
-                foreach (uint w in Li(XT0, cVal))
-                    Emit(w);
+                counterInit = cVal;
+                registerCounter = FitsI12(cVal) && IsSafeImmediatePadBody(body);
+            }
+            int cnt = -1;
+            if (registerCounter)
+            {
+                // Immediate-PAD-only bodies never touch a temp register, so the
+                // counter can stay in t0 instead of a frame slot.
+                Emit(Addi(XT0, XZero, counterInit));
             }
             else
             {
-                EmitValueT0(st.Upper);
+                cnt = AllocFixed();
+                if (constN is int cVal2)
+                {
+                    foreach (uint w in Li(XT0, cVal2))
+                        Emit(w);
+                }
+                else
+                {
+                    EmitValueT0(st.Upper);
+                }
+                StoreSlot(cnt, XT0);
+                ReleaseTemps();
             }
-            StoreSlot(cnt, XT0);
-            ReleaseTemps();
             string exit = NewLabel();
             if (constN == null)
                 EmitBranch(Bge(XZero, XT0, 0), exit);
@@ -1734,9 +1751,16 @@ internal sealed class Vmn1AstEmitter
             loops.RemoveAt(loops.Count - 1);
             string inc = NewLabel();
             LabelAt(inc);
-            LoadSlot(XT0, cnt);
-            Emit(Addi(XT0, XT0, -1));
-            StoreSlot(cnt, XT0);
+            if (registerCounter)
+            {
+                Emit(Addi(XT0, XT0, -1));
+            }
+            else
+            {
+                LoadSlot(XT0, cnt);
+                Emit(Addi(XT0, XT0, -1));
+                StoreSlot(cnt, XT0);
+            }
             EmitBranch(Bne(XT0, XZero, 0), start);
             LabelAt(exit);
             foreach (int b in lp.Breaks)
@@ -1806,6 +1830,40 @@ internal sealed class Vmn1AstEmitter
         throw new Vmn1EncodingException("unsupported FOR statement form");
     }
 
+    private bool IsSafeImmediatePadBody(ImmutableArray<Statement> body)
+    {
+        foreach (Statement st in body)
+        {
+            switch (st)
+            {
+                case EmptyStmt:
+                    break;
+                case Wait wt when TryConstEval(wt.Duration, out int ms) && FitsImm10(ms):
+                    break;
+                case KeyPress kp when (int)kp.Key <= 31:
+                    {
+                        int? constMs = kp.Duration == null
+                            ? DefaultKeyMs
+                            : TryConstEval(kp.Duration, out int cms) ? cms : null;
+                        if (constMs is not int keyMs || !FitsImm10(keyMs))
+                            return false;
+                        break;
+                    }
+                case KeyAct ka when (int)ka.Key <= 31:
+                    break;
+                case CallStmt cs when cs.Call.Namespace == null
+                    && cs.Call.Identifier.Value.Equals("WAIT", StringComparison.OrdinalIgnoreCase)
+                    && cs.Call.Arguments.Length == 1
+                    && TryConstEval(cs.Call.Arguments[0], out int waitMs)
+                    && FitsImm10(waitMs):
+                    break;
+                default:
+                    return false;
+            }
+        }
+        return true;
+    }
+
     private void AddJumpFixupAt(int at, string label)
     {
         fixups.Add(new FuncFixup(FuncFixupKind.Jump, at, label, 0, 0, false));
@@ -1827,18 +1885,28 @@ internal sealed class Vmn1AstEmitter
         int stackBytes = CalcStackBytes(lo);
         int dataBytes = Align8(4 * globalSlots.Count);
         if (dataBytes > ushort.MaxValue)
-            throw new Vmn1EncodingException("VMN1 globals exceed 64 KiB data budget");
+            throw new Vmn1EncodingException("ECX globals exceed 64 KiB data budget");
 
         int ramBytes = dataBytes + stackBytes;
         bool[] simpleLeaf = new bool[funcs.Count];
+        bool[] simpleEntry = new bool[funcs.Count];
         for (int i = 0; i < funcs.Count; i++)
+        {
             simpleLeaf[i] = i != 0 && funcs[i].NumSlots == 0 && funcs[i].Calls.Count == 0;
+            simpleEntry[i] = i == 0 && funcs[i].NumSlots == 0 && funcs[i].Calls.Count == 0;
+        }
 
         List<HashSet<int>> extraStrip = new();
         for (int i = 0; i < funcs.Count; i++)
         {
             FuncEntry f = funcs[i];
             HashSet<int> strip = new();
+            if (simpleEntry[i])
+            {
+                // No locals, temps or calls: entry never touches sp/s0.
+                for (int k = 0; k < 5; k++)
+                    strip.Add(k);
+            }
             if (simpleLeaf[i])
             {
                 strip.Add(0);
@@ -1889,22 +1957,22 @@ internal sealed class Vmn1AstEmitter
             foreach (FuncFixup fx in f.Fixups)
             {
                 int rawAt = fx.At < remap.Length ? remap[fx.At] : int.MaxValue;
-                if (rawAt == int.MaxValue && fx.Kind == FuncFixupKind.Frame)
+                if (rawAt == int.MaxValue && fx.Kind is FuncFixupKind.Frame or FuncFixupKind.InitSp)
                     continue;
                 int atLocal = rawAt;
                 if (atLocal == int.MaxValue)
-                    throw new Vmn1EncodingException("VMN1 fixup points at eliminated instruction");
+                    throw new Vmn1EncodingException("ECX fixup points at eliminated instruction");
                 int at = baseIdx + atLocal;
                 switch (fx.Kind)
                 {
                     case FuncFixupKind.Branch:
                         {
                             if (fx.Label == null || !f.Labels.TryGetValue(fx.Label, out int lbl))
-                                throw new Vmn1EncodingException("unresolved VMN1 branch label");
+                                throw new Vmn1EncodingException("unresolved ECX branch label");
                             int target = baseIdx + ResolveRemap(remap, lbl, dceCodes[i].Length);
                             int delta = (target - at) * 4;
                             if (Math.Abs(delta) > MaxBranchBytes)
-                                throw new Vmn1EncodingException("VMN1 branch offset out of range");
+                                throw new Vmn1EncodingException("ECX branch offset out of range");
                             uint u = (uint)delta;
                             text[at] |= (((u >> 1) & 0xf) << 8) | (((u >> 11) & 1) << 7) | (((u >> 12) & 1) << 31) | (((u >> 5) & 0x3f) << 25);
                             break;
@@ -1912,7 +1980,7 @@ internal sealed class Vmn1AstEmitter
                     case FuncFixupKind.Jump:
                         {
                             if (fx.Label == null || !f.Labels.TryGetValue(fx.Label, out int lbl))
-                                throw new Vmn1EncodingException("unresolved VMN1 jump label");
+                                throw new Vmn1EncodingException("unresolved ECX jump label");
                             int target = baseIdx + ResolveRemap(remap, lbl, dceCodes[i].Length);
                             PatchJal(ref text[at], (target - at) * 4);
                             break;
@@ -1921,9 +1989,9 @@ internal sealed class Vmn1AstEmitter
                         {
                             int callee = fx.Callee;
                             if (callee < 0 || callee >= funcs.Count)
-                                throw new Vmn1EncodingException("VMN1 call target out of range");
+                                throw new Vmn1EncodingException("ECX call target out of range");
                             if (fx.Argc != funcs[callee].Arity)
-                                throw new Vmn1EncodingException($"VMN1 call argument count mismatch: expected {funcs[callee].Arity}, got {fx.Argc}");
+                                throw new Vmn1EncodingException($"ECX call argument count mismatch: expected {funcs[callee].Arity}, got {fx.Argc}");
                             int target = bases[callee];
                             PatchJal(ref text[at], (target - at) * 4);
                             break;
@@ -1964,7 +2032,7 @@ internal sealed class Vmn1AstEmitter
     private static void PatchJal(ref uint word, int delta)
     {
         if (Math.Abs(delta) > MaxJalBytes || delta % 4 != 0)
-            throw new Vmn1EncodingException("VMN1 jal offset out of range");
+            throw new Vmn1EncodingException("ECX jal offset out of range");
         uint u = (uint)delta;
         word = (word & ~(0xfffffu << 12))
             | (((u >> 20) & 1) << 31)

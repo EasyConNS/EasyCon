@@ -1,10 +1,10 @@
 namespace EasyCon.Script.Bytecode.Vmn;
 
-/// <summary>VMN1 指令字段异常；投影器捕获后转为带函数/行号的诊断。</summary>
+/// <summary>ECX 指令字段异常；投影器捕获后转为带函数/行号的诊断。</summary>
 internal sealed class Vmn1EncodingException(string message) : Exception(message);
 
 /// <summary>
-/// VMN1 定长 4B 指令字编码器（docs/VMNext.md §3）：RV32I+M 主域与
+/// ECX 定长 4B 指令字编码器（docs/VMNext.md §3）：RV32I+M 主域与
 /// CUSTOM-0 PAD / CUSTOM-1 SYS 扩展域。所有偏移与立即数在编码期严格校验。
 /// </summary>
 internal static class Vmn1Assembler

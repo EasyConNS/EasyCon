@@ -60,6 +60,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private MonitorViewModel? _monitorViewModel;
     private readonly FileTreeViewModel _fileTreeViewModel;
     private string? _projectDirectoryPath;
+    private string? _openedProjectDirectoryPath;
     private int _sourceSummaryStarted;
 
     /// <summary>日志环形缓冲，供 AI 工具读取近期运行日志。</summary>
@@ -506,7 +507,8 @@ public partial class MainWindowViewModel : ViewModelBase
         Firmware = new FlashFirmwareViewModel(deviceService, scriptService, logService,
             () => EditorText,
             () => HasSelectedScriptPath() ? CurrentScriptPath : null,
-            () => _projectDirectoryPath, uiDispatcher);
+            () => _openedProjectDirectoryPath,
+            uiDispatcher);
         Welcome = new WelcomeConsoleViewModel(scriptService, ConfigState.DefaultWelcomeText, uiDispatcher);
 
         // 子 VM 与主 VM 的联动
@@ -1061,6 +1063,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public void OpenProjectFromDirectory(string directoryPath)
     {
         _projectDirectoryPath = directoryPath;
+        _openedProjectDirectoryPath = directoryPath;
         _fileTreeViewModel.LoadDirectory(directoryPath);
         _logService.AddLog($"已打开项目: {directoryPath}");
     }
@@ -1346,6 +1349,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private void CloseProject()
     {
         _projectDirectoryPath = null;
+        _openedProjectDirectoryPath = null;
         _fileTreeViewModel.LoadDirectory(null);
         _logService.AddLog("已关闭项目");
     }
@@ -1365,6 +1369,7 @@ public partial class MainWindowViewModel : ViewModelBase
         // 更新文件树到脚本所在目录
         var dir = Path.GetDirectoryName(path);
         _projectDirectoryPath = dir;
+        _openedProjectDirectoryPath = null;
         _fileTreeViewModel.LoadDirectory(dir);
 
         // 初始化内嵌编辑器（加载文件内容不属于用户修改）。编辑器 Clear/Load 会经 TwoWay

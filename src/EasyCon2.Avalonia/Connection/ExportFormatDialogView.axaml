@@ -54,9 +54,9 @@
                             Cursor="Hand"
                             PointerPressed="OnCardVmn1Pressed">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="VMN1" FontSize="15" FontWeight="SemiBold"
+                            <TextBlock Text="ECX" FontSize="15" FontWeight="SemiBold"
                                        Foreground="{DynamicResource WorkbenchTextBrush}"/>
-                            <TextBlock Text="RISC-V 离线字节码镜像" FontSize="12" TextWrapping="Wrap"
+                            <TextBlock Text="离线字节码镜像" FontSize="12" TextWrapping="Wrap"
                                        Foreground="{DynamicResource WorkbenchMutedTextBrush}"/>
                             <TextBlock Text="{Binding ReasonVmn1}" FontSize="12" TextWrapping="Wrap"
                                        IsVisible="{Binding !CanVmn1}"

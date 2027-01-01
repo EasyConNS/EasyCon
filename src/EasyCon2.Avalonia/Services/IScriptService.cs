@@ -1,6 +1,6 @@
 namespace EasyCon2.Avalonia.Services;
 
-/// <summary>MCU 导出字节码格式：原始 10B 定长 ECX 指令流，或 VMN1 镜像。</summary>
+/// <summary>MCU 导出字节码格式：原始 10B 定长 ECX 指令流，或 ECX 镜像。</summary>
 public enum EcxFormat
 {
     Ecx10B,

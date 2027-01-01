@@ -289,6 +289,35 @@ public sealed class VmnExportServiceTests
         Assert.That(exit, Is.Zero, stderr);
     }
 
+    [Test]
+    public void Export_ImmediatePadLoopUsesRegisterCounterAndRuns()
+    {
+        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
+        foreach ((string source, int expectedSize) in new[]
+        {
+            ("FOR 5\nA 100\nWAIT 500\nNEXT\n", 32),
+            ("FOR 5\nA 100\nWAIT 500\nA DOWN\nNEXT\n", 36),
+            ("FOR 5\nA DOWN\nNEXT\n", 28),
+        })
+        {
+            VmnExportResult export = VmnExportService.Export(source, null);
+            Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
+            Assert.That(export.Bytes!.Length, Is.EqualTo(expectedSize), source);
+            (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
+            Assert.That(exit, Is.Zero, stderr);
+        }
+    }
+
+    [Test]
+    public void Export_CounterClobberingLoopBodyKeepsStackCounter()
+    {
+        VmnExportResult safe = VmnExportService.Export("FOR 5\nA DOWN\nNEXT\n", null);
+        VmnExportResult clobber = VmnExportService.Export("FOR 5\n$x = 1\nA 100\nNEXT\n", null);
+        Assert.That(safe.Success, Is.True, string.Join("\n", safe.Diagnostics));
+        Assert.That(clobber.Success, Is.True, string.Join("\n", clobber.Diagnostics));
+        Assert.That(clobber.Bytes!.Length, Is.GreaterThan(safe.Bytes!.Length + 8));
+    }
+
     private static uint[] TextWords(byte[] bytes)
     {
         int text = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(0, 2));
