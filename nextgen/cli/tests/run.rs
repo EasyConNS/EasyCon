@@ -51,10 +51,7 @@ fn negative_device_is_rejected() {
 
 #[test]
 fn mock_run_prints_environment_and_mock_events() {
-    let path = script_file(
-        "mockok",
-        "PRINT 123\nA 50\nWAIT 10\nLS UP,50\nAMIIBO 3\n",
-    );
+    let path = script_file("mockok", "PRINT 123\nA 50\nWAIT 10\nLS UP,50\nAMIIBO 3\n");
     let o = ezcon(&["run", path.to_str().unwrap(), "--port", "mock"]);
     assert_eq!(o.status.code(), Some(0), "stderr: {}", stderr(&o));
     let out = stdout(&o);

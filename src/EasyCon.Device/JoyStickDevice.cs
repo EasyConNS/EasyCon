@@ -54,38 +54,46 @@ public partial class NintendoSwitch : IReporter
             LastConnectionError = ex.Message;
             return ConnectResult.InvalidArgument;
         }
-        ConnectResult result = ConnectResult.None;
-        foreach (Func<IConnection> candidate in GetConnectionProviders().SelectMany(provider => provider.GetCandidates(endpoint)))
+        ConnectResult result;
+        // 内置自动串口走单句柄探测；注入协议或派生类保留原有逐候选开口路径。
+        if (endpoint.Transport == ConnectionTransport.Serial && _connectionProviders == null && GetType() == typeof(NintendoSwitch))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            result = _TryConnect(candidate, cancellationToken);
-            if (result == ConnectResult.Success)
-            {
-                source = new();
-                CancellationToken token = source.Token;
-                lock (this)
-                {
-                    _keystrokes.Clear();
-                    _report.Reset();
-                    _leftStick = _rightStick = _hat = DirectionKey.None;
-                    _reset = false;
-                    _ewh.Reset();
-                }
-                // 保留上游专用线程：Loop 会长期等待设备事件。
-                _writeLoop = Task.Factory.StartNew(() => Loop(token), CancellationToken.None,
-                    TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                Log?.Invoke($"已连接 {FirmwareName} {FirmwareVersion}");
-                if (ConsoleConnected == false)
-                    Log?.Invoke("手柄固件已连接，NS 尚未接管手柄；请检查 USB 连接或在 NS 上更改握法/顺序完成配对。");
-                break;
-            }
-            if (result == ConnectResult.InvalidArgument)
-                break;
+            result = _TryConnectSerial(endpoint, cancellationToken);
         }
-        if (result == ConnectResult.None)
+        else
         {
-            LastConnectionError = $"没有适用于 {endpoint.Transport} 的连接协议。";
-            return ConnectResult.InvalidArgument;
+            result = ConnectResult.None;
+            foreach (Func<IConnection> candidate in GetConnectionProviders().SelectMany(provider => provider.GetCandidates(endpoint)))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                result = _TryConnect(candidate, cancellationToken);
+                if (result == ConnectResult.Success || result == ConnectResult.InvalidArgument)
+                    break;
+            }
+            if (result == ConnectResult.None)
+            {
+                LastConnectionError = $"没有适用于 {endpoint.Transport} 的连接协议。";
+                return ConnectResult.InvalidArgument;
+            }
+        }
+        if (result == ConnectResult.Success)
+        {
+            source = new();
+            CancellationToken token = source.Token;
+            lock (this)
+            {
+                _keystrokes.Clear();
+                _report.Reset();
+                _leftStick = _rightStick = _hat = DirectionKey.None;
+                _reset = false;
+                _ewh.Reset();
+            }
+            // 保留上游专用线程：Loop 会长期等待设备事件。
+            _writeLoop = Task.Factory.StartNew(() => Loop(token), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Log?.Invoke($"已连接 {FirmwareName} {FirmwareVersion}");
+            if (ConsoleConnected == false)
+                Log?.Invoke("手柄固件已连接，NS 尚未接管手柄；请检查 USB 连接或在 NS 上更改握法/顺序完成配对。");
         }
         return result;
     }

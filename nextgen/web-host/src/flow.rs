@@ -154,6 +154,7 @@ impl FlowState {
 /// used by the loopback same-origin guard (reused from the console host).
 pub fn serve_router(state: FlowState, authority: String) -> Router {
     Router::new()
+        .route("/", get(root_page))
         .merge(crate::v1::router())
         .route("/api/health", get(health))
         .route("/api/options", get(get_options).post(post_options))
@@ -171,13 +172,60 @@ pub fn serve_router(state: FlowState, authority: String) -> Router {
         .route("/api/webrtc/offer", post(webrtc_offer))
         .route("/api/webrtc/player", get(webrtc_player))
         .route("/api/webrtc/player.js", get(webrtc_player_js))
-        .fallback(not_found)
+        .fallback(unknown_route)
         .layer(middleware::from_fn_with_state(authority, local_only))
         .with_state(state)
 }
 
-/// Unknown route → 404 empty body (`FlowServiceHttp.cs:240`).
-async fn not_found() -> Response {
+/// `GET /` status page, verbatim from .NET `ApiHost.RootPageHtml` (`text/html; charset=utf-8`).
+const ROOT_PAGE_HTML: &str = concat!(
+    "<!DOCTYPE html>\n",
+    "<html lang=\"zh-CN\">\n",
+    "<head>\n",
+    "  <meta charset=\"utf-8\">\n",
+    "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+    "  <title>伊机控</title>\n",
+    "  <style>\n",
+    "    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f172a; color: #e2e8f0; font-family: system-ui, -apple-system, \"Segoe UI\", sans-serif; }\n",
+    "    main { text-align: center; padding: 32px; }\n",
+    "    h1 { margin: 0 0 12px; font-size: 28px; font-weight: 600; }\n",
+    "    p { margin: 0; color: #94a3b8; }\n",
+    "  </style>\n",
+    "</head>\n",
+    "<body>\n",
+    "  <main>\n",
+    "    <h1>伊机控运行中</h1>\n",
+    "    <p>EasyCon 后台服务正在运行。</p>\n",
+    "  </main>\n",
+    "</body>\n",
+    "</html>\n",
+);
+
+async fn root_page() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        ROOT_PAGE_HTML,
+    )
+        .into_response()
+}
+
+/// Unknown route: `/api/v1/*` authenticates first (401 without a valid bearer, like
+/// .NET), then reports the .NET error envelope (`未知路由: {method} {path}`); the
+/// legacy `/api/*` extensions keep the old empty-body 404 (`FlowServiceHttp.cs:240`).
+async fn unknown_route(request: Request) -> Response {
+    let path = request.uri().path();
+    if path.starts_with("/api/v1") {
+        if !crate::v1_api::bearer_authorized(request.headers()) {
+            return crate::v1_api::unauthorized_response();
+        }
+        let method = request.method();
+        return crate::v1_runtime::V1Error::not_found(
+            "invalid-request",
+            format!("未知路由: {method} {path}"),
+        )
+        .into_response();
+    }
     StatusCode::NOT_FOUND.into_response()
 }
 
@@ -530,6 +578,48 @@ mod tests {
             .await
             .unwrap();
         assert!(bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn root_page_serves_dotnet_status_html() {
+        let response = app().oneshot(get("/")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/html; charset=utf-8"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(html.contains("<h1>伊机控运行中</h1>"));
+        assert!(html.contains("EasyCon 后台服务正在运行。"));
+        assert!(html.starts_with("<!DOCTYPE html>"));
+    }
+
+    #[tokio::test]
+    async fn unknown_v1_route_uses_dotnet_envelope() {
+        let request = Request::builder()
+            .uri("/api/v1/nope")
+            .header("host", "127.0.0.1:19391")
+            .header(
+                "authorization",
+                format!("Bearer {}", crate::v1_api::API_TOKEN),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let response = app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let json = json_of(response).await;
+        assert_eq!(json["error"]["code"], "invalid-request");
+        assert_eq!(json["error"]["message"], "未知路由: GET /api/v1/nope");
+    }
+
+    #[tokio::test]
+    async fn unknown_v1_route_requires_bearer_first() {
+        let response = app().oneshot(get("/api/v1/nope")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(json_of(response).await["error"]["code"], "unauthorized");
     }
 
     #[tokio::test]

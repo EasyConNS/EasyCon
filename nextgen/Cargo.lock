@@ -970,6 +970,7 @@ dependencies = [
  "base64",
  "clap",
  "easycon-device",
+ "easycon-ecs",
  "easycon-ecs-run",
  "easycon-sense",
  "futures-util",

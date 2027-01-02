@@ -140,15 +140,29 @@ pub struct ConvertArgs {
     pub recursive: bool,
 }
 
-/// `serve` — design §3.2.
+/// `serve` — design §3.2. Options mirror .NET `ServeCommand` for drop-in startup
+/// compatibility; MCP/Python/OCR-profile capabilities are deferred (decision §8)
+/// but the flags are accepted so the GUI can launch the Rust server unchanged.
 #[derive(Args)]
 pub struct ServeArgs {
-    /// 监听端口
+    /// 监听端口（默认 19391，0 = 自动分配）
     #[arg(long, default_value_t = 19391)]
     pub port: u16,
     /// owner 租约闲置超时（分钟数如 30，或 hh:mm:ss 时长；默认 30 分钟）
     #[arg(long)]
     pub owner_ttl: Option<String>,
+    /// 允许 MCP 调用需要确认的危险工具（MCP 延后实现，接受以保持调用兼容）
+    #[arg(long)]
+    pub mcp_allow_dangerous: bool,
+    /// 首份租约 30 秒内未获得则退出；最后一份租约释放后自动退出
+    #[arg(long)]
+    pub exit_when_idle: bool,
+    /// OCR 配置档（原生 OCR 映射待补，接受以保持调用兼容）
+    #[arg(long)]
+    pub ocr_profile: Option<String>,
+    /// CPython 共享库路径（Python 延后实现，接受以保持调用兼容）
+    #[arg(long)]
+    pub python_dll: Option<String>,
 }
 
 /// `init` — design §3.4.

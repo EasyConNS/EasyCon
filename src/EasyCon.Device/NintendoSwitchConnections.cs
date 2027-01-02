@@ -6,6 +6,8 @@ namespace EasyDevice;
 public partial class NintendoSwitch
 {
     private readonly IConnectionProvider[]? _connectionProviders;
+    private readonly Func<string, IDiscoveryPort>? _discoveryPortFactory;
+    private readonly int _probeSlotMilliseconds = 300;
 
     public NintendoSwitch() { }
 
@@ -13,6 +15,13 @@ public partial class NintendoSwitch
     {
         ArgumentNullException.ThrowIfNull(connectionProviders);
         _connectionProviders = [.. connectionProviders];
+    }
+
+    /// <summary>测试接缝：替换内置自动探测的串口工厂与单候选时隙。</summary>
+    internal NintendoSwitch(Func<string, IDiscoveryPort> openPort, int probeSlotMilliseconds)
+    {
+        _discoveryPortFactory = openPort;
+        _probeSlotMilliseconds = probeSlotMilliseconds;
     }
 
     /// <summary>默认协议组合；自定义宿主可通过构造函数提供其他串口或桥接协议。</summary>

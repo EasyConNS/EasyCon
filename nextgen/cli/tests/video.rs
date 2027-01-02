@@ -32,7 +32,10 @@ fn list_succeeds_even_with_no_devices() {
         if line.starts_with('[') {
             assert!(line.contains("] "), "missing index bracket: {line}");
             assert!(line.contains("(id="), "missing id field: {line}");
-            assert!(line.contains("temporary="), "missing temporary field: {line}");
+            assert!(
+                line.contains("temporary="),
+                "missing temporary field: {line}"
+            );
         }
     }
 }

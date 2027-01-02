@@ -30,8 +30,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// A known-valid `.il` template shipped with the repo examples.
 fn example_il() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples/capture-match/imglabel/target.il")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/capture-match/imglabel/target.il")
 }
 
 /// Build an ImgLabel dir containing one valid template copied from the example.
@@ -47,7 +46,11 @@ fn valid_imglabel(name: &str) -> PathBuf {
 fn missing_dir_reports_failure_and_exit_one() {
     let o = ezcon(&["labels", "convert", "/nonexistent/ezcon_labels_dir"]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(stderr(&o).contains("标签转换失败"), "stderr: {}", stderr(&o));
+    assert!(
+        stderr(&o).contains("标签转换失败"),
+        "stderr: {}",
+        stderr(&o)
+    );
 }
 
 #[test]
@@ -97,7 +100,11 @@ fn invalid_template_fails_publish() {
     let dir = root.join("ImgLabel");
     std::fs::create_dir_all(&dir).unwrap();
     // searchMethod 99 is outside the supported 0..=5 range.
-    std::fs::write(dir.join("bad.il"), r#"{"searchMethod":99,"ImgBase64":"AAAA"}"#).unwrap();
+    std::fs::write(
+        dir.join("bad.il"),
+        r#"{"searchMethod":99,"ImgBase64":"AAAA"}"#,
+    )
+    .unwrap();
     let o = ezcon(&["labels", "convert", dir.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(1));
     let v: serde_json::Value = serde_json::from_str(&stdout(&o)).expect("JSON");

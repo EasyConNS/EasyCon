@@ -113,6 +113,23 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Block (up to 5s) until the run task signals completion. `block_in_place` requires
+/// the multi-threaded runtime (the production server); on a current-thread runtime
+/// it panics, so we fall back to cancel-only there (no wait) rather than crash.
+fn wait_run_done(done: &Arc<Notify>) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let done = done.clone();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tokio::task::block_in_place(|| {
+            handle.block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(5), done.notified()).await;
+            })
+        })
+    }));
+}
+
 /// One wire event queued for SSE subscribers.
 #[derive(Clone, Debug)]
 pub struct EventMessage {
@@ -270,6 +287,9 @@ struct ActiveRun {
     name: String,
     started_at: OffsetDateTime,
     token: CancellationToken,
+    /// Notified once the run task has finalized (`finish_run`), so owner release can
+    /// wait for cleanup to complete (bounded, mirroring .NET).
+    done: Arc<Notify>,
 }
 
 #[derive(Default)]
@@ -517,9 +537,13 @@ impl OwnerScope {
 
     fn cleanup(&self) {
         self.released.store(true, Ordering::SeqCst);
-        if let Some(active) = lock(&self.run).current.as_ref() {
-            active.token.cancel();
-        }
+        let run_done = {
+            let slot = lock(&self.run);
+            slot.current.as_ref().map(|active| {
+                active.token.cancel();
+                active.done.clone()
+            })
+        };
         if let Some(mut pad) = lock(&self.mcu).take_gamepad() {
             let _ = pad.disconnect();
         }
@@ -539,6 +563,11 @@ impl OwnerScope {
         pad.left_directions = 0;
         pad.right_directions = 0;
         *lock(&self.alerts_stream) = None;
+        // Wait (bounded) for the cancelled run to finalize before release returns,
+        // mirroring .NET's up-to-5s cleanup wait. No run lock is held here.
+        if let Some(done) = run_done {
+            wait_run_done(&done);
+        }
     }
 
     pub fn is_released(&self) -> bool {
@@ -625,7 +654,7 @@ impl V1Runtime {
             app_dir,
             server_id: crate::lease::new_server_id(),
             started_at: OffsetDateTime::now_utc(),
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::PRODUCT_VERSION,
             owners: Mutex::new(HashMap::new()),
             leases: Mutex::new(None),
             events: EventBus::new(),
@@ -1338,6 +1367,7 @@ impl V1Runtime {
     ) -> Result<Value, V1Error> {
         let prepared = self.prepare_run(request)?;
         let scope = self.get_or_create_scope(owner);
+        let done = Arc::new(Notify::new());
         let (run_id, token, record) = {
             let mut slot = lock(&scope.run);
             if slot.current.is_some() {
@@ -1375,6 +1405,7 @@ impl V1Runtime {
                 name: prepared.name.clone(),
                 started_at,
                 token: CancellationToken::new(),
+                done: done.clone(),
             });
             slot.stop_requested = false;
             slot.history.push_back(record.clone());
@@ -1395,6 +1426,7 @@ impl V1Runtime {
         let owner = owner.clone();
         let scope = Arc::clone(&scope);
         let task_run_id = run_id.clone();
+        let task_done = done.clone();
         tokio::spawn(async move {
             let result = tokio::task::spawn_blocking({
                 let prepared = prepared.clone();
@@ -1409,6 +1441,7 @@ impl V1Runtime {
                 elapsed_ms: 0,
             });
             runtime.finish_run(&owner, &scope, &task_run_id, result);
+            task_done.notify_one();
         });
 
         Ok(json!({ "runId": run_id, "state": "running" }))
@@ -1698,6 +1731,79 @@ fn execute_run(
     }
 }
 
+/// Evaluate an ECS fragment read-only (no Pad), mirroring .NET `EvalEcsRuntime`:
+/// compile failure / runtime error / 200-line truncation, with `PRINT`+`ALERT`
+/// captured in execution order. The 15s timeout is enforced by the async caller.
+/// Returns `(ok, text)` for `EvalResultDto`.
+pub fn eval_fragment(code: &str) -> (bool, String) {
+    let parsed = easycon_ecs::parse_named("<eval>", code);
+    if parsed.has_errors() {
+        return (
+            false,
+            format!("[错误] 片段编译失败:\n{}", parsed.render_diagnostics()),
+        );
+    }
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recorder = EvalRecorder {
+        lines: Arc::clone(&lines),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let host = easycon_ecs_run::Host::with_effects(Box::new(recorder));
+    let output = easycon_ecs_run::run_with_host(
+        code,
+        "<eval>",
+        &easycon_ecs_run::OptimizeOptions::default(),
+        host,
+    );
+    if let Some(error) = output.error {
+        return (false, format!("[错误] 运行出错: {error}"));
+    }
+    let lines = lock(&lines);
+    if lines.is_empty() {
+        return (true, "(无 PRINT 输出)".to_owned());
+    }
+    let mut text = lines
+        .iter()
+        .take(200)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n");
+    if lines.len() > 200 {
+        text.push_str(&format!(
+            "\n[输出过长已截断：共 {} 行，仅保留前 200 行]",
+            lines.len()
+        ));
+    }
+    (true, text)
+}
+
+/// Read-only eval console: records `PRINT`/`ALERT` in order (like .NET
+/// `ConsoleRecorder`); `WAIT` sleeps bounded by the deadline, pad actions no-op.
+struct EvalRecorder {
+    lines: Arc<Mutex<Vec<String>>>,
+    deadline: Instant,
+}
+
+impl easycon_ecs_run::HostEffects for EvalRecorder {
+    fn wait(&mut self, ms: i32) {
+        let end = Instant::now() + Duration::from_millis(ms.max(0) as u64);
+        while Instant::now() < end && Instant::now() < self.deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn key(&mut self, _code: u32, _duration: i32) {}
+    fn key_state(&mut self, _code: u32, _down: bool) {}
+    fn stick_set(&mut self, _stick: u32, _x: u8, _y: u8) {}
+    fn stick_click(&mut self, _stick: u32, _x: u8, _y: u8, _duration: i32) {}
+    fn amiibo(&mut self, _index: u32) {}
+    fn print(&mut self, line: String) {
+        lock(&self.lines).push(line);
+    }
+    fn alert(&mut self, message: String) {
+        lock(&self.lines).push(format!("[ALERT] {message}"));
+    }
+}
+
 /// Live `HostEffects` backed by the owner's connected gamepad or mock MCU.
 struct OwnerEffects {
     scope: Arc<OwnerScope>,
@@ -1917,3 +2023,26 @@ pub struct AlertQqBindRequest {
 }
 
 include!("v1_runtime_services.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn release_owner_waits_for_run_cleanup() {
+        let runtime = Arc::new(V1Runtime::new(PathBuf::from(".")));
+        let owner = OwnerId::new("easycon-owner-cleanup").unwrap();
+        let scope = runtime.get_or_create_scope(&owner);
+        let request = ScriptRunRequest {
+            source_kind: Some("content".into()),
+            content: Some("WAIT 300".into()),
+            ..Default::default()
+        };
+        runtime.start_run(&owner, request).unwrap();
+        assert!(lock(&scope.run).current.is_some());
+        runtime.release_owner(&owner);
+        // Release waits for the cancelled run to finalize (finish_run clears current).
+        assert!(lock(&scope.run).current.is_none());
+        assert!(scope.is_released());
+    }
+}

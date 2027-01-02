@@ -109,7 +109,10 @@ pub fn run(args: InitArgs) -> ExitCode {
 /// prechecks (zero writes on conflict), then creates dirs and writes templates.
 fn create(root_path: &str, force: bool) -> ScaffoldResult {
     let root = absolutize(root_path);
-    let mut result = ScaffoldResult { root: root.clone(), ..Default::default() };
+    let mut result = ScaffoldResult {
+        root: root.clone(),
+        ..Default::default()
+    };
 
     // Target is an existing file (e.g. `init a.txt`) → reject outright.
     if root.is_file() {
@@ -258,7 +261,10 @@ mod tests {
         assert_eq!(result.conflicts, ["main.ecs"]);
         // No directories or module file created on conflict.
         assert!(!root.join("lib").exists());
-        assert_eq!(fs::read_to_string(root.join("main.ecs")).unwrap(), "existing");
+        assert_eq!(
+            fs::read_to_string(root.join("main.ecs")).unwrap(),
+            "existing"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -270,7 +276,11 @@ mod tests {
         let result = create(&root.to_string_lossy(), true);
         assert!(result.success(), "{:?}", result.error);
         assert_eq!(result.existing_dirs, ["models"]);
-        assert!(fs::read_to_string(root.join("main.ecs")).unwrap().contains("$sum = ADD(1, 2)"));
+        assert!(
+            fs::read_to_string(root.join("main.ecs"))
+                .unwrap()
+                .contains("$sum = ADD(1, 2)")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

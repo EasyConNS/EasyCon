@@ -23,9 +23,11 @@
 `/api/v1` 完整路由面（其中 `recognize` 仅 crop 可用、`eval` 与音频识别为占位）；
 Bearer 鉴权、`required_owner`/`optional_owner` 校验、周期清扫任务、`--owner-ttl`。
 
-**尚未完成**：`--exit-when-idle`；释放 owner 时等待运行清理完成（当前只取消）；
-`GET /` 状态页、同端口 `/mcp`、请求体 4MB 限制与未知路由 fallback；OCR/模板匹配/
+**尚未完成**：释放 owner 时等待运行清理完成（当前只取消）；
+同端口 `/mcp`；DTO/SSE/WS 逐字对齐（含 chunked 超限信封）；OCR/模板匹配/
 音频识别与 ECS eval 能力。详见 [serve-parity-gap.md](serve-parity-gap.md)。
+（`--exit-when-idle`、`GET /` 状态页、4MB 请求限制与未知路由 fallback、`serviceVersion`
+产品版本、`localhost`/IPv6 loopback 绑定与 Host 接受已于 2027-01-02 接入。）
 
 ## 2. 架构
 
@@ -189,7 +191,7 @@ pub struct RuntimeHooks { runtime: Weak<V1Runtime> }
 impl LeaseHooks for RuntimeHooks {
     fn released(&self, owner: &OwnerId) { /* runtime.release_owner(owner) */ }
     fn holdings(&self, owner: &OwnerId) -> Option<Holdings> { /* mcu/capture/pad 快照 */ }
-    fn idle(&self) { /* 目前只唤醒；尚未接 --exit-when-idle */ }
+    fn idle(&self) { /* 唤醒 idle_exit；--exit-when-idle 由 serve_flow 据此退出 */ }
 }
 ```
 
@@ -207,9 +209,10 @@ impl LeaseHooks for RuntimeHooks {
 4. **旧路由策略**：`/api/*`（Rust IR Flow/WebRTC/MJPEG）保留为 legacy 扩展，不接入
    owner 作用域；新客户端使用 `/api/v1`。
 5. **剩余生命周期项**：`RuntimeHooks::released` 当前同步取消运行后即返回，不等待运行
-   清理完成；`idle` 只唤醒，`--exit-when-idle`（首租约 30 秒、最后租约后 500ms 复查）
-   尚未接入。`POST /api/v1/shutdown` 已使用 `try_begin_shutdown()` 原子门并在成功后
-   触发 `serve_flow` 优雅停机。
+   清理完成。`--exit-when-idle` 已接入：`serve_flow` 在启用时 spawn `idle_exit` 任务
+   （首租约 30 秒未获得则退出、最后租约释放后 500ms 复查、`has_active_runs` 时延后），
+   经 `request_shutdown` 触发优雅停机；`idle` 钩子负责唤醒。`POST /api/v1/shutdown`
+   已使用 `try_begin_shutdown()` 原子门并在成功后触发 `serve_flow` 优雅停机。
 
 ## 8. 验证
 

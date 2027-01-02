@@ -93,7 +93,42 @@ pub fn router() -> Router<FlowState> {
         .route("/api/v1/pad/current", post(pad_create).delete(pad_delete))
         .route("/api/v1/pad/current/ws", get(pad_ws))
         .route("/api/v1/shutdown", post(shutdown))
+        .layer(middleware::from_fn(body_limit))
         .layer(middleware::from_fn(require_bearer))
+}
+
+/// .NET `ApiHost.MaxBodyBytes`: request bodies above 4 MiB are rejected with 413.
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Enforce the 4 MiB body cap with the .NET error envelope for both declared
+/// (Content-Length) and chunked bodies: reject an oversized declaration up front,
+/// then buffer up to the cap so a chunked body without a length is also bounded.
+async fn body_limit(request: Request, next: Next) -> Response {
+    let declared = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    if declared.is_some_and(|len| len > MAX_BODY_BYTES) {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "invalid-request",
+            "请求体过大",
+        );
+    }
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "invalid-request",
+                "请求体过大",
+            );
+        }
+    };
+    next.run(Request::from_parts(parts, Body::from(bytes)))
+        .await
 }
 
 fn api_error(status: StatusCode, code: &'static str, message: &str) -> Response {
@@ -123,19 +158,29 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
 }
 
 async fn require_bearer(request: Request, next: Next) -> Response {
-    if bearer_token(request.headers()) != Some(API_TOKEN) {
-        let mut response = api_error(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "缺少或无效的鉴权头",
-        );
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            header::HeaderValue::from_static("Bearer"),
-        );
-        return response;
+    if !bearer_authorized(request.headers()) {
+        return unauthorized_response();
     }
     next.run(request).await
+}
+
+/// Whether the request carries the valid bearer token (shared with the unknown-route
+/// fallback so `/api/v1` authenticates before reporting an unknown route, like .NET).
+pub(crate) fn bearer_authorized(headers: &HeaderMap) -> bool {
+    bearer_token(headers) == Some(API_TOKEN)
+}
+
+pub(crate) fn unauthorized_response() -> Response {
+    let mut response = api_error(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "缺少或无效的鉴权头",
+    );
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        header::HeaderValue::from_static("Bearer"),
+    );
+    response
 }
 
 fn header_owner(headers: &HeaderMap) -> Option<OwnerId> {
@@ -706,12 +751,161 @@ fn recognize_inner(
             }
             Ok(Value::Object(result))
         }
-        "ocr" => Err(V1Error::capability_missing("OCR 能力不可用")),
-        "template-match" => Err(V1Error::capability_missing("模板匹配能力不可用")),
+        "ocr" => {
+            let (source, frame_id, source_epoch) = recognize_source(state, owner, request)?;
+            let language = request
+                .language
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or("eng");
+            // Native OCR backend resolved from the deployment environment
+            // (EASYCON_TESSERACT_LIBRARY / EASYCON_TESSDATA, the same convention as
+            // the vision native tests). Unconfigured → honest capability-missing.
+            let config = tesseract_config(language)?;
+            let mut ocr = easycon_sense::vision::create_ocr(config)
+                .map_err(|error| V1Error::capability_missing(format!("OCR 能力不可用: {error}")))?;
+            let region = request
+                .roi
+                .as_ref()
+                .filter(|roi| roi.width > 0 && roi.height > 0)
+                .map(|roi| easycon_sense::vision::Rect {
+                    x: roi.x.max(0) as u32,
+                    y: roi.y.max(0) as u32,
+                    width: roi.width as u32,
+                    height: roi.height as u32,
+                });
+            let recognized = ocr
+                .recognize(&source, region, &CancellationToken::new())
+                .map_err(|error| V1Error::invalid(format!("OCR 失败: {error}")))?;
+            let mut result = serde_json::Map::new();
+            result.insert("type".into(), json!("ocr"));
+            result.insert("text".into(), json!(recognized.text));
+            if let Some(confidence) = recognized.confidence() {
+                result.insert("confidence".into(), json!((confidence * 100.0) as i64));
+            }
+            if let Some(frame_id) = frame_id {
+                result.insert("frameId".into(), json!(frame_id));
+            }
+            if let Some(epoch) = source_epoch {
+                result.insert("sourceEpoch".into(), json!(epoch));
+            }
+            result.insert("backend".into(), json!(format!("{:?}", recognized.kind)));
+            Ok(Value::Object(result))
+        }
+        "template-match" => {
+            let label_json = request
+                .label_json
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| V1Error::invalid("template-match 需要 labelJson"))?;
+            let (template, config) =
+                crate::template_label::adapt_label_json(label_json).map_err(V1Error::invalid)?;
+            let (source, frame_id, source_epoch) = recognize_source(state, owner, request)?;
+            let mut matcher = easycon_sense::vision::create_template_matcher(
+                easycon_sense::vision::TemplateBackendKind::OpenCv5,
+            )
+            .map_err(|error| V1Error::capability_missing(format!("模板匹配能力不可用: {error}")))?;
+            let matched = matcher
+                .match_template(&source, &template, config, &CancellationToken::new())
+                .map_err(|error| V1Error::invalid(format!("模板匹配失败: {error}")))?;
+            let score = matched.confidence.unwrap_or(matched.raw_score);
+            let mut result = serde_json::Map::new();
+            result.insert("type".into(), json!("template-match"));
+            result.insert("match".into(), json!(score));
+            result.insert("matchInteger".into(), json!((score * 1000.0) as i64));
+            result.insert(
+                "box".into(),
+                json!([
+                    matched.bounds.x,
+                    matched.bounds.y,
+                    matched.bounds.width,
+                    matched.bounds.height
+                ]),
+            );
+            result.insert("backend".into(), json!(matched.implementation));
+            if let Some(frame_id) = frame_id {
+                result.insert("frameId".into(), json!(frame_id));
+            }
+            if let Some(epoch) = source_epoch {
+                result.insert("sourceEpoch".into(), json!(epoch));
+            }
+            if request.include_roi_png {
+                if let Some(src) = image::RgbImage::from_raw(
+                    source.width(),
+                    source.height(),
+                    source.rgb().to_vec(),
+                ) {
+                    let b = matched.bounds;
+                    let x = b.x.min(src.width());
+                    let y = b.y.min(src.height());
+                    let w = b.width.min(src.width() - x);
+                    let h = b.height.min(src.height() - y);
+                    if w > 0 && h > 0 {
+                        let crop = image::imageops::crop_imm(&src, x, y, w, h).to_image();
+                        let mut png = std::io::Cursor::new(Vec::new());
+                        if crop.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                            result
+                                .insert("roiPng".into(), json!(STANDARD.encode(png.into_inner())));
+                        }
+                    }
+                }
+            }
+            Ok(Value::Object(result))
+        }
         other => Err(V1Error::invalid(format!(
             "未知识别类型: {other}（应为 template-match | ocr | crop）"
         ))),
     }
+}
+
+/// Acquire the recognize source image: explicit `imageBase64` or the owner's latest
+/// capture frame. Returns the native vision image plus frameId/sourceEpoch when live.
+fn recognize_source(
+    state: &FlowState,
+    owner: Option<&OwnerId>,
+    request: &RecognizeRequest,
+) -> Result<(easycon_sense::vision::Image, Option<i64>, Option<i64>), V1Error> {
+    if let Some(encoded) = request
+        .image_base64
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        let image = decode_image(encoded)?;
+        let native =
+            easycon_sense::vision::Image::new(image.width(), image.height(), image.into_raw())
+                .map_err(|_| V1Error::invalid("图像解码失败"))?;
+        return Ok((native, None, None));
+    }
+    let owner = owner.ok_or_else(|| V1Error::conflict("capture-not-found", "没有可用的视频帧"))?;
+    let runtime = runtime(state);
+    let frame = runtime
+        .capture_latest(owner)
+        .ok_or_else(|| V1Error::conflict("capture-not-found", "没有可用的视频帧"))?;
+    let native = easycon_sense::vision::Image::new(
+        frame.format.width,
+        frame.format.height,
+        frame.rgb.to_vec(),
+    )
+    .map_err(|_| V1Error::invalid("图像解码失败"))?;
+    Ok((
+        native,
+        Some(frame.id.sequence as i64),
+        runtime.capture_epoch(owner).map(|epoch| epoch as i64),
+    ))
+}
+
+/// Resolve the native Tesseract backend from the green package (beside the exe) or
+/// explicit `EASYCON_TESSERACT_LIBRARY` / `EASYCON_TESSDATA` overrides.
+fn tesseract_config(language: &str) -> Result<easycon_sense::vision::OcrConfig, V1Error> {
+    let (library, data) = crate::native::tesseract_paths().map_err(V1Error::capability_missing)?;
+    Ok(easycon_sense::vision::OcrConfig::Tesseract(
+        easycon_sense::vision::TesseractConfig {
+            runtime_library: library,
+            data_path: data,
+            language: language.to_owned(),
+            page_segmentation: 6,
+        },
+    ))
 }
 
 #[derive(Deserialize, Default)]
@@ -728,11 +922,21 @@ async fn eval(State(_state): State<FlowState>, bytes: Bytes) -> Response {
     if request.code.trim().is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "invalid-request", "缺少 code");
     }
-    Json(json!({
-        "ok": false,
-        "text": "Rust 服务端尚未实现 ECS 片段求值",
-    }))
-    .into_response()
+    let code = request.code;
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::task::spawn_blocking(move || crate::v1_runtime::eval_fragment(&code)),
+    )
+    .await;
+    let (ok, text) = match result {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(join)) => (false, format!("[错误] eval 执行异常: {join}")),
+        Err(_) => (
+            false,
+            "[错误] eval 超时（15 秒），请简化片段或缩小识别区域。".to_owned(),
+        ),
+    };
+    Json(json!({ "ok": ok, "text": text })).into_response()
 }
 
 async fn start_run(State(state): State<FlowState>, headers: HeaderMap, bytes: Bytes) -> Response {

@@ -287,7 +287,8 @@ mod tests {
     #[test]
     fn preserves_elif_else_terminator_comments() {
         let input = "IF $x>0 # if c\nA\nELIF $x<0 # elif c\nB\nELSE # else c\nX\nENDIF # end c\n";
-        let expected = "IF $x>0 # if c\n    A\nELIF $x<0 # elif c\n    B\nELSE # else c\n    X\nENDIF # end c";
+        let expected =
+            "IF $x>0 # if c\n    A\nELIF $x<0 # elif c\n    B\nELSE # else c\n    X\nENDIF # end c";
         assert_eq!(fmt(input), expected);
     }
 
@@ -296,7 +297,10 @@ mod tests {
         let input = "FOR 3 # loop c\nA\nNEXT # next c\n";
         assert_eq!(fmt(input), "FOR 3 # loop c\n    A\nNEXT # next c");
         let func = "FUNC f() # func c\nRETURN 1\nENDFUNC # endfunc c\n";
-        assert_eq!(fmt(func), "FUNC f() # func c\n    RETURN 1\nENDFUNC # endfunc c");
+        assert_eq!(
+            fmt(func),
+            "FUNC f() # func c\n    RETURN 1\nENDFUNC # endfunc c"
+        );
     }
 
     #[test]

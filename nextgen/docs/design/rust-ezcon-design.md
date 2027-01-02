@@ -301,7 +301,7 @@ Rust 用 clap4（现 4 个诊断 bin 已用）。统一为单 bin `ezcon`（新 
    无转换步骤**（§5）；.NET 诊断 `标签 {Code}: {Label}: {Message}` 在 Rust 中消失（§7-D 对照）。
 7. 设备连接（仅编译产物含 KeyAction）：mock→`使用虚拟单片机(Mock)模式`（不开串口，按键打印
    `[MOCK] …`）；真机→`准备连接单片机...`，`TryConnect` 失败→stderr `单片机连接失败！！` 退出 1，
-   成功→`单片机连接成功.`。回退 Serial 115200→9600→pokeldn 921600，每候选 1000ms。
+   成功→`单片机连接成功.`。自动探查单句柄原地换速 Serial 921600→115200→9600→pokeldn 921600，每候选 300ms、最多 4 轮。
 8. 采集源（仅 RequiresLiveCapture）：`准备打开采集源...`；失败→stderr `采集源打开失败！！` 退出 1；
    成功→`采集源已连接: {SourceId} ({Backend})`。无 profiles 且无来源→`采集配置没有可用来源；请显式选择，不会回退 0 号源`。
 9. ~~AlertService 装配~~ **G 修订：去除**（无 alert.json/推送；ALERT 仅控制台 `[ALERT] {msg}`）。

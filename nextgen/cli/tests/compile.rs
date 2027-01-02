@@ -111,11 +111,18 @@ fn cross_cli_matches_dotnet_ezcon_on_decompiled_scs() {
         .find(|p| p.is_file());
     if net_dll.is_none() {
         let proj = repo_root.join("src/EasyCon2.CLI/EasyCon2.CLI.csproj");
-        let _ = run_cmd("dotnet", &["build", proj.to_str().unwrap(), "--nologo", "-v", "q"]);
+        let _ = run_cmd(
+            "dotnet",
+            &["build", proj.to_str().unwrap(), "--nologo", "-v", "q"],
+        );
         net_dll = Some(repo_root.join("src/EasyCon2.CLI/bin/Debug/net10.0/EasyCon2.CLI.dll"));
     }
     let net_dll = net_dll.unwrap();
-    assert!(net_dll.is_file(), ".NET CLI dll missing: {}", net_dll.display());
+    assert!(
+        net_dll.is_file(),
+        ".NET CLI dll missing: {}",
+        net_dll.display()
+    );
 
     let dir = TempDir::new("parity");
     for fixture in ["人森自动喂饭.scs", "火叶邮件复制.scs"] {

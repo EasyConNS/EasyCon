@@ -32,11 +32,20 @@ internal sealed class PokeldnSerialPort(string portName, int baudrate = PokeldnP
 internal sealed class PokeldnSerialTransport(IPokeldnSerialPort port) : IPokeldnTransport
 {
     private readonly PokeldnFrameReader _reader = new();
+    private PokeldnStatus? _adopted;
 
     public int ConnectTimeoutMilliseconds => 7000;
 
+    /// <summary>接管自动探测已确认的状态：首次 Connect 不再开口或重发 STATUS。</summary>
+    internal void Adopt(PokeldnStatus status) => _adopted = status;
+
     public PokeldnStatus Connect(CancellationToken token)
     {
+        if (_adopted is { } status)
+        {
+            _adopted = null;
+            return status;
+        }
         port.Open();
         // CP210x 开口可能复位 ESP32；启动期间请求会丢失，按上游实现重试 3 秒。
         Stopwatch boot = Stopwatch.StartNew();

@@ -71,14 +71,7 @@ mod tests {
         for suppressed in ["format", "lsp", "--mcp", "labels", "maa", "init"] {
             assert!(banner_suppressed(Some(suppressed)), "{suppressed}");
         }
-        for shown in [
-            "run",
-            "port",
-            "video",
-            "serve",
-            "--help",
-            "--version",
-        ] {
+        for shown in ["run", "port", "video", "serve", "--help", "--version"] {
             assert!(!banner_suppressed(Some(shown)), "{shown}");
         }
         assert!(!banner_suppressed(None));
@@ -87,6 +80,11 @@ mod tests {
     #[test]
     fn version_literal_matches_dotnet() {
         assert_eq!(VERSION, "1.7.0-rc1");
+    }
+
+    #[test]
+    fn serve_service_version_matches_cli_product_version() {
+        assert_eq!(easycon_web::PRODUCT_VERSION, VERSION);
     }
 
     #[test]

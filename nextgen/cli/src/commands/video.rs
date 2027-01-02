@@ -49,12 +49,10 @@ pub fn run(args: VideoArgs) -> ExitCode {
     match easycon_sense::video::devices() {
         Ok(devices) => {
             for (index, device) in devices.iter().enumerate() {
-                let display_key = format!("{} [{}/{}]", device.name, backend, id_digest(&device.id));
+                let display_key =
+                    format!("{} [{}/{}]", device.name, backend, id_digest(&device.id));
                 // ccap name ids are not stable hardware identities → temporary.
-                println!(
-                    "[{index}] {display_key} (id={}, temporary=true)",
-                    device.id
-                );
+                println!("[{index}] {display_key} (id={}, temporary=true)", device.id);
             }
             ExitCode::SUCCESS
         }

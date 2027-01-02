@@ -118,8 +118,293 @@ mod tests {
         assert_eq!(json["service"], "easycon");
         assert_eq!(json["apiVersion"], 1);
         assert_eq!(json["supportsOwner"], true);
+        assert_eq!(json["serviceVersion"], crate::PRODUCT_VERSION);
         assert_eq!(json["serverId"].as_str().unwrap().len(), 32);
         assert!(json["startedAt"].as_str().unwrap().ends_with('Z'));
+    }
+
+    #[tokio::test]
+    async fn oversized_body_is_413_envelope() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/v1/eval")
+                    .header("host", AUTHORITY)
+                    .header("authorization", format!("Bearer {API_TOKEN}"))
+                    .header("content-type", "application/json")
+                    .header("content-length", "5242880")
+                    .body(Body::from("{\"code\":\"PRINT 1\"}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let json = json_of(response).await;
+        assert_eq!(json["error"]["code"], "invalid-request");
+        assert_eq!(json["error"]["message"], "请求体过大");
+    }
+
+    #[tokio::test]
+    async fn chunked_oversized_body_is_413_envelope() {
+        // No Content-Length: the buffered cap must still bound a chunked body.
+        let big = "x".repeat(5 * 1024 * 1024);
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/eval")
+            .header("host", AUTHORITY)
+            .header("authorization", format!("Bearer {API_TOKEN}"))
+            .header("content-type", "application/json")
+            .body(Body::from(big))
+            .unwrap();
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let json = json_of(response).await;
+        assert_eq!(json["error"]["code"], "invalid-request");
+        assert_eq!(json["error"]["message"], "请求体过大");
+    }
+
+    #[tokio::test]
+    async fn eval_runs_fragment_and_returns_print_output() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/eval",
+                r#"{"code":"PRINT 123\nPRINT 456"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json = json_of(response).await;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["text"], "123\n456");
+    }
+
+    #[tokio::test]
+    async fn eval_preserves_print_alert_order() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/eval",
+                r#"{"code":"PRINT a\nALERT b\nPRINT c"}"#,
+            ))
+            .await
+            .unwrap();
+        let json = json_of(response).await;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["text"], "a\n[ALERT] b\nc");
+    }
+
+    #[tokio::test]
+    async fn eval_empty_code_is_400() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(Method::POST, "/api/v1/eval", r#"{"code":"  "}"#))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(json_of(response).await["error"]["message"], "缺少 code");
+    }
+
+    #[tokio::test]
+    async fn eval_compile_error_is_reported() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/eval",
+                "{\"code\":\"IF 1\\nPRINT 2\"}",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let json = json_of(response).await;
+        assert_eq!(json["ok"], false);
+        assert!(json["text"].as_str().unwrap().contains("片段编译失败"));
+    }
+
+    #[tokio::test]
+    async fn eval_without_print_reports_placeholder() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/eval",
+                r#"{"code":"WAIT 1"}"#,
+            ))
+            .await
+            .unwrap();
+        let json = json_of(response).await;
+        assert_eq!(json["ok"], true);
+        assert_eq!(json["text"], "(无 PRINT 输出)");
+    }
+
+    const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[tokio::test]
+    async fn template_match_requires_label_json() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/recognize",
+                r#"{"type":"template-match"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json_of(response).await["error"]["message"],
+            "template-match 需要 labelJson"
+        );
+    }
+
+    #[tokio::test]
+    async fn template_match_rejects_invalid_label_json() {
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(
+                Method::POST,
+                "/api/v1/recognize",
+                r#"{"type":"template-match","labelJson":"not-json"}"#,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(
+            json_of(response).await["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("labelJson 无效")
+        );
+    }
+
+    #[tokio::test]
+    async fn template_match_valid_label_matches_or_degrades() {
+        let label = format!(
+            r#"{{"searchMethod":5,"ImgBase64":"{PNG_1X1}","RangeX":0,"RangeY":0,"RangeWidth":0,"RangeHeight":0}}"#
+        );
+        let body = format!(
+            r#"{{"type":"template-match","imageBase64":"{PNG_1X1}","labelJson":{}}}"#,
+            serde_json::to_string(&label).unwrap()
+        );
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(Method::POST, "/api/v1/recognize", &body))
+            .await
+            .unwrap();
+        let status = response.status();
+        let json = json_of(response).await;
+        if status == StatusCode::OK {
+            assert_eq!(json["type"], "template-match");
+            assert!(json["box"].is_array());
+            assert!(json["match"].is_number());
+        } else {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(json["error"]["code"], "capability-missing");
+        }
+    }
+
+    #[tokio::test]
+    async fn ocr_recognizes_or_degrades() {
+        let body = format!(r#"{{"type":"ocr","imageBase64":"{PNG_1X1}"}}"#);
+        let response = app(state_with_ttl(Duration::from_secs(60)))
+            .oneshot(request(Method::POST, "/api/v1/recognize", &body))
+            .await
+            .unwrap();
+        let status = response.status();
+        let json = json_of(response).await;
+        if status == StatusCode::OK {
+            assert_eq!(json["type"], "ocr");
+            assert!(json["text"].is_string());
+        } else {
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(json["error"]["code"], "capability-missing");
+        }
+    }
+
+    /// Real-model verification (run with `--ignored` and the native env set).
+    /// OCR needs EASYCON_TESSERACT_LIBRARY + EASYCON_TESSDATA (trusted eng.traineddata);
+    /// template-match needs EASYCON_OPENCV_DIR holding the ABI-v1 bridge.
+    mod real_vision {
+        use super::*;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use serde_json::json;
+
+        fn png_base64(img: &image::RgbImage) -> String {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            STANDARD.encode(buf.into_inner())
+        }
+
+        #[tokio::test]
+        #[ignore = "requires EASYCON_TESSERACT_LIBRARY + EASYCON_TESSDATA (real model)"]
+        async fn real_ocr_recognizes_text() {
+            if crate::native::tesseract_paths().is_err() {
+                return;
+            }
+            // A generated image (EASYCON_TEST_OCR_IMAGE + EASYCON_TEST_OCR_TEXT) or
+            // the committed hello.png fixture (recognizes to "HELLO123").
+            let (bytes, expected) = match std::env::var_os("EASYCON_TEST_OCR_IMAGE") {
+                Some(path) => (
+                    std::fs::read(path).unwrap(),
+                    std::env::var("EASYCON_TEST_OCR_TEXT").unwrap_or_default(),
+                ),
+                None => (
+                    include_bytes!("../../tests/fixtures/hello.png").to_vec(),
+                    "HELLO123".to_owned(),
+                ),
+            };
+            let body = format!(
+                r#"{{"type":"ocr","imageBase64":"{}"}}"#,
+                STANDARD.encode(&bytes)
+            );
+            let response = app(state_with_ttl(Duration::from_secs(60)))
+                .oneshot(request(Method::POST, "/api/v1/recognize", &body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let json = json_of(response).await;
+            assert_eq!(json["type"], "ocr");
+            let text: String = json["text"].as_str().unwrap().split_whitespace().collect();
+            if expected.is_empty() {
+                assert!(!text.is_empty());
+            } else {
+                assert_eq!(text, expected.split_whitespace().collect::<String>());
+            }
+        }
+
+        #[tokio::test]
+        #[ignore = "requires EASYCON_OPENCV_DIR with the ABI-v1 bridge"]
+        async fn real_template_match_locates_embedded_template() {
+            if std::env::var_os("EASYCON_OPENCV_DIR").is_none() {
+                return;
+            }
+            // Generate a distinctive 30x30 template and paste it into a 160x120
+            // white scene at (50, 40); the matcher must recover that exact box.
+            let mut template = image::RgbImage::new(30, 30);
+            for (x, y, pixel) in template.enumerate_pixels_mut() {
+                *pixel = image::Rgb([((x * 8) % 256) as u8, ((y * 8) % 256) as u8, 128]);
+            }
+            let mut scene = image::RgbImage::from_pixel(160, 120, image::Rgb([255, 255, 255]));
+            image::imageops::overlay(&mut scene, &template, 50, 40);
+            let label = format!(
+                r#"{{"searchMethod":5,"ImgBase64":"{}"}}"#,
+                png_base64(&template)
+            );
+            let body = format!(
+                r#"{{"type":"template-match","imageBase64":"{}","includeRoiPng":true,"labelJson":{}}}"#,
+                png_base64(&scene),
+                serde_json::to_string(&label).unwrap()
+            );
+            let response = app(state_with_ttl(Duration::from_secs(60)))
+                .oneshot(request(Method::POST, "/api/v1/recognize", &body))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let json = json_of(response).await;
+            assert_eq!(json["type"], "template-match");
+            assert_eq!(json["box"], json!([50, 40, 30, 30]));
+            assert!(json["match"].as_f64().unwrap() > 0.9);
+            assert!(json["roiPng"].as_str().is_some_and(|s| !s.is_empty()));
+        }
     }
 
     #[tokio::test]

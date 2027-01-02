@@ -146,6 +146,30 @@ impl Transport for NativeTransport {
     }
 }
 
+impl crate::discovery::DiscoveryPort for NativeTransport {
+    fn pending(&self) -> crate::Result<u32> {
+        self.0
+            .bytes_to_write()
+            .map_err(|error| crate::DeviceError::io("bytes to write", error.into()))
+    }
+
+    fn set_rate(&mut self, rate: u32) -> crate::Result<bool> {
+        match self.0.set_baud_rate(rate) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == serialport::ErrorKind::NoDevice => {
+                Err(crate::DeviceError::io("set baud rate", error.into()))
+            }
+            Err(_) => Ok(false),
+        }
+    }
+
+    fn discard_input(&mut self) -> crate::Result<()> {
+        self.0
+            .clear(ClearBuffer::Input)
+            .map_err(|error| crate::DeviceError::io("clear input", error.into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

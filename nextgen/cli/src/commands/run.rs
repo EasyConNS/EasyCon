@@ -361,9 +361,7 @@ impl PadEffects {
                         pad.release(button, &token)
                     }
                 }
-                KeyTarget::Hat(hat) => {
-                    pad.set_hat(if down { hat } else { Hat::Center }, &token)
-                }
+                KeyTarget::Hat(hat) => pad.set_hat(if down { hat } else { Hat::Center }, &token),
             };
         }
     }

@@ -63,8 +63,8 @@
 
 | 接口 | .NET 行为 | Rust 当前 | 差距 |
 |---|---|---|---|
-| `GET /` | 返回中文状态首页 HTML（“伊机控运行中”） | 无（`serve_router` 无 `/` 首页） | P1：补静态 HTML，保持 `text/html` 与文案 |
-| `GET /api/v1/health` | Bearer；`{ok,service:"easycon",serviceVersion,apiVersion:1,serverId,startedAt,supportsOwner:true}` | 已实现 | `serviceVersion` 为 crate `0.1.0`；`serverId` 已为 32 位 hex；需统一产品版本 |
+| `GET /` | 返回中文状态首页 HTML（“伊机控运行中”） | 已实现（`root_page`，与 .NET `RootPageHtml` 逐字一致，`text/html; charset=utf-8`） | 已对齐（2027-01-02） |
+| `GET /api/v1/health` | Bearer；`{ok,service:"easycon",serviceVersion,apiVersion:1,serverId,startedAt,supportsOwner:true}` | 已实现 | `serviceVersion` 已改用产品版本 `PRODUCT_VERSION`（CLI 契约测试防漂移）；`serverId` 为 32 位 hex |
 | `GET /api/v1/leases` | Bearer；`{active:[LeaseView]}`，按创建时间升序 | 已实现 | `RuntimeHooks::holdings` 已按 owner 填 `heldDevices/heldPadSessions`；需核对与 .NET 的字段细节 |
 | `POST /api/v1/leases` | Bearer；空 body/`{}` 新建，`{reuse}` 续租；失效/关闭错误见 §4 | 已实现 | 行为已覆盖；补“续租时 touch/活动”与真实资源状态 |
 | `DELETE /api/v1/leases/current` | Bearer + owner；释放当前 owner；返回 `{ok:true}` | 已实现 | `RuntimeHooks::released` 会取消运行并清理 MCU/采集/pad/告警流；尚未等待运行清理完成 |
@@ -77,8 +77,8 @@
 |---|---|---|---|
 | MCU | `GET devices/mcu/ports`、`POST connect`、`POST disconnect`、`POST command`、`PUT debug` | 已实现（owner scope） | `endpoint="mock"`、`auto`/串口连接与 command/debug 已接通；flash/reset 命令细节、错误码与 .NET 逐项对照仍需补 |
 | 采集 | `GET capture/sources`、`POST capture/connect`、`POST capture/disconnect`、`capture/stream` | 已实现基础（owner scope + raw WS） | 枚举/打开仍是阻塞调用；backend/归一化参数、源错误文案、关闭原因与 .NET 逐项对照仍需补 |
-| 识别 | `POST recognize`（`template-match`/`ocr`/`crop`，空图用当前帧，ROI/ROI PNG 字段） | `crop` 已实现；`ocr`/`template-match` 返回 422 `capability-missing` | P1：OCR/模板匹配能力与标签格式需先补；旧 Rust IR 识别不能直接替代 |
-| 试算 | `POST eval` `{code}`，空 code 返回 `invalid-request` | 有路由，当前返回 200 `{ok:false,text:"Rust 服务端尚未实现 ECS 片段求值"}` 占位 | P1：复用 ECS 编译/执行并返回 `EvalResultDto` |
+| 识别 | `POST recognize`（`template-match`/`ocr`/`crop`，空图用当前帧，ROI/ROI PNG 字段） | `crop` 已实现；`template-match` 接 OpenCV 原生匹配（前置 `template_label` 转换层），`ocr` 接 `create_ocr`；无原生库时 422 `capability-missing` | 接口已对齐；原生库实测、OCR 配置 plumbing、template-match 的 roiPng/route 仍待补 |
+| 试算 | `POST eval` `{code}`，空 code 返回 `invalid-request` | 已实现：复用 `easycon-ecs-run` 求值，返回 `{ok,text}`（编译失败/运行错误/15s 超时/200 行截断） | 诊断文案为 Rust 原生（决策 D）；逐字 golden 仍待补 |
 | 选项 | `GET /options`、`PATCH /options`（只允许 `ocrProfile`，未知字段报错） | 已实现 GET/PATCH（未知字段 400）；旧 `/api/options` GET/POST 仍保留 | 需核对 `ServerOptionsDto` 字段与错误文案；旧 alias 可保留 |
 
 ### 2.3 脚本运行（与旧 Rust Flow 本质不同）
@@ -121,12 +121,12 @@
 - 默认保护前缀 `["/api/v1"]`；`/mcp` 默认不保护。Bearer scheme 大小写不敏感，token 比较为常量时间；失败 401 `unauthorized` + `WWW-Authenticate: Bearer`。
 - `RequiresOwner(path, method)`：`events`、`runs*`、`devices/mcu/*`、`capture/*`、`pad/current|current/ws`、alert stream 等要求 owner；`leases` 列表/创建不需要；`leases/current` 仅 `DELETE` 需要 owner；其余接口“可带 owner 头，带了就 touch 租约”，但不强制。
 - 缺失 owner 统一 409 `owner-missing` `缺少 X-EasyCon-Owner 请求头，请先获取 owner 租约`；失效统一 409 `owner-expired` `owner 租约不存在或已过期，请重新获取租约`。WebSocket/SSE 在握手或建流前校验，不能先升级再报错。
-- .NET `ApiHost` 同时注册 `127.0.0.1` 与 `localhost` 前缀并支持 IPv6 loopback；Rust 目前绑定 `127.0.0.1` 单地址。客户端使用 `http://localhost:19391` 时，Rust 可能因 Host/绑定差异失败（需纳入验收，不要只测 127.0.0.1）。
+- .NET `ApiHost` 同时注册 `127.0.0.1` 与 `localhost` 前缀并支持 IPv6 loopback；Rust 现已同时绑定 `127.0.0.1` 与 `[::1]` 同端口（IPv6 不可用时降级单栈），`allowed` 接受 `127.0.0.1`/`localhost`/`[::1]` 同端口 Host/Origin。客户端使用 `http://localhost:19391` 或 `http://[::1]:19391` 均可（已纳入测试）。
 
 Rust 现已实现全局 Bearer 中间件，以及统一的 `required_owner` / `optional_owner`
 提取函数（`v1_api.rs`），owner 路由在进入 handler 前校验并 `touch`；`DELETE
-leases/current`、lease list/acquire 仍按各自规则消费 owner 头。仍待补的是
-`localhost`/IPv6 Host 接受与 404 fallback。
+leases/current`、lease list/acquire 仍按各自规则消费 owner 头。`localhost`/IPv6 Host
+接受与 404 fallback 已补齐。
 
 ### 3.2 DTO、错误信封与请求约束
 
@@ -303,9 +303,21 @@ leases/current`、lease list/acquire 仍按各自规则消费 owner 头。仍待
 
 ## 8. 开放决策（需要先定，否则“补齐”没有终点）
 
-1. **MCP 是否在替换范围**：.NET serve 支持同端口 `/mcp` 且默认不鉴权；Rust 已选择延后。若前端/agent 依赖 MCP，必须排 P2 实现；若不依赖，至少保留 CLI 选项兼容并写入验收例外。
-2. **Python 是否在替换范围**：.NET serve 可通过 `--python-dll` 运行 `.py`；Rust 当前没有 Python 嵌入。产品若不需要，需明确 `runs` 的 `.py` 返回 `unsupported`/明确错误，而不是无响应。
-3. **Maa OCR/label 兼容**：Rust 已按决策 D 去 Maa，`labels` 和 OCR profile 不可能与 .NET 完全一致；需要决定是“保留差异但接口兼容（识别行为不同）”还是“重新实现兼容层”。
+> **审批决策（2027-01-02，用户批准）**：
+> - **替换范围＝完整替换（含 P1/P2）**，方向为 Rust `ezcon serve` 逐步无感替换 .NET serve；按 §6 路线分阶段执行。
+> - **MCP 与 Python 均延后，但保留 CLI 选项兼容**：`serve` 必须接受 `--mcp-allow-dangerous`/`--python-dll` 不报错，启动时诚实提示能力不可用，并写入验收例外（§7.3）。`runs` 的 `.py` 须返回明确 `unsupported`，不能静默。
+> - **Maa OCR/label**：沿用决策 D（去 Maa），采用「接口兼容、识别行为为 Rust 原生」路线，不重建 Maa 兼容层；OCR/模板匹配能力按 P1 补齐。
+> - 已落地切片 1（P0「serve 启动兼容」）：`ServeArgs` 接受全部 .NET serve 选项、横幅修正（capture/stream 实为 WS 原始帧）、MCP/Python/OCR-profile 诚实降级提示、`--exit-when-idle` 接线（首租约 30s、末租约 500ms 复查、running 延后）。
+> - 已落地切片 2（P0「协议壳对齐」）：`serviceVersion` 改用产品版本 `PRODUCT_VERSION`（CLI 契约测试防漂移）、`GET /` 状态页（与 .NET `RootPageHtml` 逐字一致）、未知路由按路径区分 fallback（`/api/v1/*`→`未知路由` 信封，legacy→空 404）、4MB 请求体限制（Content-Length 预检 413 `请求体过大` + `DefaultBodyLimit`，鉴权在最外层）。
+> - 已落地切片 3（P0「loopback 绑定对齐」）：`serve_flow` 同时绑定 `127.0.0.1` 与 `[::1]` 同端口（IPv6 不可用时降级单栈），共享停机驱动优雅关闭；`allowed` 放宽为接受 `127.0.0.1`/`localhost`/`[::1]` 同端口 Host/Origin，仍拒绝外部 host/异端口/跨站（防 DNS rebinding）。
+> - 已落地切片 4（P1「识别/试算能力」）：`eval` 复用 `easycon-ecs-run` 真实求值（编译失败/运行错误/15s 超时/200 行截断，PRINT+ALERT 按执行序）；`recognize` 的 `template-match` 接 OpenCV 原生匹配、`ocr` 接 `create_ocr`（env 配置 `EASYCON_TESSERACT_LIBRARY`/`EASYCON_TESSDATA`），未配置时诚实返回 422 `capability-missing`。**架构决策（用户）**：模板匹配后端保持通用（源图 + 模板图 + 搜索 ROI + 模式），原版 ImgLabel `labelJson` 的解析隔离到前置薄转换层 `web-host/src/template_label.rs`（`adapt_label_json`），核心匹配不背 legacy 格式。**真实模型验证已通过**（见 §10）：代理下载可信 eng.traineddata + 自建 OpenCV ABI bridge + ImageMagick 生成测试图，OCR 与模板匹配均返回真实结果。
+> - 已落地切片 5（绿色便携分发 + Windows）：原生运行时随程序分发，不依赖系统级安装。`web-host/src/native.rs` 便携解析（`EASYCON_NATIVE_DIR`/exe 旁 `native/<rid>/`，tesseract 与 OpenCV 共用）；跨平台 bridge [CMake](../../opencv-runtime/bridge/CMakeLists.txt)；macOS 打包 [package-green-macos.sh](../../tools/package-green-macos.sh)（递归收集 dylib + 重写 install_name 为 `@loader_path` + ad-hoc 重签名）、Windows 打包 [package-green-windows.ps1](../../tools/package-green-windows.ps1)（CMake/MSVC + DLL 收集）。已用绿色包（无系统 env）实测 OCR 与模板匹配通过。
+> - 已落地切片 6（P0 收尾 + P1 协议对齐）：**P0 全部完成**——释放 owner 等待运行清理（`ActiveRun.done` 完成信号 + `wait_run_done` 限时 5s，多线程运行时阻塞等待、current-thread 安全降级）。P1 协议项：未知 `/api/v1` 路由**先鉴权**（无 token→401，再 404 信封）；请求体 4MiB 上限对 **chunked**（无 Content-Length）也返回 413 信封（按限额缓冲）；template-match 支持 `includeRoiPng`→`roiPng`（真实 OpenCV 实测）。
+> - 仍待补：DTO/SSE/WS 逐字 golden 对齐（字段/null 省略/事件顺序/WS 关闭原因等系统性核对，需 .NET fixture）、template-match 的 `route`（Maa 特有，原生无对应）、音频识别/告警发送（P2）；Windows 绿色包由用户在 Windows + SDK 环境自测。
+
+1. **MCP 是否在替换范围**：.NET serve 支持同端口 `/mcp` 且默认不鉴权；Rust 已选择延后。若前端/agent 依赖 MCP，必须排 P2 实现；若不依赖，至少保留 CLI 选项兼容并写入验收例外。**（已决：延后＋选项兼容）**
+2. **Python 是否在替换范围**：.NET serve 可通过 `--python-dll` 运行 `.py`；Rust 当前没有 Python 嵌入。产品若不需要，需明确 `runs` 的 `.py` 返回 `unsupported`/明确错误，而不是无响应。**（已决：延后＋选项兼容）**
+3. **Maa OCR/label 兼容**：Rust 已按决策 D 去 Maa，`labels` 和 OCR profile 不可能与 .NET 完全一致；需要决定是“保留差异但接口兼容（识别行为不同）”还是“重新实现兼容层”。**（已决：接口兼容＋Rust 原生识别）**
 4. **旧 `/api/*` 与 WebRTC 的保留策略**：建议保留为 Rust 扩展（不与 v1 冲突），但需要文档标注、鉴权/同源边界与测试；不要把它们当成 v1 等价物。
 5. **帮助文本/版本输出是否要逐字一致**：clap 与 System.CommandLine 的帮助不同。若只要求脚本可观察行为，按 §7.3 的 golden 验收；若要求逐字符，需为 `--help` 自定义 renderer 或接受额外维护成本。
 
@@ -335,3 +347,80 @@ leases/current`、lease list/acquire 仍按各自规则消费 owner 头。仍待
 
 - [serve-owner-lease-design.md](serve-owner-lease-design.md)：租约核心/HTTP 契约/owner 资源域目标模型
 - [rust-ezcon-design.md](rust-ezcon-design.md)：NEXTGEN 总体设计（部分旧章节已过时，以本文和租约设计为准）
+
+## 10. 真实模型验证（可复现）
+
+`recognize` 的 OCR/模板匹配已对接真实原生能力，并用真实模型 + 生成测试图验证通过。
+验证测试为 `#[ignore]`（`web-host/src/v1.rs` 的 `real_vision` 模块），需原生环境后以 `--ignored` 运行。
+
+**OCR（真实 tesseract 模型）**
+
+1. 可信模型经代理下载（官方 `tesseract-ocr/tessdata_fast`）：
+   ```bash
+   mkdir -p nextgen/target/tessdata
+   curl -L --fail -o nextgen/target/tessdata/eng.traineddata \
+     "https://gh-proxy.com/https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata"
+   ```
+2. 原生库：`brew install tesseract`（提供 `libtesseract.5.dylib`，Tesseract 5 C ABI）。
+3. 生成测试图（ImageMagick）：
+   ```bash
+   magick -size 420x110 xc:white -fill black -pointsize 52 \
+     -font /System/Library/Fonts/Supplemental/Arial.ttf -annotate +25+75 "EasyCon 456" ocr-gen.png
+   ```
+4. 运行（fixture `hello.png`→`HELLO123`；或生成图 + 期望文本）：
+   ```bash
+   EASYCON_TESSERACT_LIBRARY=/opt/homebrew/lib/libtesseract.dylib \
+   EASYCON_TESSDATA=$PWD/nextgen/target/tessdata \
+   EASYCON_TEST_OCR_IMAGE=$PWD/ocr-gen.png EASYCON_TEST_OCR_TEXT="EasyCon 456" \
+   cargo test --manifest-path nextgen/Cargo.toml -p easycon-web --lib real_ocr -- --ignored
+   ```
+
+**模板匹配（真实 OpenCV）**
+
+1. 构建 ABI-v1 bridge（源码与脚本在 [opencv-runtime/bridge](../../opencv-runtime/bridge/build.sh)，需 OpenCV ≥ 5）：
+   ```bash
+   brew install opencv
+   nextgen/opencv-runtime/bridge/build.sh   # 产出 libeasycon_opencv.dylib
+   ```
+2. 运行（测试程序化生成 30×30 模板嵌入 160×120 场景 @(50,40)，断言精确 box 与高分）：
+   ```bash
+   EASYCON_OPENCV_DIR=$PWD/nextgen/opencv-runtime/bridge/out \
+   cargo test --manifest-path nextgen/Cargo.toml -p easycon-web --lib real_template -- --ignored
+   ```
+
+**已验证结果（2027-01-02，macOS arm64 / OpenCV 5.1.0 / Tesseract 5）**：OCR fixture 识别
+`HELLO123`、生成图识别 `EasyCon 456`；模板匹配返回 `box=[50,40,30,30]`、`match>0.9`。
+未配置原生环境时，`recognize` 诚实返回 422 `capability-missing`（常规测试覆盖该降级路径）。
+
+## 11. 绿色便携包分发（不依赖系统级，含 Windows）
+
+原生运行时（OpenCV ≥ 5 bridge + OpenCV 库 + Tesseract 5 库 + tessdata 模型）随程序分发，
+目标机器**无需安装 Homebrew / 系统 OpenCV / Tesseract**。
+
+**目录约定**（`<rid>` 与 `easycon_sense::vision` 一致：`osx-arm64`/`osx-x64`/`win-x64`/`linux-x64`…）：
+
+```text
+<exe_dir>/native/<rid>/
+  libeasycon_opencv.dylib | easycon_opencv.dll | libeasycon_opencv.so   # ABI bridge
+  libopencv_* / opencv_*                                                # OpenCV >= 5
+  libtesseract.dylib | tesseract5.dll | libtesseract.so                 # Tesseract 5
+  tessdata/eng.traineddata ...                                          # 可信模型
+```
+
+**解析顺序**：OpenCV 走 `EASYCON_OPENCV_DIR` → exe 旁 `native/<rid>/` → 工作区资产；
+Tesseract 走 `EASYCON_TESSERACT_LIBRARY`/`EASYCON_TESSDATA` → `EASYCON_NATIVE_DIR`/exe 旁
+`native/<rid>/`（[native.rs](../../web-host/src/native.rs)）。把整个目录放到 exe 旁即自动生效，无需 env。
+
+**macOS 打包**（[package-green-macos.sh](../../tools/package-green-macos.sh)）：
+构建 bridge（rpath `@loader_path`）→ 递归收集 OpenCV/Tesseract dylib 及传递依赖（含 `@rpath/` 引用解析）
+→ 重写 install_name 为 `@loader_path` → **ad-hoc 重签名**（arm64 上 `install_name_tool` 会使签名失效，
+不重签名加载会被内核 SIGKILL）→ 拷贝 tessdata。产物全部为 `@loader_path`/系统库引用，脱离 `/opt/homebrew`。
+
+**Windows 打包**（[package-green-windows.ps1](../../tools/package-green-windows.ps1)，需 VS 开发者环境 + OpenCV/Tesseract SDK）：
+CMake/MSVC 构建 `easycon_opencv.dll` → 收集 OpenCV/Tesseract DLL（Windows 按 exe 旁目录解析 DLL，
+`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`，无需重写）→ 拷贝 tessdata。bridge 源码跨平台
+（[CMakeLists.txt](../../opencv-runtime/bridge/CMakeLists.txt)），`opencv-runtime` 的 Windows 加载分支已就绪。
+
+**验证**：macOS 绿色包（35 个 dylib，无系统引用）以 `EASYCON_NATIVE_DIR`/`EASYCON_OPENCV_DIR` 指向打包目录、
+**不设任何系统库 env** 实测：OCR 生成图识别 `EasyCon 456`、模板匹配返回 `box=[50,40,30,30]`，均通过。
+Windows 绿色包脚本已就绪，需在 Windows + SDK 环境实跑签收。

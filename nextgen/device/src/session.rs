@@ -200,33 +200,14 @@ impl<B: GamepadBackend, T: Transport> DeviceSession<B, T> {
             })();
             match result {
                 Ok(transport) => {
-                    let mut session = Self {
-                        info: SessionInfo {
-                            port: name.to_owned(),
-                            backend: backend.name(),
-                            baud_rate: *rate,
-                            session: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
-                        },
+                    return Self::from_transport(
                         backend,
-                        transport: Some(transport),
+                        name,
+                        *rate,
+                        transport,
                         write_timeout,
-                        next_write: Instant::now(),
-                        sequence: 0,
-                        state: None,
-                        failure: None,
-                        close_result: None,
-                    };
-                    // Establish a known neutral state before allowing incremental press/release.
-                    if let Err(error) = session.reset(token) {
-                        if session.failure.is_none() {
-                            session.failure = Some(error.clone());
-                        }
-                        return match session.disconnect() {
-                            Ok(()) => Err(error),
-                            Err(cleanup) => Err(cleanup),
-                        };
-                    }
-                    return Ok(session);
+                        token,
+                    );
                 }
                 Err(DeviceError::Cancelled) => return Err(DeviceError::Cancelled),
                 Err(error) => attempts.push(AttemptFailure {
@@ -239,6 +220,44 @@ impl<B: GamepadBackend, T: Transport> DeviceSession<B, T> {
             }
         }
         Err(DeviceError::ConnectionFailed { attempts })
+    }
+
+    /// Builds a session from an already-handshaken transport (auto discovery handoff).
+    pub(crate) fn from_transport(
+        backend: B,
+        name: &str,
+        baud_rate: u32,
+        transport: T,
+        write_timeout: Duration,
+        token: &CancellationToken,
+    ) -> Result<Self> {
+        let mut session = Self {
+            info: SessionInfo {
+                port: name.to_owned(),
+                backend: backend.name(),
+                baud_rate,
+                session: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+            },
+            backend,
+            transport: Some(transport),
+            write_timeout,
+            next_write: Instant::now(),
+            sequence: 0,
+            state: None,
+            failure: None,
+            close_result: None,
+        };
+        // Establish a known neutral state before allowing incremental press/release.
+        if let Err(error) = session.reset(token) {
+            if session.failure.is_none() {
+                session.failure = Some(error.clone());
+            }
+            return match session.disconnect() {
+                Ok(()) => Err(error),
+                Err(cleanup) => Err(cleanup),
+            };
+        }
+        Ok(session)
     }
 
     fn transmit(

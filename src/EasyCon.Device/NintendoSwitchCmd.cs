@@ -1,4 +1,5 @@
 using EasyDevice.Connection;
+using EasyDevice.Connection.Pokeldn;
 
 namespace EasyDevice;
 
@@ -12,6 +13,7 @@ public enum Status
 public partial class NintendoSwitch
 {
     private IConnection? clientCon { get; set; }
+    private CancellationTokenSource? _probeCts;
 
     public bool SupportsLegacyCommands => clientCon?.SupportsLegacyCommands == true;
     public string? FirmwareName => clientCon?.FirmwareName;
@@ -33,6 +35,61 @@ public partial class NintendoSwitch
             LastConnectionError = ex.Message;
             return ConnectResult.InvalidArgument;
         }
+        return _StartConnection(connection, token);
+    }
+
+    /// <summary>内置自动串口：单句柄探测命中后直接接管，不重复开口。</summary>
+    private ConnectResult _TryConnectSerial(ConnectionEndpoint endpoint, CancellationToken token)
+    {
+        Disconnect();
+        LastConnectionError = null;
+        _probeCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        SerialMatch? match;
+        try
+        {
+            Func<string, IDiscoveryPort> factory = _discoveryPortFactory ?? (name => new SerialPortHandle(name, 115200));
+            match = SerialDiscovery.Probe(factory(endpoint.Address), _probeCts.Token, _probeSlotMilliseconds);
+        }
+        catch (ArgumentException ex)
+        {
+            LastConnectionError = ex.Message;
+            return ConnectResult.InvalidArgument;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LastConnectionError = ex.Message;
+            return ConnectResult.Error;
+        }
+        if (match == null)
+        {
+            LastConnectionError = "串口探测超时：EasyCon 921600/115200/9600 与 pokeldn-pad 921600 均未响应。";
+            return ConnectResult.Timeout;
+        }
+        match.Port.SetTimeouts(50, 1000);
+        IConnection connection;
+        try
+        {
+            if (match.IsPad)
+            {
+                PokeldnSerialTransport transport = new(match.Port);
+                transport.Adopt(match.PadStatus!);
+                connection = new PokeldnSerialClient(endpoint.Address, transport);
+            }
+            else
+            {
+                connection = new TTLSerialClient(endpoint.Address, match.Port, match.BaudRate);
+            }
+        }
+        catch
+        {
+            match.Port.Dispose();
+            throw;
+        }
+        return _StartConnection(connection, token);
+    }
+
+    private ConnectResult _StartConnection(IConnection connection, CancellationToken token)
+    {
         clientCon = connection;
         TaskCompletionSource<ConnectResult> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         void statuschanged(Status status)
@@ -84,6 +141,7 @@ public partial class NintendoSwitch
 
     public void Disconnect()
     {
+        _probeCts?.Cancel();
         CancelStaleLoop();
         IConnection? connection = clientCon;
         clientCon = null;

@@ -71,7 +71,11 @@ fn banner_is_suppressed_for_format() {
     let path = script_file("banner", "A 50\n");
     let o = ezcon(&["format", path.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0));
-    assert!(!stdout(&o).contains("EasyCon"), "banner leaked: {}", stdout(&o));
+    assert!(
+        !stdout(&o).contains("EasyCon"),
+        "banner leaked: {}",
+        stdout(&o)
+    );
     assert_eq!(stdout(&o), "A 50");
 }
 
@@ -87,7 +91,12 @@ fn parse_error_reports_line_and_exit_one() {
 fn dash_o_writes_file_and_still_prints() {
     let path = script_file("dasho", "$x=1\nA\n");
     let out = path.with_file_name("out.ecs");
-    let o = ezcon(&["format", path.to_str().unwrap(), "-o", out.to_str().unwrap()]);
+    let o = ezcon(&[
+        "format",
+        path.to_str().unwrap(),
+        "-o",
+        out.to_str().unwrap(),
+    ]);
     assert_eq!(o.status.code(), Some(0), "stderr: {}", stderr(&o));
     assert_eq!(stdout(&o), "$x=1\nA");
     let written = std::fs::read_to_string(&out).expect("read -o output");

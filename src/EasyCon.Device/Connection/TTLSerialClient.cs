@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Ports;
 
 namespace EasyDevice.Connection;
 
@@ -9,8 +8,9 @@ class TTLSerialClient : IConnection
 {
     readonly string _connStr;
     readonly int _port;
+    readonly bool _adopted;
 
-    SerialPort _sport;
+    IDiscoveryPort _serial;
 
     readonly List<byte> _inBuffer = new();
     readonly ConcurrentQueue<byte[]> _outQueue = new();
@@ -51,20 +51,22 @@ class TTLSerialClient : IConnection
         _port = port;
     }
 
+    /// <summary>接管自动探测已握手的串口：不再开口、不再发首次 HELLO。</summary>
+    internal TTLSerialClient(string connStr, IDiscoveryPort port, int baudrate)
+    {
+        _connStr = connStr;
+        _port = baudrate;
+        _serial = port;
+        _adopted = true;
+    }
+
     public override void Connect()
     {
         if (_t != null)
             return;
 
-        _sport = new SerialPort(_connStr, _port);
-        // 非 Windows 平台打开串口时系统会先拉高 DTR/RTS，若随后先撤销 DTR，会短暂出现
-        // “RTS 高、DTR 低”，经 ESP32 等板子的自动下载电路拉低 EN 导致单片机复位。
-        // 因此以拉高状态打开，再在 Open 后按“先 RTS、后 DTR”的顺序撤销（见 Loop）。
-        if (!OperatingSystem.IsWindows())
-        {
-            _sport.DtrEnable = true;
-            _sport.RtsEnable = true;
-        }
+        if (!_adopted)
+            _serial = new SerialPortHandle(_connStr, _port);
 
         source = new CancellationTokenSource();
         var token = source.Token;
@@ -80,7 +82,7 @@ class TTLSerialClient : IConnection
         source?.Cancel();
         ClearQueue();
         // 有界等待写循环退出：其 finally 会 Close 串口。不同步等待时，
-        // 重连路径上新 client 的 _sport.Open() 会与旧 Close 竞争同一 COM 口
+        // 重连路径上新 client 的 Open() 会与旧 Close 竞争同一 COM 口
         // （Windows 独占打开），造成间歇性 UnauthorizedAccessException。
         var t = _t;
         if (t != null)
@@ -95,29 +97,26 @@ class TTLSerialClient : IConnection
         try
         {
             byte[] inBuffer = new byte[2550];
-            _sport.Open();
-            if (!OperatingSystem.IsWindows())
+            if (_adopted)
             {
-                _sport.RtsEnable = false;
-                _sport.DtrEnable = false;
+                CurrentStatus = Status.Connected;
             }
-            _sport.DiscardInBuffer();
-            _sport.DiscardOutBuffer();
-            var stream = _sport.BaseStream;
-
-            Debug.WriteLine("left byte:" + _sport.BytesToRead.ToString());
-            _sport.DiscardInBuffer();
-            // say hello
-            var hellobytes = new byte[] { EzDvCommand.Ready, EzDvCommand.Ready, EzDvCommand.Hello };
-            stream.Write(hellobytes, 0, hellobytes.Length);
-            BytesSent?.Invoke(_connStr, hellobytes);
+            else
+            {
+                _serial.Open();
+                _serial.DiscardInput();
+                // say hello
+                var hellobytes = new byte[] { EzDvCommand.Ready, EzDvCommand.Ready, EzDvCommand.Hello };
+                _serial.Write(hellobytes);
+                BytesSent?.Invoke(_connStr, hellobytes);
+            }
             var outBuffer = new List<byte>();
             while (!source.IsCancellationRequested)
             {
                 // read
-                if (_sport.BytesToRead > 0)
+                if (_serial.BytesToRead > 0)
                 {
-                    int count = stream.Read(inBuffer, 0, inBuffer.Length);
+                    int count = _serial.Read(inBuffer);
 #if DEBUG
                     Debug.WriteLine($"[{_connStr}] " + string.Join(" ", inBuffer.Take(count).Select(b => b.ToString("X2"))));
 #endif
@@ -146,7 +145,7 @@ class TTLSerialClient : IConnection
                 if (outBuffer.Count > 0)
                 {
                     var bytes = outBuffer.ToArray();
-                    stream.Write(bytes, 0, bytes.Length);
+                    _serial.Write(bytes);
                     BytesSent?.Invoke(_connStr, bytes);
                 }
 
@@ -161,7 +160,7 @@ class TTLSerialClient : IConnection
         }
         finally
         {
-            _sport.Close();
+            _serial.Dispose();
         }
     }
 

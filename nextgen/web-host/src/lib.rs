@@ -1,6 +1,13 @@
 //! Loopback-only browser host. Hardware stays owned by existing native workers.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use tokio_util::sync::CancellationToken;
+
+/// Product version advertised by `/api/v1/health` and the snapshot, aligned to the
+/// CLI `framework::VERSION` and .NET `src/Directory.Build.props`. Kept in sync by a
+/// CLI contract test (the web-host crate version is intentionally not the product version).
+pub const PRODUCT_VERSION: &str = "1.7.0-rc1";
 
 use axum::{
     Json, Router,
@@ -19,6 +26,8 @@ pub mod flow;
 pub mod hardware;
 mod ir_flow;
 pub mod lease;
+mod native;
+mod template_label;
 pub mod v1;
 mod v1_api;
 mod v1_runtime;
@@ -60,16 +69,24 @@ pub fn router(
 
 /// Run the .NET-shaped `serve` HTTP host on `127.0.0.1:port` until Ctrl+C.
 /// `on_started` is invoked with the bound authority once the listener is up (the
-/// CLI prints its endpoint banner there). On Ctrl+C the hardware stop token is
-/// cancelled, axum drains gracefully, then hardware is shut down. Returns the
-/// bound authority, or the bind/serve error for the CLI to map to its message.
+/// CLI prints its endpoint banner there). When `exit_when_idle` is set, the server
+/// also exits if no first lease arrives within 30s, or ~500ms after the last lease
+/// is released (deferred while a script is running). On Ctrl+C the hardware stop
+/// token is cancelled, axum drains gracefully, then hardware is shut down. Returns
+/// the bound authority, or the bind/serve error for the CLI to map to its message.
 pub async fn serve_flow(
     state: flow::FlowState,
     port: u16,
+    exit_when_idle: bool,
     on_started: impl FnOnce(&str),
 ) -> std::io::Result<String> {
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let authority = listener.local_addr()?.to_string();
+    let ipv4 = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+    let actual_port = ipv4.local_addr()?.port();
+    let authority = format!("127.0.0.1:{actual_port}");
+    // Also accept IPv6 loopback on the same port when the platform supports it.
+    let ipv6 = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, actual_port))
+        .await
+        .ok();
     on_started(&authority);
     let app = flow::serve_router(state.clone(), authority.clone());
     let runtime = state.v1().clone();
@@ -91,18 +108,63 @@ pub async fn serve_flow(
             }
         }
     });
-    let runtime_stop = runtime.clone();
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {},
-                _ = runtime_stop.wait_shutdown() => {},
-            }
-            stopping.cancel();
+    let idle_task = if exit_when_idle {
+        let idle_runtime = runtime.clone();
+        let idle_leases = state.leases().clone();
+        let idle_stop = stopping.clone();
+        Some(tokio::spawn(idle_exit(
+            idle_runtime,
+            idle_leases,
+            idle_stop,
+            Duration::from_secs(30),
+            Duration::from_millis(500),
+        )))
+    } else {
+        None
+    };
+    // One driver turns Ctrl+C / API shutdown into the shared stop token; both
+    // listeners drain gracefully when it fires.
+    let driver_stop = stopping.clone();
+    let driver_runtime = runtime.clone();
+    let driver = tokio::spawn(async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = driver_runtime.wait_shutdown() => {},
+            _ = driver_stop.cancelled() => return,
+        }
+        driver_stop.cancel();
+    });
+    let serve4 = {
+        let app4 = app.clone();
+        let stop4 = stopping.clone();
+        tokio::spawn(async move {
+            axum::serve(ipv4, app4)
+                .with_graceful_shutdown(async move { stop4.cancelled().await })
+                .await
         })
-        .await;
+    };
+    let serve6 = ipv6.map(|listener6| {
+        let app6 = app.clone();
+        let stop6 = stopping.clone();
+        tokio::spawn(async move {
+            axum::serve(listener6, app6)
+                .with_graceful_shutdown(async move { stop6.cancelled().await })
+                .await
+        })
+    });
+    let serve_result = match serve4.await {
+        Ok(result) => result,
+        Err(join) => Err(std::io::Error::other(join)),
+    };
+    if let Some(task6) = serve6 {
+        let _ = task6.await;
+    }
     sweep_stop.cancel();
+    let _ = driver.await;
     let _ = sweep.await;
+    if let Some(task) = idle_task {
+        let _ = task.await;
+    }
     runtime.release_all();
     for lease in state.leases().active() {
         state.leases().release(&lease.owner_id);
@@ -110,6 +172,50 @@ pub async fn serve_flow(
     serve_result?;
     state.hardware().shutdown().await;
     Ok(authority)
+}
+
+/// `--exit-when-idle` lifecycle: exit if no first lease arrives within `first_grace`,
+/// or `recheck` after the last lease is released. A running script defers the exit;
+/// a newly acquired lease cancels the pending idle exit. Cancels via `request_shutdown`.
+async fn idle_exit(
+    runtime: Arc<v1_runtime::V1Runtime>,
+    leases: lease::LeaseTable<v1_runtime::RuntimeHooks>,
+    stop: CancellationToken,
+    first_grace: Duration,
+    recheck: Duration,
+) {
+    let grace = tokio::time::sleep(first_grace);
+    tokio::pin!(grace);
+    let mut had_lease = false;
+    loop {
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = &mut grace, if !had_lease => {
+                if leases.active().is_empty() {
+                    runtime.request_shutdown();
+                    return;
+                }
+                had_lease = true;
+            }
+            _ = runtime.wait_idle() => {
+                had_lease = true;
+                loop {
+                    tokio::select! {
+                        _ = stop.cancelled() => return,
+                        _ = tokio::time::sleep(recheck) => {}
+                    }
+                    if !leases.active().is_empty() {
+                        break;
+                    }
+                    if runtime.has_active_runs() {
+                        continue;
+                    }
+                    runtime.request_shutdown();
+                    return;
+                }
+            }
+        }
+    }
 }
 
 struct ApiError(StatusCode, String);
@@ -142,14 +248,30 @@ async fn local_only(State(state): State<AppState>, request: Request, next: Next)
 }
 
 pub(crate) fn allowed(headers: &HeaderMap, authority: &str) -> bool {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    host == Some(authority)
-        && headers
-            .get(header::ORIGIN)
-            .is_none_or(|v| v.to_str().ok() == Some(format!("http://{authority}").as_str()))
-        && headers
-            .get("sec-fetch-site")
-            .is_none_or(|v| v != "cross-site")
+    let port = authority.rsplit(':').next().unwrap_or_default();
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|host| loopback_authority(host, port));
+    let origin_ok = headers.get(header::ORIGIN).is_none_or(|v| {
+        v.to_str()
+            .ok()
+            .and_then(|origin| origin.strip_prefix("http://"))
+            .is_some_and(|rest| loopback_authority(rest, port))
+    });
+    let site_ok = headers
+        .get("sec-fetch-site")
+        .is_none_or(|v| v != "cross-site");
+    host_ok && origin_ok && site_ok
+}
+
+/// Accept the loopback literals .NET's HttpListener registers (`127.0.0.1`,
+/// `localhost`, IPv6 `::1`) at the bound port; reject foreign hosts/ports so a
+/// DNS-rebinding page cannot drive the local server.
+fn loopback_authority(host: &str, port: &str) -> bool {
+    host.eq_ignore_ascii_case(&format!("127.0.0.1:{port}"))
+        || host.eq_ignore_ascii_case(&format!("localhost:{port}"))
+        || host.eq_ignore_ascii_case(&format!("[::1]:{port}"))
 }
 
 async fn snapshot(State(state): State<AppState>) -> Json<hardware::Snapshot> {
@@ -298,6 +420,75 @@ async fn select_workflow(Json(input): Json<Select>) -> Result<Json<files::Select
 }
 
 #[cfg(test)]
+mod idle_exit_tests {
+    use super::*;
+
+    fn state() -> flow::FlowState {
+        flow::FlowState::new(hardware::Hardware::new(), PathBuf::from("."))
+    }
+
+    #[tokio::test]
+    async fn exits_when_no_first_lease_within_grace() {
+        let state = state();
+        let runtime = state.v1().clone();
+        let stop = CancellationToken::new();
+        idle_exit(
+            runtime.clone(),
+            state.leases().clone(),
+            stop,
+            Duration::from_millis(30),
+            Duration::from_millis(10),
+        )
+        .await;
+        assert!(runtime.shutdown_requested());
+    }
+
+    #[tokio::test]
+    async fn exits_after_last_lease_released() {
+        let state = state();
+        let runtime = state.v1().clone();
+        let leases = state.leases().clone();
+        let stop = CancellationToken::new();
+        let view = leases.acquire(None).unwrap();
+        let task = tokio::spawn(idle_exit(
+            runtime.clone(),
+            leases.clone(),
+            stop.clone(),
+            Duration::from_millis(80),
+            Duration::from_millis(10),
+        ));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(!runtime.shutdown_requested());
+        leases.release(&view.owner_id);
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(runtime.shutdown_requested());
+    }
+
+    #[tokio::test]
+    async fn stays_alive_while_a_lease_is_held() {
+        let state = state();
+        let runtime = state.v1().clone();
+        let leases = state.leases().clone();
+        let stop = CancellationToken::new();
+        let _view = leases.acquire(None).unwrap();
+        let task = tokio::spawn(idle_exit(
+            runtime.clone(),
+            leases.clone(),
+            stop.clone(),
+            Duration::from_millis(30),
+            Duration::from_millis(10),
+        ));
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(!runtime.shutdown_requested());
+        stop.cancel();
+        let _ = task.await;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use axum::{
@@ -335,6 +526,70 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
+    }
+
+    #[test]
+    fn allowed_accepts_loopback_host_variants_at_bound_port() {
+        for host in [
+            "127.0.0.1:19391",
+            "localhost:19391",
+            "[::1]:19391",
+            "LOCALHOST:19391",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, host.parse().unwrap());
+            assert!(allowed(&headers, "127.0.0.1:19391"), "{host}");
+        }
+    }
+
+    #[test]
+    fn allowed_rejects_foreign_or_rebound_authority() {
+        for host in [
+            "evil.example:19391",
+            "127.0.0.1:9999",
+            "localhost:9999",
+            "[::1]:9999",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, host.parse().unwrap());
+            assert!(!allowed(&headers, "127.0.0.1:19391"), "{host}");
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "localhost:19391".parse().unwrap());
+        headers.insert(header::ORIGIN, "http://evil.example:19391".parse().unwrap());
+        assert!(!allowed(&headers, "127.0.0.1:19391"));
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "localhost:19391".parse().unwrap());
+        headers.insert(header::ORIGIN, "http://localhost:19391".parse().unwrap());
+        assert!(allowed(&headers, "127.0.0.1:19391"));
+    }
+
+    #[tokio::test]
+    async fn serve_flow_binds_loopback_and_shuts_down() {
+        let state = flow::FlowState::new(hardware::Hardware::new(), PathBuf::from("."));
+        let runtime = state.v1().clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            serve_flow(state, 0, false, move |authority| {
+                let _ = tx.send(authority.to_string());
+            })
+            .await
+        });
+        let authority = rx.await.unwrap();
+        let port = authority.rsplit(':').next().unwrap().to_owned();
+        assert!(
+            tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
+                .await
+                .is_ok()
+        );
+        // IPv6 loopback is opportunistic (platform-dependent); just exercise it.
+        let _ = tokio::net::TcpStream::connect(format!("[::1]:{port}")).await;
+        runtime.request_shutdown();
+        let result = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.is_ok());
     }
 
     #[tokio::test]

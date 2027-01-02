@@ -19,34 +19,48 @@ use easycon_web::{flow::FlowState, hardware::Hardware, lease::LeasePolicy, v1::A
 
 use crate::cli::ServeArgs;
 
-/// Startup banner: the legacy `/api/*` list plus the `/api/v1` lease surface.
+/// Startup banner: the full `/api/v1` owner-lease surface (aligned to .NET
+/// `ServeCommand`), plus the Rust-only legacy `/api/*` extensions. `capture/stream`
+/// is a WebSocket raw-frame stream, not MJPEG (the old banner wording was wrong).
+fn startup_banner(authority: &str) -> String {
+    let mut s = format!("EasyCon server 已启动: http://{authority}\n");
+    s.push_str("  GET  /api/v1/health                健康检查（supportsOwner: true）\n");
+    s.push_str("  POST /api/v1/leases                创建运行实例或续租 {reuse?}\n");
+    s.push_str("  GET  /api/v1/leases                活跃租约列表\n");
+    s.push_str("  DELETE /api/v1/leases/current      释放 X-EasyCon-Owner 对应租约\n");
+    s.push_str("  GET  /api/v1/snapshot              状态快照（设备/采集/脚本/选项/日志/告警）\n");
+    s.push_str("  GET  /api/v1/events                SSE 状态事件（Last-Event-ID 续传）\n");
+    s.push_str("  GET  /api/v1/devices/mcu/ports     单片机串口列表\n");
+    s.push_str("  POST /api/v1/devices/mcu/connect   {endpoint}（auto/mock）\n");
+    s.push_str("  POST /api/v1/devices/mcu/disconnect\n");
+    s.push_str("  POST /api/v1/devices/mcu/command   设备维护命令\n");
+    s.push_str("  PUT  /api/v1/devices/mcu/debug     {enabled}\n");
+    s.push_str("  GET  /api/v1/capture/sources       采集源列表\n");
+    s.push_str("  POST /api/v1/capture/connect       {sourceId, backend}\n");
+    s.push_str("  POST /api/v1/capture/disconnect\n");
+    s.push_str("  GET  /api/v1/capture/stream        WebSocket 原始帧流（非 MJPEG）\n");
+    s.push_str("  POST /api/v1/recognize             识别（crop 可用；ocr/template-match 待补）\n");
+    s.push_str("  POST /api/v1/eval                  ECS 片段试算（待补）\n");
+    s.push_str("  POST /api/v1/runs                  运行脚本（项目路径或脚本文本）\n");
+    s.push_str("  GET  /api/v1/runs/current          当前运行状态\n");
+    s.push_str("  GET  /api/v1/runs?limit=20         最近运行记录\n");
+    s.push_str("  GET  /api/v1/runs/{runId}          单次运行记录\n");
+    s.push_str("  POST /api/v1/runs/current/stop     停止当前 owner 的运行\n");
+    s.push_str("  GET/PATCH /api/v1/options          服务选项\n");
+    s.push_str("  POST /api/v1/pad/current           创建/获取手动输入会话\n");
+    s.push_str("  DELETE /api/v1/pad/current         结束当前 owner 的手柄会话\n");
+    s.push_str("  GET  /api/v1/pad/current/ws        手动输入 WebSocket\n");
+    s.push_str("  POST /api/v1/shutdown              优雅关闭\n");
+    s.push_str(&format!(
+        "  鉴权：/api/v1 要求 Authorization: Bearer {API_TOKEN}；owner 身份由 X-EasyCon-Owner 携带\n"
+    ));
+    s.push_str("  Rust 扩展（legacy /api/*，不属于 v1）：/api/nodes、/api/flow/*、/api/node/run、/api/webrtc/*\n");
+    s.push_str("按 Ctrl+C 退出。");
+    s
+}
+
 fn print_startup(authority: &str) {
-    println!("EasyCon Flow 服务已启动: http://{authority}");
-    println!("  GET  /api/v1/health              健康检查（supportsOwner: true）");
-    println!("  POST /api/v1/leases              创建运行实例或续租 {{reuse?}}");
-    println!("  GET  /api/v1/leases              活跃租约列表");
-    println!("  DELETE /api/v1/leases/current    释放 X-EasyCon-Owner 对应租约");
-    println!("  鉴权：/api/v1 要求 Authorization: Bearer {API_TOKEN}");
-    println!("        owner 身份由请求头 X-EasyCon-Owner 携带");
-    println!("  GET  /api/health                 健康检查");
-    println!("  GET  /api/nodes                  节点目录（画布渲染的单一事实源）");
-    println!("  GET  /api/options                服务选项（OCR 后端等）");
-    println!("  POST /api/options                {{ocrBackend, ocrModelDir}}");
-    println!("  GET  /api/device/video           视频源列表/连接状态");
-    println!("  POST /api/device/video/connect   {{index, api}}");
-    println!("  POST /api/device/video/disconnect");
-    println!("  GET  /api/device/mcu             单片机端口/连接状态");
-    println!("  POST /api/device/mcu/connect     {{port}}（mock = 虚拟手柄）");
-    println!("  POST /api/device/mcu/disconnect");
-    println!("  POST /api/flow/run               {{json}} 或 {{path}}");
-    println!("  POST /api/flow/stop              {{runId}}");
-    println!("  GET  /api/flow/status?runId=     运行状态/事件/节点计时");
-    println!(
-        "  POST /api/node/run               单节点试跑 {{type,params,inputs}} 或 {{graph,nodeId}}"
-    );
-    println!("  POST /api/webrtc/offer           WebRTC 预览 SDP 协商（Rust 扩展，H264）");
-    println!("  GET  /api/webrtc/player          WebRTC 预览播放器（推荐 Chrome/Edge）");
-    println!("按 Ctrl+C 退出。");
+    println!("{}", startup_banner(authority));
 }
 
 /// Parse `--owner-ttl`: positive minutes (`30`, `1.5`) or a Duration such as
@@ -125,13 +139,28 @@ pub fn run(args: ServeArgs) -> ExitCode {
         }
         None => None,
     };
+    // Deferred capabilities (decision §8): accept the flags for drop-in startup
+    // compatibility, but honestly report that the capability is unavailable.
+    if args.mcp_allow_dangerous {
+        println!("提示: MCP 延后实现，--mcp-allow-dangerous 已接受，但 /mcp 端点当前不可用。");
+    }
+    if args.python_dll.is_some() {
+        println!(
+            "提示: Python 运行延后实现，--python-dll 已接受，但 .py 脚本当前不可用（runs 返回 unsupported）。"
+        );
+    }
+    if args.ocr_profile.is_some() {
+        println!(
+            "提示: --ocr-profile 已接受；原生 OCR 配置映射待补，recognize 的 ocr/template-match 当前返回 capability-missing。"
+        );
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("错误: Flow 服务启动失败（端口 {port}）: {error}");
+            eprintln!("错误: server 启动失败（端口 {port}）: {error}");
             return ExitCode::from(1);
         }
     };
@@ -140,10 +169,15 @@ pub fn run(args: ServeArgs) -> ExitCode {
         None => LeasePolicy::default(),
     };
     let state = FlowState::with_lease_policy(Hardware::new(), app_dir(), policy);
-    match runtime.block_on(easycon_web::serve_flow(state, port, print_startup)) {
+    match runtime.block_on(easycon_web::serve_flow(
+        state,
+        port,
+        args.exit_when_idle,
+        print_startup,
+    )) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("错误: Flow 服务启动失败（端口 {port}）: {error}");
+            eprintln!("错误: server 启动失败（端口 {port}）: {error}");
             ExitCode::from(1)
         }
     }
@@ -152,6 +186,73 @@ pub fn run(args: ServeArgs) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn serve_accepts_all_dotnet_options() {
+        let cli = Cli::try_parse_from([
+            "ezcon",
+            "serve",
+            "--port",
+            "0",
+            "--mcp-allow-dangerous",
+            "--exit-when-idle",
+            "--ocr-profile",
+            "p.json",
+            "--python-dll",
+            "libpython.so",
+            "--owner-ttl",
+            "30",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Serve(a) => {
+                assert_eq!(a.port, 0);
+                assert!(a.mcp_allow_dangerous);
+                assert!(a.exit_when_idle);
+                assert_eq!(a.ocr_profile.as_deref(), Some("p.json"));
+                assert_eq!(a.python_dll.as_deref(), Some("libpython.so"));
+                assert_eq!(a.owner_ttl.as_deref(), Some("30"));
+            }
+            _ => panic!("expected serve"),
+        }
+    }
+
+    #[test]
+    fn serve_defaults_match_dotnet() {
+        let cli = Cli::try_parse_from(["ezcon", "serve"]).unwrap();
+        match cli.command {
+            Command::Serve(a) => {
+                assert_eq!(a.port, 19391);
+                assert!(!a.mcp_allow_dangerous);
+                assert!(!a.exit_when_idle);
+                assert!(a.ocr_profile.is_none());
+                assert!(a.python_dll.is_none());
+                assert!(a.owner_ttl.is_none());
+            }
+            _ => panic!("expected serve"),
+        }
+    }
+
+    #[test]
+    fn banner_lists_v1_surface_and_corrects_stream_wording() {
+        let banner = startup_banner("127.0.0.1:19391");
+        assert!(banner.contains("EasyCon server 已启动: http://127.0.0.1:19391"));
+        for endpoint in [
+            "/api/v1/snapshot",
+            "/api/v1/events",
+            "/api/v1/runs",
+            "/api/v1/recognize",
+            "/api/v1/pad/current/ws",
+            "/api/v1/shutdown",
+        ] {
+            assert!(banner.contains(endpoint), "{endpoint}");
+        }
+        assert!(banner.contains("WebSocket 原始帧流"));
+        assert!(!banner.contains("MJPEG 实时帧"));
+        assert!(banner.contains(API_TOKEN));
+    }
 
     #[test]
     fn parses_owner_ttl_minutes_and_durations() {
