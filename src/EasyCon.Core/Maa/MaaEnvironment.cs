@@ -6,6 +6,11 @@ namespace EasyCon.Core.Maa;
 /// <summary>固定版本原生运行环境；只在第一次 Maa 操作时加载。</summary>
 public static class MaaEnvironment
 {
+    static MaaEnvironment()
+    {
+        MaaNativeBootstrap.EnsureInitialized();
+    }
+
     private static readonly Lazy<string> Root = new(() =>
     {
         string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

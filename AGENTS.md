@@ -10,11 +10,11 @@ Formatting (indent, Allman braces, explicit types, `_camelCase` private fields, 
 
 ## Commands
 
-Build/test/publish scripts live in `ci/` (`test.bat`, `windows-x64.bat`, `macos-app.sh`, `build-vm.sh`); CI definitions in `.github/workflows/`. The solution file is `EasyCon2.slnx`.
+Build/test/publish scripts live in `ci/` (`test.bat`, `windows-x64.bat`, `macos-app.sh`); CI definitions in `.github/workflows/`. The solution file is `EasyCon2.slnx`.
 
 ## Layout facts that the tree does not tell you
 
-- `src/EasyCon.Vm` (native C99 CVM in `native/`) executes the ECX（VMN1） `.vmn` format specified in `docs/VMNext.md` and is **not** in `EasyCon2.slnx`; `ci/build-vm.sh` and `test/EasyCon.Tests/Support/CvmRunner.cs` build it. It is intended for MCU porting and execution tests only — neither desktop path calls it.
+- The standalone C99 CVM that executes the ECX（VMN1） format specified in `docs/VMNext.md` has moved to the separate `easymcu_v5` project and is no longer kept in this repository; this repo retains the `.vmn` format, compilers and desktop interpreters.
 - `vscode-plugin/` (JavaScript + JSON: `vscode-plugin/src/extension.js`, `vscode-plugin/package.json`, `vscode-plugin/syntaxes/ecs.tmLanguage.json`) is the only non-.NET tree, and only ships the ECS language grammar.
 - `src/EasyCon.Core/Maa` holds Maa runtime initialization, controller and recognition sessions, and host run coordination.
 - `src/EasyCon.Python` embeds CPython 3.11–3.13 via Python.NET (`pylib/easycon/` is the runtime Python package, reflected into `easycon` ports from `CapabilitySet` by `PythonPortCatalog` and `.pyi` stubs by `PythonStubGenerator`). `PythonScriptRunner` in `src/EasyCon.Core/Scripting` runs scripts on a dedicated single thread; `ezcon py`/`ezcon pyi`/`ezcon initpy` and `Python` project plugins are documented in `docs/Python.md`. Python is desktop-only (never MCU-exported); CPython stays initialized for the process lifetime and per-run state/bridge invalidation happens in `PythonSession`.

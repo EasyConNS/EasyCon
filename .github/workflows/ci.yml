@@ -32,7 +32,6 @@ env:
   DOTNET_VERSION: '10.0.x'
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
-  ECSVM_REQUIRE_CC: 1
 
 jobs:
   # ========================================
@@ -74,10 +73,6 @@ jobs:
 
       - name: 还原 NuGet 包
         run: dotnet restore
-
-      - name: 构建 VMN1 CVM
-        shell: bash
-        run: sh ci/build-vm.sh
 
       - name: 安装并强制执行真实 Maa OCR 试点测试
         shell: pwsh
@@ -128,16 +123,11 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 构建 VMN1 CVM
-        shell: bash
-        run: sh ci/build-vm.sh
-
-      # macOS 自带 /usr/bin/clang：编译出的 vmn-vm 用于 VMN1 字节执行测试。
       - name: 安装并强制执行真实 Maa OCR 试点测试
         shell: pwsh
         run: ./ci/prepare-maa-ocr.ps1
 
-      - name: 运行 EasyCon 测试（含 VMN1 执行测试）
+      - name: 运行 EasyCon 测试
         run: dotnet test EasyCon2.slnx -c Release
 
       - name: 打包 macOS .app

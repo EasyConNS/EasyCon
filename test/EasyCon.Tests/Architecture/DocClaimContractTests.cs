@@ -1,6 +1,5 @@
 #nullable enable
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace EasyCon.Tests.Architecture;
@@ -91,20 +90,6 @@ public class DocClaimContractTests
             .ToArray();
 
         Assert.That(ilx, Is.Empty, "仓库里不应出现 .ILX 文件：" + string.Join(", ", ilx.Select(Relative)));
-    }
-
-    [Test]
-    public void P0LegacyImage_MatchesDocumentedPin()
-    {
-        string path = Path.Combine(RepoRoot, "test", "EasyCon.Tests", "Bytecode", "native", "p0-legacy.ecx");
-        Assert.That(File.Exists(path), Is.True, "p0-legacy.ecx 缺失：native/README.md 记录的 ABI 验收样本被删了");
-
-        byte[] bytes = File.ReadAllBytes(path);
-        Assert.That(bytes.Length, Is.EqualTo(134), "p0-legacy.ecx 长度变了：它锁定的是 12 槽 + 宽常量布局");
-
-        string sha = Convert.ToHexString(SHA256.HashData(bytes));
-        Assert.That(sha, Is.EqualTo("681429131EB83F03762413542F2C5B8BC113AA681365C3D4614AB693E0654089"),
-            "p0-legacy.ecx 内容变了：native/README.md 里记录的 SHA-256 与文件不一致");
     }
 
     [Test]

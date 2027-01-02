@@ -2,7 +2,7 @@
 
 ## 1. 入口与技术栈
 
-EasyCon 使用 ECS 脚本编排 Nintendo Switch 自动化任务。桌面宿主基于 .NET 10，入口为 [Avalonia GUI](../src/EasyCon2.Avalonia/App.axaml.cs) 和 [ezcon CLI](../src/EasyCon2.CLI/Program.cs)。桌面使用 C# SSA 解释器；MCU 字节格式为 ECX（VMN1），由独立的 C99 CVM 在执行测试中运行。
+EasyCon 使用 ECS 脚本编排 Nintendo Switch 自动化任务。桌面宿主基于 .NET 10，入口为 [Avalonia GUI](../src/EasyCon2.Avalonia/App.axaml.cs) 和 [ezcon CLI](../src/EasyCon2.CLI/Program.cs)。桌面使用 C# SSA 解释器；MCU 字节格式为 ECX（VMN1），独立 C99 CVM 实现已迁至 `easymcu_v5` 项目。
 
 ## 2. 工程依赖
 
@@ -33,7 +33,8 @@ graph TD
 | `EasyCon2.Avalonia` | GUI、编辑器、ViewModel 与平台服务按功能组织；ViewModel 不依赖控件类型是代码约定，不由独立工程强制 |
 | `EasyCon2.UI.Common` | 旧版 resx 资源 |
 | `EasyCon2.CLI` | 项目初始化、运行、编译、模块检查与服务命令 |
-| `EasyCon.Vm` | 唯一一份 ECX（VMN1）C99 CVM（准备移植给 MCU）；不在 .NET 解决方案内，由 [构建脚本](../ci/build-vm.sh) 构建，仅用于执行测试 |
+
+独立 C99 CVM 实现已迁至 `easymcu_v5` 项目，本仓库不再包含其源码、构建脚本与测试。
 
 ## 4. 宿主装配与资源所有权
 

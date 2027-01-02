@@ -1,80 +1,10 @@
-//! VMN1 compiler-library byte output and ECL2/PC comparison tests.
+//! VMN1 compiler-library byte output and PC execution tests.
 //!
-//! The compiler library emits VMN1 images (`docs/VMNext.md`); ECL2 encoding is
-//! retained only as a comparison baseline. Execution tests invoke the standalone
-//! VMN1 C VM as an external process (`src/EasyCon.Vm/native/vmn-vm`).
+//! The compiler library emits VMN1 images (`docs/VMNext.md`).
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
 
-use easycon_ecs_run::{compile_vmn, decode, encode, run};
-
-mod common;
-
-fn vmn_vm() -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/EasyCon.Vm/native/vmn-vm");
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!("skip: standalone VMN1 C VM not built at {}", path.display());
-        None
-    }
-}
-
-struct VmnRun {
-    events: Vec<String>,
-    code: i32,
-}
-
-fn execute_vmn(vm: &std::path::Path, bytes: &[u8]) -> VmnRun {
-    static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("easycon-vmn-{}-{seq}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let image = dir.join("image.vmn");
-    fs::write(&image, bytes).unwrap();
-    let out = Command::new(vm)
-        .arg("run")
-        .arg(&image)
-        .arg("--print")
-        .arg("--trace")
-        .arg("--max-steps")
-        .arg("1000000")
-        .output()
-        .unwrap();
-    let _ = fs::remove_file(&image);
-    let raw_lines: Vec<String> = String::from_utf8_lossy(&out.stderr)
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    let events = common::group_trace(&raw_lines);
-    VmnRun {
-        events,
-        code: out.status.code().unwrap_or(-1),
-    }
-}
-
-/// Compiles via VMN1 and also via ECL2 encode/decode to compare both outputs.
-fn compile_both(source: &str) -> (Vec<u8>, Vec<u8>) {
-    let unit = easycon_ecs::parse(source);
-    assert_eq!(
-        unit.diagnostics
-            .iter()
-            .filter(|d| d.severity == easycon_ecs::Severity::Error)
-            .count(),
-        0,
-        "parse errors for {source:?}: {:?}",
-        unit.diagnostics
-    );
-    let _ = unit;
-    let ecl2_image = easycon_ecs_run::compile_mcu(source).expect("ECL2 compile");
-    let ecl2_bytes = encode(&ecl2_image);
-    let roundtrip = decode(&ecl2_bytes).expect("ECL2 decode");
-    assert_eq!(roundtrip.consts, ecl2_image.consts);
-    assert_eq!(roundtrip.funcs.len(), ecl2_image.funcs.len());
-    (compile_vmn(source).expect("VMN1 compile"), ecl2_bytes)
-}
+use easycon_ecs_run::{compile_vmn, run};
 
 #[test]
 fn header_and_isa_contract() {
@@ -105,33 +35,6 @@ fn header_and_isa_contract() {
 }
 
 #[test]
-fn scalar_events_match_pc_and_ecl2() {
-    let Some(vm) = vmn_vm() else { return };
-    for source in [
-        "A 30\nFOR 2\nB 40\nNEXT\nLS LEFT\nWAIT 100\n",
-        "$x = 7 \\ 2\nWAIT $x\n$x \\= 3\nWAIT $x\n",
-        "RCLICK\nWAIT 300\nA 50\nLS LEFT\nWAIT 100\n",
-        "FOR $i = 1 TO 2\nRCLICK $i\nNEXT\n",
-        "AMIIBO 0\nAMIIBO 7\n",
-        "LS UP\nLS DOWN\nLS RIGHT\nLS RESET\nRS LEFT\n",
-        "A DOWN\nA UP\nWAIT 20\nB\n",
-        "PRINT erased\nALERT also erased\nA 10\n",
-    ] {
-        let (vmn, ecl2) = compile_both(source);
-        let pc = run(source);
-        assert_eq!(pc.error, None, "PC error for {source:?}");
-        let result = execute_vmn(&vm, &vmn);
-        assert_eq!(
-            result.code, 0,
-            "VMN1 error for {source:?}: {:?}",
-            result.events
-        );
-        assert_eq!(result.events, pc.events, "event mismatch for {source:?}");
-        assert!(!ecl2.is_empty());
-    }
-}
-
-#[test]
 fn strict_gate_rejects_non_scalar_and_desktop_features() {
     for source in [
         "$a = [1, 2, 3]\n",
@@ -147,8 +50,7 @@ fn strict_gate_rejects_non_scalar_and_desktop_features() {
 }
 
 #[test]
-fn register_expr_and_branch_lowering_match_pc() {
-    let Some(vm) = vmn_vm() else { return };
+fn register_expr_and_branch_lowering_compiles_and_runs_on_pc() {
     for source in [
         r#"_LIMIT = 50
 $g = 3
@@ -222,60 +124,27 @@ RETURN 0
         "FUNC T($n): INT\n    IF $n <= 0\n        RETURN 0\n    ENDIF\n    RETURN T($n - 1) + 1\nENDFUNC\n$x = T(20)\n$y = 0\nUNTIL $y >= $x\n    $y += 1\n    IF $y % 2 == 0\n        CONTINUE\n    ENDIF\n    A $y\nEND\nWHILE $x > $y\n    $x -= 1\nEND\nRETURN 0\n".to_string(),
     ] {
         let bytes = compile_vmn(&source).expect("VMN1 compile");
+        assert!(!bytes.is_empty());
         let pc = run(&source);
         assert_eq!(pc.error, None, "PC error for {source:?}");
-        let result = execute_vmn(&vm, &bytes);
-        assert_eq!(result.code, 0, "VMN1 exit for {source:?}: {:?}", result.events);
-        assert_eq!(result.events, pc.events, "event mismatch for {source:?}");
     }
 }
 
 #[test]
-fn example_frame_scripts_match_pc_and_cvm() {
-    let Some(vm) = vmn_vm() else { return };
-    let examples = common::repo_root().join("examples");
+fn example_frame_scripts_compile_and_run_on_pc() {
+    let examples = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     for name in ["光速过帧v1.4精准版.txt", "BDSP图鉴过帧v2.1光速过帧版.txt"] {
         let source = fs::read_to_string(examples.join(name)).expect("read example");
         let bytes = compile_vmn(&source).expect("VMN1 compile");
-
-        let dir = std::env::temp_dir().join(format!(
-            "easycon-vmn-example-{}-{}",
-            std::process::id(),
-            name.len()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let image = dir.join("image.vmn");
-        fs::write(&image, &bytes).unwrap();
-        let out = Command::new(&vm)
-            .arg("run")
-            .arg(&image)
-            .arg("--print")
-            .arg("--trace")
-            .arg("--max-steps")
-            .arg("0")
-            .output()
-            .expect("run CVM");
-        let _ = fs::remove_dir_all(&dir);
-        assert_eq!(out.status.code(), Some(0), "CVM failed for {name}");
-
-        let raw_lines: Vec<String> = String::from_utf8_lossy(&out.stderr)
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        let cvm_events = common::group_trace(&raw_lines);
+        assert!(!bytes.is_empty());
 
         let pc = run(&source);
         assert_eq!(pc.error, None, "PC error for {name}");
-        assert_eq!(
-            cvm_events, pc.events,
-            "CVM events mismatch PC interpreter for {name}"
-        );
     }
 }
 
 #[test]
-fn immediate_pad_loop_uses_register_counter_and_matches_pc() {
-    let Some(vm) = vmn_vm() else { return };
+fn immediate_pad_loop_uses_register_counter() {
     for (source, expected_size, expected_events) in [
         ("FOR 5\nA 100\nWAIT 500\nNEXT\n", 32, 10),
         ("FOR 5\nA 100\nWAIT 500\nA DOWN\nNEXT\n", 36, 15),
@@ -285,15 +154,8 @@ fn immediate_pad_loop_uses_register_counter_and_matches_pc() {
         assert_eq!(bytes.len(), expected_size, "unexpected size for {source:?}");
         let pc = run(source);
         assert_eq!(pc.error, None, "PC error for {source:?}");
-        let result = execute_vmn(&vm, &bytes);
         assert_eq!(
-            result.code, 0,
-            "VMN1 error for {source:?}: {:?}",
-            result.events
-        );
-        assert_eq!(result.events, pc.events, "event mismatch for {source:?}");
-        assert_eq!(
-            result.events.len(),
+            pc.events.len(),
             expected_events,
             "event count for {source:?}"
         );
@@ -301,8 +163,7 @@ fn immediate_pad_loop_uses_register_counter_and_matches_pc() {
 }
 
 #[test]
-fn counter_clobbering_body_falls_back_to_stack_counter_and_matches_pc() {
-    let Some(vm) = vmn_vm() else { return };
+fn counter_clobbering_body_falls_back_to_stack_counter() {
     let safe = compile_vmn("FOR 5\nA DOWN\nNEXT\n").unwrap();
     let clobber = compile_vmn("FOR 5\n$x = 1\nA 100\nNEXT\n").unwrap();
     assert!(
@@ -312,8 +173,5 @@ fn counter_clobbering_body_falls_back_to_stack_counter_and_matches_pc() {
     let source = "FOR 5\n$x = 1\nA 100\nNEXT\n";
     let pc = run(source);
     assert_eq!(pc.error, None);
-    let result = execute_vmn(&vm, &clobber);
-    assert_eq!(result.code, 0, "VMN1 error: {:?}", result.events);
-    assert_eq!(result.events, pc.events, "event mismatch");
-    assert_eq!(result.events.len(), 5);
+    assert_eq!(pc.events.len(), 5);
 }

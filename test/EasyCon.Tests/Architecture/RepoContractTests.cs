@@ -644,7 +644,7 @@ public class RepoContractTests
                 if (!looksLikeRepoPath.IsMatch(token))
                 {
                     // 裸文件名（或未登记前缀的相对路径）：只在 AGENTS.md / docs/README.md 上强制，
-                    // 且只有带已知扩展名的 token 才算文件（obj/、native/ecs-vm、SaveFrame 之类不查）。
+                    // 且只有带已知扩展名的 token 才算文件（obj/、native/、SaveFrame 之类不查）。
                     if (!strict || !HasKnownFileExtension(token))
                         continue;
                     if (!ResolvesUnderAnyRoot(token))

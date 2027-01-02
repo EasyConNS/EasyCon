@@ -3,20 +3,12 @@ using EasyCon.Core.Script;
 using EasyCon.Script;
 using EasyCon.Script.Bytecode.Vmn;
 using System.Buffers.Binary;
-using System.Diagnostics;
-using System.Text;
 
 namespace EasyCon.Tests.Bytecode;
 
 [TestFixture]
 public sealed class VmnExportServiceTests
 {
-    private static readonly string VmBinary = Path.GetFullPath(
-        Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", "..",
-            "src", "EasyCon.Vm", "native", "vmn-vm"));
-
-    private static bool VmAvailable => OperatingSystem.IsWindows() == false && File.Exists(VmBinary);
-
     [Test]
     public void Export_Has8ByteHeaderAndAlignedText()
     {
@@ -178,121 +170,8 @@ public sealed class VmnExportServiceTests
     }
 
     [Test]
-    public void Cvm_ExecutesArithmeticAndControlFlow()
+    public void Export_ImmediatePadLoopUsesRegisterCounter()
     {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
-        const string source = """
-            $sum = 0
-            FOR $i = 1 TO 10
-                IF $i <= 5
-                    $sum = $sum + $i
-                ENDIF
-            NEXT
-            WAIT $sum
-            RETURN $sum
-            """;
-        VmnExportResult export = VmnExportService.Export(source, null);
-        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
-        (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-        Assert.That(exit, Is.Zero, stderr);
-        Assert.That(stderr, Does.Contain("WAIT 15"));
-    }
-
-    [Test]
-    public void Cvm_EmitsPadAndSysEvents()
-    {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
-        const string source = """
-            PRINT "erased"
-            A 100
-            A DOWN
-            B UP
-            LS UP, 100
-            RS LEFT, 50
-            LS RESET
-            RS RESET
-            WAIT 30
-            AMIIBO 2
-            RETURN 0
-            """;
-        VmnExportResult export = VmnExportService.Export(source, null);
-        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
-        (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-        Assert.That(exit, Is.Zero, stderr);
-        Assert.That(stderr, Does.Contain("KEY 3 100"));
-        Assert.That(stderr, Does.Contain("KEYST 3 1"));
-        Assert.That(stderr, Does.Contain("KEYST 2 0"));
-        Assert.That(stderr, Does.Contain("STICKC 0 128 0 100"));
-        Assert.That(stderr, Does.Contain("STICKC 1 0 128 50"));
-        Assert.That(stderr, Does.Contain("STICK 0 128 128"));
-        Assert.That(stderr, Does.Contain("STICK 1 128 128"));
-        Assert.That(stderr, Does.Contain("WAIT 30"));
-        Assert.That(stderr, Does.Contain("AMIIBO 2"));
-    }
-
-    [Test]
-    public void Cvm_ExecutesRoundDiv()
-    {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
-        const string source = """
-            $a = 0
-            FOR $i = 1 TO 1
-                $a = $a + $i * 7
-            NEXT
-            $b = 2
-            $c = $a \ $b
-            WAIT $c
-            RETURN 0
-            """;
-        VmnExportResult export = VmnExportService.Export(source, null);
-        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
-        (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-        Assert.That(exit, Is.Zero, stderr);
-        Assert.That(stderr, Does.Contain("WAIT 4"));
-    }
-
-    [Test]
-    public void Cvm_ExecutesDeepNativeRecursion()
-    {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
-        const string source = """
-            FUNC Recurse($n): INT
-                IF $n <= 0
-                    RETURN 0
-                ENDIF
-                RETURN Recurse($n - 1)
-            ENDFUNC
-            $r = Recurse(200)
-            WAIT $r
-            RETURN 0
-            """;
-        VmnExportResult export = VmnExportService.Export(source, null);
-        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
-        (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-        Assert.That(exit, Is.Zero, stderr);
-        Assert.That(stderr, Does.Contain("WAIT 0"));
-    }
-
-    [Test]
-    public void Cvm_ExecutesFunctionCalls()
-    {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
-        const string source = """
-            FUNC Add($x, $y): INT
-                RETURN $x + $y
-            ENDFUNC
-            RETURN Add(20, 22)
-            """;
-        VmnExportResult export = VmnExportService.Export(source, null);
-        Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
-        (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-        Assert.That(exit, Is.Zero, stderr);
-    }
-
-    [Test]
-    public void Export_ImmediatePadLoopUsesRegisterCounterAndRuns()
-    {
-        if (!VmAvailable) Assert.Ignore("vmn-vm binary absent (build with sh ci/build-vm.sh)");
         foreach ((string source, int expectedSize) in new[]
         {
             ("FOR 5\nA 100\nWAIT 500\nNEXT\n", 32),
@@ -303,8 +182,6 @@ public sealed class VmnExportServiceTests
             VmnExportResult export = VmnExportService.Export(source, null);
             Assert.That(export.Success, Is.True, string.Join("\n", export.Diagnostics));
             Assert.That(export.Bytes!.Length, Is.EqualTo(expectedSize), source);
-            (int exit, _, string stderr) = RunVm(export.Bytes!, "--trace");
-            Assert.That(exit, Is.Zero, stderr);
         }
     }
 
@@ -325,33 +202,5 @@ public sealed class VmnExportServiceTests
         for (int i = 0; i < text; i += 4)
             words.Add(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8 + i, 4)));
         return words.ToArray();
-    }
-
-    private static (int Exit, string Stdout, string Stderr) RunVm(byte[] bytes, params string[] args)
-    {
-        string temp = Path.Combine(Path.GetTempPath(), $"vmn1-{Guid.NewGuid():N}.vmn");
-        File.WriteAllBytes(temp, bytes);
-        try
-        {
-            ProcessStartInfo psi = new(VmBinary)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            psi.ArgumentList.Add("run");
-            psi.ArgumentList.Add(temp);
-            foreach (string arg in args)
-                psi.ArgumentList.Add(arg);
-            using Process process = Process.Start(psi)!;
-            string stdout = process.StandardOutput.ReadToEnd();
-            string stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            return (process.ExitCode, stdout, stderr);
-        }
-        finally
-        {
-            File.Delete(temp);
-        }
     }
 }

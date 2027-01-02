@@ -16,7 +16,7 @@ ModuleCompilePipeline（逐模块）：接口先行预提取（.eci 缓存）→
              │  未命中 → parse → InterfaceScopeSynthesizer（依赖以接口区提供）
              │        → Binder 急切绑定 → SSA → 优化（导出为根）→ EcxModuleEncoder → 原子写回 obj/
              ▼
-EcxPipeline.Link ─► EcxImage（桌面 EcxInterpreter 与 MCU C VM 共用同一产物）
+EcxPipeline.Link ─► EcxImage（桌面 EcxInterpreter 与 MCU 投影共用同一产物）
 ```
 
 - **导入规则**：R1 模块同目录互见（目录即包）、R2 导入基准 = 项目 lib/ 目录（只允许相对路径，

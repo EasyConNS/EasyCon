@@ -48,8 +48,8 @@ pub struct OptimizeOptions {
     /// is lowered per-backend (PC trampoline / MCU `Jump 0`); the flag is threaded
     /// into both. **Semantic note:** an eliminated tail call no longer counts
     /// against the PC `MAX_CALL_DEPTH` guard, so a runaway tail-recursive script
-    /// loops instead of erroring at the cap (matches .NET TRE and the C VM, which
-    /// never capped depth). Well-formed scripts (depth < cap) are unaffected.
+    /// loops instead of erroring at the cap (matches .NET TRE). Well-formed
+    /// scripts (depth < cap) are unaffected.
     pub tail_recursion: bool,
 }
 

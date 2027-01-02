@@ -30,7 +30,7 @@ public static partial class BytecodeEncoder
         //   - 每个初始化点 = 守卫检查（未构建则构建）+ LoadG + SetVar 深拷贝；
         //     深拷贝保持「每次声明得到独立可变数组」的既有语义（对齐 NewArrV 逐点重建）。
         //   - 仅用既有指令（LoadG/StoreG/Jpf/Jmp/NewArrE/LoadK/LoadI/SetI/SetVar），
-        //     ISA、ECX/ECM 冻结格式、C VM 均零改动；普通脚本产物对 MCU 依旧可执行，
+        //     ISA、ECX/ECM 冻结格式均零改动；普通脚本产物对 MCU 依旧可执行，
         //     巨表产物体积超限则由格式上限天然拒绝（不静默）。
 
         static bool IsTemplateArrayInit(SsaValue v)

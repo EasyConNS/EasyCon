@@ -314,12 +314,6 @@ public sealed class VmnCrossCliTests
 
                 byte[] netBytes = File.ReadAllBytes(netOut);
                 Assert.That(netBytes, Is.EqualTo(File.ReadAllBytes(rustOut)), $"两侧 compile 产物不一致: {example}");
-                if (File.Exists(Path.Combine(RepoRoot, "src", "EasyCon.Vm", "native", "vmn-vm")) && !OperatingSystem.IsWindows())
-                {
-                    string runOut = Path.Combine(tempDir, "run.vmn");
-                    File.WriteAllBytes(runOut, netBytes);
-                    Assert.That(RunExit(Path.Combine(RepoRoot, "src", "EasyCon.Vm", "native", "vmn-vm"), $"run {Quote(runOut)} --max-steps 0", tempDir, out _, out _), Is.EqualTo(0), $"CVM 执行失败: {example}");
-                }
             }
         }
         finally

@@ -34,7 +34,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [VMNext.md](VMNext.md) | ✅ 现状规格：ECX（VMN1）8B 容器、RV32I+M + PAD/SYS 指令域、寄存器/栈 ABI、投影门禁与独立 CVM；.NET 与 Rust 两侧编译器库均输出 ECX（VMN1） |
+| [VMNext.md](VMNext.md) | ✅ 现状规格：ECX（VMN1）8B 容器、RV32I+M + PAD/SYS 指令域、寄存器/栈 ABI、投影门禁；.NET 与 Rust 两侧编译器库均输出 ECX（VMN1）（独立 C VM 已迁至 easymcu_v5） |
 
 ## 📐 设计思路与方案
 
@@ -42,7 +42,7 @@
 |---|---|---|
 | [Cleanroom.md](Cleanroom.md) | 📋 重建规格 | 功能、模块架构与 Cleanroom 重建规格（含源码证据索引） |
 | [QQ_BOT_SETUP.md](QQ_BOT_SETUP.md) | ✅ 现状 | QQ 机器人推送配置与内置教程说明 |
-| [NextGenBytecode.md](NextGenBytecode.md) | 🗄️ 历史存档 | ECL2 精简格式与 C99 lean VM 的原设计记录；ECL2 现仅留作对比测试 |
+| [NextGenBytecode.md](NextGenBytecode.md) | 🗄️ 历史存档 | ECL2 精简格式的原设计记录；ECL2 现仅留作 MCU 字节码 wire 测试 |
 | [NextGenIR.md](NextGenIR.md) | 🗄️ 历史存档 | 独立 Rust 工作区的编排 IR v0.1 设计规范 |
 | [NextGenPrimitivesStatus.md](NextGenPrimitivesStatus.md) | 🗄️ 历史存档 | 2026-10-24 对照编排 IR 的 Rust 原语完成度核对 |
 

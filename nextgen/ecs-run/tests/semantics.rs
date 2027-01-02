@@ -159,8 +159,8 @@ fn new_function_local_does_not_leak() {
 fn recursive_same_named_locals_are_frame_private() {
     // Regression: the callee used to share the caller's live scope chain
     // (dynamic scoping), so `$avail = 3` in the callee overwrote the caller's
-    // loop state and recursive bitwise nqueens lost branches (PC=2, C VM=4).
-    // .NET binds function bodies lexically; the C VM has per-frame registers.
+    // loop state and recursive bitwise nqueens lost branches.
+    // .NET binds function bodies lexically.
     let out = run("$c = 0\n\
          FUNC solve($row, $columns, $diag1, $diag2): INT\n\
          IF $row == 2\n\

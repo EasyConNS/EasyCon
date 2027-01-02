@@ -2,8 +2,8 @@
 
 > C# 侧单一编译链路：**源码 → Parser → ProjectCompiler（模块图 + lib/ 自动加载）→ 每模块独立编译 →
 > 链接后的完整操作数计划**。桌面 SSA 解释器直接解释内存计划；ECX（VMN1）投影器把同一计划
-> 编码为 8B 头 + RV32I+M/PAD/SYS 定长指令流（规格见 [VMNext.md](VMNext.md)），
-> 由独立的 C99 CVM 在执行测试中运行。SCS（10B ECX）大端定长原始指令流仍由
+> 编码为 8B 头 + RV32I+M/PAD/SYS 定长指令流（规格见 [VMNext.md](VMNext.md)）；
+> 独立 C99 CVM 已迁至 `easymcu_v5` 项目。SCS（10B ECX）大端定长原始指令流仍由
 > `EcxBytecodeExportService` 单独导出。
 
 ## 1. 架构
@@ -16,7 +16,7 @@
                      ├─ 桌面：IScriptEngine（EasyScriptEngine）→ EcxVm 桥
                      │        （CapabilitySet 能力装配：输入/控制台/环境/文件/采集/视觉/OCR/推理）
                      │        → SSA 解释器
-                     ├─ MCU ：ECX（VMN1）投影器 → .vmn → CVM（仅执行测试，准备移植给 MCU）
+                     ├─ MCU ：ECX（VMN1）投影器 → .vmn（独立 C VM 已迁至 easymcu_v5）
                      └─ MCU ：EcxBytecodeExportService → SCS（10B ECX）原始流 → .scs
 ```
 执行面：GUI/CLI 经 `IScriptEngine.FromSource/LoadFile` 得到 `IScriptSession`
@@ -66,11 +66,11 @@ ECX（VMN1）导出先做离线诊断，再投影：检查计划可达的图像�
 |------|------|
 | 指令格式/EXT 语义/结果槽（PC 计划） | `Bytecode/EcsFormat.cs`（漏登自检） |
 | 内置函数能力清单（路由 + 特征位 + MCU 桩可用标记） | `Binding/BuiltinFunctions.Manifest`（`Routes`/`IsIntrinsic` 派生；链接器消费 `FeatureBit`；离线导出消费 `McuAvailable`） |
-| ECX（VMN1）规格（容器/ISA/ABI/门禁） | [VMNext.md](VMNext.md)；CVM 实现 `src/EasyCon.Vm/native/vmn_vm.c` |
+| ECX（VMN1）规格（容器/ISA/ABI/门禁） | [VMNext.md](VMNext.md)；C VM 实现已迁至 `easymcu_v5` |
 | 代码线性扫描 | `Bytecode/InstructionScanner.cs`（回调式，链接器各 pass 共享） |
 | 缓存键选项 | `CompileOptions.ProductFingerprint()`；产物自检 `ModuleArtifact.IntegrityCheck()` |
 | 模块诊断构造 | `DiagnosticBag.FromMessage` |
-| 测试基建 | `test/EasyCon.Tests/Support/`（CvmRunner/EcsTestHost/CorpusAssert） |
+| 测试基建 | `test/EasyCon.Tests/Support/`（EcsTestHost/CorpusAssert） |
 
 ## 5. 后续项
 

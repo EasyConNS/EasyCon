@@ -10,6 +10,7 @@ using EasyCon.Core.Runner;
 using EasyCon.Core.Script;
 using EasyCon.Core.Scripting;
 using EasyCon.Lsp;
+using EasyCon.Native;
 using EasyCon.Script;
 using EasyCon.Script.Ssa;
 using EasyCon.Script.Syntax;
@@ -22,6 +23,9 @@ using Serilog;
 using System.Collections.Immutable;
 using System.CommandLine;
 using System.Text;
+
+// 必须先注册 native/ 原生库解析，再触发任何 P/Invoke 或 Maa 原生库加载
+NativeLibraryBootstrap.EnsureRegistered();
 
 // 设置控制台输出编码为 UTF-8，解决中文乱码问题
 Console.OutputEncoding = Encoding.UTF8;

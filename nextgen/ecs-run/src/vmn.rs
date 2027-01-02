@@ -2067,10 +2067,8 @@ impl Emitter {
                     FixupKind::Frame(callee, _) if simple_leaf[callee as usize] => {
                         strip.insert(fix.at);
                     }
-                    FixupKind::InitSp => {
-                        if li(X_SP, ram_bytes as i32).len() == 1 {
-                            strip.insert(fix.at + 1);
-                        }
+                    FixupKind::InitSp if li(X_SP, ram_bytes as i32).len() == 1 => {
+                        strip.insert(fix.at + 1);
                     }
                     _ => {}
                 }

@@ -198,7 +198,7 @@ pub fn run_project_with_host(main_path: &Path, opts: &OptimizeOptions, host: Hos
   `vision` → `EcsVision`（现 `src/ecs_vision.rs:83`，唯一生产 `VisionPort` impl）。
 - **采集帧桥**：`EcsVision` 需要 `FrameProvider`（现仅 `StaticFrame`/`PngFileFrame`）。
   新增 `CaptureFrameProvider`（工作台 `VideoSession` 最新帧）——这是 §7 缺口之一。
-- **确定性**：mock 路径（effects=None）行为逐字节不变，`corpus`/`fuzz`/`c_vm` 对拍测试继续绿。
+- **确定性**：mock 路径（effects=None）行为逐字节不变，`corpus` 等 PC 对拍测试继续绿（原 `fuzz`/`c_vm` C VM 测试已随 C VM 迁出移除）。
 
 > 此改造是**内部架构**，不改变用户可见行为；它让 ECS run 与 IR flow 共用工作台资源，
 > 正是「基于 IR 原语的工作台架构任务流架构」的落点。是否采用此统一桥（vs 保持 ecs-run 独立
@@ -496,7 +496,7 @@ stdout `已生成 {path}（{n} B，…）` + `执行: ecs-vm run {path}`。
 Rust：`ecs-run::compile_project_mcu_bytes`（现成，ECL2 wire + 门禁 + 预算）包 CLI。
 > ⚠️ .NET 产物 **ECX1**（flat+v3 定长），Rust 产物 **ECL2**（独立 wire，MAGIC `b"ECL2"`，4B/指令）。
 > 二者**不兼容**。若 MCU 固件仍跑 ECX1，Rust 编译产物无法烧录现有硬件。见 §7-B（关键决策）。
-> `--no-strip`/`--diagnostic-format` 需对齐；`ecs-vm run` 提示文案照搬（Rust C VM 在 `native/ecs_lean.c`）。
+> `--no-strip`/`--diagnostic-format` 需对齐；`ecs-vm run` 提示文案为历史设计记录（原 Rust C VM 已迁至 `easymcu_v5`）。
 
 ### 3.7 `lsp`
 
@@ -660,7 +660,7 @@ IL→Maa 资源，stdout JSON 报告。**MAA 专属开发工具**。Rust 去 MAA
 
 ### B. MCU 字节码格式 + ECS run 架构
 - **对照**：.NET compile→**ECX1**（flat+v3 定长，现有 MCU 固件执行）；Rust ecs-run→**ECL2**
-  （独立 wire，`native/ecs_lean.c` C VM 执行）。二者不兼容。
+  （独立 wire，原独立 C VM 执行，该 C VM 已迁至 `easymcu_v5`）。二者不兼容。
 - **选项**：
   - B1：保留 ECL2，MCU 固件同步移植到 ECL2（若固件也在重写）。
   - B2：Rust 增 ECX1 编码器，兼容现有 .NET MCU 固件（烧录交付对齐）。

@@ -32,7 +32,7 @@ EasyCon 将桌面端的游戏画面、游戏音频和脚本决策转换为 Ninte
 | F06 | 模型推理 | 通过 ECS 的 NET 系列函数调用 ONNX/DNN、处理输出 | 已接入能力端口与 OpenCV DNN；需要可用模型、输入与后处理约定 |
 | F07 | ECS 语言 | 变量、类型、条件、循环、函数、数组、结构体、模块、标准库、外部函数，以及按键和识图语句 | 已接入统一编译与执行链；桌面、MCU 的宿主能力不同 |
 | F08 | 模块与缓存 | IMPORT、入口目录的 lib 自动导入、模块独立编译、接口与错误缓存 | 已接入；编译档位只区分缓存策略 |
-| F09 | 字节码执行 | C# 桌面解释器和独立 C VM 执行 ECX 镜像；CLI 导出 `.ecx` | 已接入；GUI 一键编译并烧录仍未接通 |
+| F09 | 字节码执行 | C# 桌面解释器执行 ECS 计划，CLI 导出 `.vmn`/`.ecx` | 已接入；独立 C VM 已迁至 `easymcu_v5`；GUI 一键编译并烧录仍未接通 |
 | F10 | Flow 编排 | 拖拽节点、保存图、整图运行、停止、单节点试跑、查看输出与计时 | 已接入；仅在 PC 运行，不编译为 MCU 图程序 |
 | F11 | AI 助手 | 流式对话、工具调用、脚本缓冲区编辑、工作区文件操作、感知与经确认的设备动作 | GUI 已接入；CLI `agent` 当前注册工作区文件工具，能力集合较小 |
 | F12 | MCP 集成 | GUI 导出 loopback HTTP MCP，CLI 导出 stdio MCP；GUI 可管理外部 MCP 连接 | 已接入；默认不导出要求确认的工具；图像附件不在当前导出适配器中传输 |
@@ -40,7 +40,7 @@ EasyCon 将桌面端的游戏画面、游戏音频和脚本决策转换为 Ninte
 | F14 | 通知与配置 | ALERT、推送列表、QQ 图文通知、配置持久化、错误备份和运行报告 | 已接入；通知失败写日志，外部渠道仍依赖凭据与网络 |
 | F15 | 开发工具 | CLI 编译、格式化、IR 和模块分析；LSP 补全、悬浮、定义和文档符号 | 已接入；LSP 分析复用语法树，未与完整项目编译语义统一 |
 
-主程序以 .NET 10 为目标；GUI 使用 Avalonia；图像与推理使用 OpenCvSharp5，OCR 包括手写 Tesseract/Leptonica 绑定。C VM 使用 C99。语言版本以各项目声明为准，例如 Device 显式使用 C# 13，不能把全仓描述为同一个语言档位。[E01][E02][E03][E08][E10][E11]
+主程序以 .NET 10 为目标；GUI 使用 Avalonia；图像与推理使用 OpenCvSharp5，OCR 包括手写 Tesseract/Leptonica 绑定。语言版本以各项目声明为准，例如 Device 显式使用 C# 13，不能把全仓描述为同一个语言档位。[E01][E02][E03][E08][E10][E11]
 
 ## 3. 模块架构
 
@@ -64,7 +64,6 @@ flowchart TD
     Core --> Capture["EasyCon.Capture"]
     Capture --> Tess["EzTesseract"]
     Core --- Flow["Flow 服务：位于 Core，由 GUI 或 CLI 承载"]
-    Script -. "ECX 镜像" .-> CVM["独立 C VM：不在 .slnx 中"]
 ```
 
 `EasyCon.Core` 是能力端口与组合根所在层，同时包含运行桥、Flow、AI、Maa、配置和通知。底层的 Script、Device、EzTesseract 没有项目引用；Capture 引用 EzTesseract，因此 Capture 并非严格的零引用项目。LSP 直接引用 Script，未引用 Core。[E01]
@@ -85,7 +84,6 @@ flowchart TD
 | AI 与工具 | 模型客户端、上下文组装、技能、工具调度、MCP 导出 | 对话与工具 schema → 文本、工具结果和交互事件 | 工具依赖能力或窄端口；确认、视觉与并发资格属于工具元数据 |
 | LSP | 文档同步、语法分析与编辑辅助 | 文档快照 → 诊断、补全、符号与跳转 | 编辑反馈与执行编译分开维护；不能假定两者完全等价 |
 | 配置与通知 | 用户配置、迁移、持久化、推送与发送结果 | 设置/ALERT → 配置文件、通知队列与日志 | 保存失败可报告；通知队列不阻塞主脚本决策 |
-| C VM | 镜像加载、值与对象池、指令执行、宿主回调 | ECX 与宿主 ABI → 执行结果和错误现场 | 保持 C# 与 C 的可观察语义，不要求共享内部内存布局 |
 
 架构采用显式构造和依赖传递，没有 DI 容器。GUI 在 `App.axaml.cs` 创建应用级对象；CLI 在命令入口装配。核心运行链通过端口隔离宿主，但 Core 本身仍是依赖 Maa/OpenCV 等运行库的综合库，并不是可脱离这些依赖部署的轻量抽象包。[E01][E02][E04][E07]
 
@@ -165,7 +163,7 @@ flowchart LR
     D --> E["链接：入口合成与裁剪"]
     E --> F["ECX 镜像"]
     F --> G["桌面执行桥与 C# 解释器"]
-    F --> H["序列化 .ecx 与 C VM"]
+    F --> H["序列化 .vmn / .ecx"]
 ```
 
 语言是行式、带类型的自动化语言，变量以 `$` 开头，支持 Unicode 名称，名称大小写有意义。关键字支持规定的大写或小写形式。按键与等待有专门语句，图像标签可作为表达式中的外部名称查询。PRINT 采用历史文本片段语义，不能假定它接受任意普通表达式。完整语法应另从语言规格与 parser 用例提取。[E05]
@@ -192,10 +190,10 @@ Interactive 使用进程缓存且不落磁盘；Distributable 使用内容寻址
 | 浮点到 INT | 饱和转换，NaN 转为 0 |
 | 字符串 | UTF-16 code unit 语义，字符串不可变；常量串可驻留并共享 |
 | 容器赋值 | 数组、结构体的变量写入、传参和返回遵守一层深拷贝的可观察语义；内部可用 COW 优化 |
-| 内部表示 | C# 值槽和 C 值槽布局不同；双端共享格式与行为，不共享原生结构体布局 |
+| 内部表示 | 内部值槽布局不是字节码 ABI；跨实现共享格式与可观察行为，不共享内存布局 |
 | 宿主调用 | VM 通过宿主回调取得设备、文件、OCR 等能力；部分调用有规定的能力缺省行为 |
 
-ECX（VMN1）CVM 从 8B 头 + `.text`/`.data` 字节流加载，仅用于执行测试（准备移植给 MCU），不被 .NET 或 Rust 桌面路径调用；.NET 侧仍用 SSA 解释器、Rust 侧仍用 TreeWalk 解释器。当前加载器主要校验容器格式与解析边界，不能据此宣称它对任意不可信字节码执行了完整验证。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
+独立 C99 CVM 执行器（含 ECX（VMN1）镜像加载）已迁至 `easymcu_v5` 项目；本仓库桌面侧使用 SSA 解释器与 Rust TreeWalk 解释器。独立重建应明确选择“可信产物”还是“不可信输入”作为威胁模型；后者需要另定验证规则。[E05][E13]
 
 编译可得到 `.ecx` 与“能在特定设备执行”是不同验收项。仍需确认固件格式、能力、镜像容量和运行内存；Flow 图、依赖 PC 图像标签或游戏音频的程序不能据统一镜像格式推导为可脱机执行。[E13]
 
@@ -360,9 +358,9 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 
 设备层有后台队列和约 30ms 最小发送间隔，因此脚本中的毫秒时长不构成端到端硬实时保证。重建时应分别测量脚本调度、写队列、串口写出与游戏反应，不使用 README 中的精度形容词作为验收标准。
 
-已有 Flash、RemoteStart、RemoteStop 等底层命令和 C VM，CLI 也可编译 ECX；但 GUI `BuildAsync` 当前直接抛未实现异常。自动容量预检、固件能力查询和一键下发仍属于方案，不能把底层有 Flash 方法描述为产品烧录链已经完成。[E04][E13]
+已有 Flash、RemoteStart、RemoteStop 等底层命令，CLI 也可编译 ECX；但 GUI `BuildAsync` 当前直接抛未实现异常。自动容量预检、固件能力查询和一键下发仍属于方案，不能把底层有 Flash 方法描述为产品烧录链已经完成。[E04][E13]
 
-当前 CI 以格式检查为前置，再执行构建、测试、C VM 普通/预算档和发行打包。Windows x64 与 macOS arm64 有发布脚本；Linux 有代码和部分原生运行库，不应据此宣称与已有发行包完全同等验收。跨平台 WASAPI、蜂鸣和 OCR 模型路径也需要分别验证。[E01][E08][E14]
+当前 CI 以格式检查为前置，再执行构建、测试和发行打包。Windows x64 与 macOS arm64 有发布脚本；Linux 有代码和部分原生运行库，不应据此宣称与已有发行包完全同等验收。跨平台 WASAPI、蜂鸣和 OCR 模型路径也需要分别验证。[E01][E08][E14]
 
 ## 13. 重建顺序与交付物
 
@@ -372,7 +370,7 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 |---|---|---|
 | R1 无硬件内核 | 类型值、诊断、脚本执行接口、日志、mock 输入、取消 | 纯计算与等待脚本能完成、报错和停止，运行间状态隔离 |
 | R2 输入与帧 | 可替换通信、报告编码、设备租约、采集和帧身份 | 假连接能观测最终写出；重连后旧任务失效；多个消费者借同一帧源 |
-| R3 语言与产物 | 模块编译、缓存、链接、镜像格式、解释器与 C VM | 同一语料在双端结果相同，缓存命中与未命中语义一致 |
+| R3 语言与产物 | 模块编译、缓存、链接、镜像格式与解释器 | 同一语料在双端门禁下结果一致，缓存命中与未命中语义一致 |
 | R4 感知资源 | 图像标签、OCR、DNN、资源版本和兼容档 | 固定图像得到稳定结果；缺资源、坏模型和 unsupported 参数可定位 |
 | R5 最小工作台 | 编辑器、监看、连接、运行停止、标签预览与配置 | 完成“编辑 → 编译 → 运行 → 停止 → 查看结果”的用户操作 |
 | R6 图与服务 | 后端节点目录、图执行器、HTTP、动态画布 | 图往返不丢边和参数；整图与试跑共用语义；动作试跑拒绝 |
@@ -388,7 +386,7 @@ GUI 的 MCP 使用 loopback `/mcp` 无状态 HTTP，POST 处理 JSON-RPC，当�
 | 验收 ID | 场景与预期 | 对应功能 | 参考测试 |
 |---|---|---|---|
 | A01 | 无设备执行纯计算，得到预期 PRINT；编译错误不进入设备操作 | F07 | ParserTests、Bytecode 测试 |
-| A02 | 同一语料在 C# 与 C VM 上输出、错误码及容器值语义一致 | F09 | AbiContractTests、FullChainVerificationTests、Cvm 测试 |
+| A02 | 同一语料在桌面解释器与双端编译器上输出、错误码及容器值语义一致 | F09 | AbiContractTests、FullChainVerificationTests |
 | A03 | 模块只改函数体，消费者缓存可复用，但执行使用新实现；接口改动使消费者失效 | F08 | ModuleCacheOptimizationTests |
 | A04 | 默认参数、结构体和外部函数信息经过接口往返后调用结果保持 | F08 | ModuleInterfaceTests、ModuleProjectTests |
 | A05 | 假串口连接收到按键报告与回中报告；断言最终写出字节而非内部标志 | F02 | KeyboardMappingHidTests、PokeldnSerialClientTests |
@@ -467,7 +465,7 @@ dotnet test test/EasyCon.Tests/EasyCon.Tests.csproj -c Release --no-restore \
 | E10 | [工具契约](../src/EasyCon.Ai/LLM/Agent/Tools/IAiTool.cs)、[工具组装](../src/EasyCon.Ai/LLM/Agent/Tools/DefaultTools.cs)、[编排器](../src/EasyCon.Ai/LLM/Agent/AgentOrchestrator.cs)、[文件工具](../src/EasyCon.Ai/LLM/Agent/Tools/WorkspaceFileTools.cs)、[片段执行](../src/EasyCon.Ai/LLM/Agent/Tools/EvalEcsTool.cs)、[MCP 导出](../src/EasyCon.Ai/LLM/Agent/Mcp/McpServerHost.cs)、[客户端工厂](../src/EasyCon.Ai/LLM/ChatClientFactory.cs) | AI 工具边界、确认、视觉、并发和接口限制 |
 | E11 | [CLI 入口](../src/EasyCon2.CLI/Program.cs)、[CLI Agent](../src/EasyCon2.CLI/AgentCommand.cs)、[Flow 命令](../src/EasyCon2.CLI/FlowCommand.cs)、[Maa 命令](../src/EasyCon2.CLI/MaaHostCommand.cs)、[LSP 实现](../src/EasyCon.Lsp/EcsLanguageServer.cs) | 命令、入口差异与编辑辅助 |
 | E12 | [配置路径](../src/EasyCon.Configuration/AppPaths.cs)、[配置保存](../src/EasyCon.Configuration/ConfigManager.cs)、[通知入口](../src/EasyCon.Core/Notifications/AlertService.cs)、[渠道调度](../src/EasyCon.Core/Config/AlertDispatcher.cs)、[QQ 队列](../src/EasyCon.Core/Notifications/QQNotificationService.cs) | 数据归属、原子保存、通知生命周期 |
-| E13 | [ECX（VMN1）规格](VMNext.md)、[CVM 实现](../src/EasyCon.Vm/native/vmn_vm.c)、[CVM 构建](../ci/build-vm.sh) | 执行测试用 ECX（VMN1）CVM；设备下发链未接通 |
+| E13 | [ECX（VMN1）规格](VMNext.md) | ECX（VMN1）格式与桌面解释器；独立 C VM 已迁至 `easymcu_v5`；设备下发链未接通 |
 | E14 | [主线 CI](../.github/workflows/ci.yml)、[Release 工作流](../.github/workflows/release.yml)、[Windows 发布](../ci/windows-x64.bat)、[macOS 发布](../ci/macos-app.sh)、[测试目录](../test/) | 发布目标和验证方式 |
 
-继续阅读建议：理解整体运行先读 Pipeline.md；需要模块兼容读 ModuleSystem.md；需要字节码兼容读 VMNext.md 并对照 CVM 实现和测试；需要图接口读 Flow.md 并核对当前节点目录；需要标签兼容读 maa/P2.md。本文对旧文档中的差异已单独列出，后续修改应同时更新相关规格。
+继续阅读建议：理解整体运行先读 Pipeline.md；需要模块兼容读 ModuleSystem.md；需要字节码兼容读 VMNext.md 并对照字节码测试；需要图接口读 Flow.md 并核对当前节点目录；需要标签兼容读 maa/P2.md。本文对旧文档中的差异已单独列出，后续修改应同时更新相关规格。

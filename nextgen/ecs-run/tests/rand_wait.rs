@@ -1,11 +1,7 @@
 //! `WAIT` and `RAND` must always be **generated** (never elided) and execute with
 //! .NET semantics: `WAIT(ms)` emits a wait event (default 50); `RAND(max)` yields
 //! an integer in `[0, max)` (default max 100), `max==0` -> 0, `max<0` errors.
-//! `RAND` is not sequence-aligned across paths (the PC host uses real
-//! randomness, the VMN CVM uses a deterministic LCG); the differential checks
-//! structure and range, not exact draws.
-
-mod common;
+//! `RAND` uses host randomness; tests check structure and range, not exact draws.
 
 use easycon_ecs_run::{Image, Op, compile_mcu, run};
 
@@ -74,33 +70,24 @@ fn wait_emits_event_and_default() {
 }
 
 #[test]
-fn rand_wait_pc_vmn_differential() {
-    let work = std::env::temp_dir().join(format!("vmn-randwait-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
+fn rand_wait_events_check_structure_and_range() {
     // WAIT carries each draw as an event (PRINT is elided from VMN1).
     let src =
         "WAIT 100\nFOR $i = 1 TO 8\n$r = RAND(100)\nWAIT $r\nNEXT\nWAIT(25)\n$s = RAND(7)\nWAIT $s";
     let pc = run(src);
-    let vmn = common::run_vmn(src, &work, "randwait");
     assert_eq!(pc.error, None);
-    // RAND is no longer sequence-aligned: compare structure (event count, the
-    // fixed WAIT events, each draw's range) rather than exact draw values.
-    // 1 (WAIT 100) + 8 draws + 1 (WAIT 25) + 1 (RAND 7 draw) = 11 events.
-    for ev in [&pc.events, &vmn.events] {
-        assert_eq!(ev.len(), 11);
-        assert_eq!(ev[0], "WAIT 100");
-        assert_eq!(ev[9], "WAIT 25");
-        for e in &ev[1..9] {
-            let n = wait_ms(e);
-            assert!((0..100).contains(&n), "RAND(100) draw out of range: {n}");
-        }
-        let n = wait_ms(&ev[10]);
-        assert!((0..7).contains(&n), "RAND(7) draw out of range: {n}");
+    assert_eq!(pc.events.len(), 11);
+    assert_eq!(pc.events[0], "WAIT 100");
+    assert_eq!(pc.events[9], "WAIT 25");
+    for e in &pc.events[1..9] {
+        let n = wait_ms(e);
+        assert!((0..100).contains(&n), "RAND(100) draw out of range: {n}");
     }
+    let n = wait_ms(&pc.events[10]);
+    assert!((0..7).contains(&n), "RAND(7) draw out of range: {n}");
     // The VMN1 gate rejects a negative upper bound at compile time.
     assert!(easycon_ecs_run::compile_vmn("$r = RAND(-1)").is_err());
     assert!(run("$r = RAND(-1)").error.is_some());
-    let _ = std::fs::remove_dir_all(&work);
 }
 
 fn wait_ms(ev: &str) -> i32 {

@@ -1,6 +1,6 @@
 # NextGen ECS 执行架构设计：PC TreeWalk + MCU 精简字节码
 
-状态：**🗄️ 历史设计存档（ECL2）**。ECL2 已不再作为 MCU 目标格式：.NET 与 Rust 两侧编译器库现均输出 ECX（VMN1）（见 [VMNext.md](VMNext.md)），ECL2 仅保留在 `nextgen/ecs-run/tests/` 中作为对比测试；原 C99 lean VM 与 CLI compile/lsp/flow 子命令已删除。PC 侧 Rust TreeWalk 与 .NET SSA 解释器不变。下文保留 2026-12-17 时的 ECL2 设计记录。
+状态：**🗄️ 历史设计存档（ECL2）**。ECL2 已不再作为 MCU 目标格式：.NET 与 Rust 两侧编译器库现均输出 ECX（VMN1）（见 [VMNext.md](VMNext.md)），ECL2 仅保留在 `nextgen/ecs-run/tests/` 中作为 wire 对比测试；原 C99 lean VM、C VM 测试/辅助与 CLI compile/lsp/flow 子命令已删除，独立 C99 CVM 实现已迁至 `easymcu_v5` 项目。PC 侧 Rust TreeWalk 与 .NET SSA 解释器不变。下文保留 2026-12-17 时的 ECL2 设计记录；其中出现的已删除源码、测试与脚本路径均为当时史实，本仓库不再保留。
 
 ## 0. 本轮已定方向（决策记录）
 
@@ -16,7 +16,7 @@
 1. **精简格式裁剪清单（§5.1）：同意**。
 2. **MCU 支持能力集（§4）：暂时按提案**（识图/OCR/ONNX/FFI/AUDIO 不支持；key/stick/wait/beep/amiibo/算术/控制流/数组/结构体/宽值 + stdout/FWRITE 支持）。后续可调整。
 3. **import 必须支持（含 MCU）**：模块图 + import 解析 + 链接器是**必选项**，不是"若需要"。见 §5.6。
-4. **现 ECX1 / C ecs-vm：直接弃用**，不留兼容期。开发期仍可用 .NET EcxInterpreter/现 C VM 作差分 oracle（那是测试参照，不是运行兼容路径）。
+4. **历史 ECX1 / C ecs-vm：直接弃用**，不留兼容期。开发期原可用 .NET EcxInterpreter / 原 C VM 作差分 oracle（那是测试参照，不是运行兼容路径；C VM 实现现已迁至 `easymcu_v5`）。
 
 **被取代的上一版**：方案 A（全移植 .NET 管线）/B（直编）/C（直编+按需优化）都以"PC 与 MCU 共用 ECX1 字节码"为前提，现已不成立。PC 走 TreeWalk 后，Rust 侧**无需为 PC 移植 SSA/编码器/链接器**，工作量相比上一版大幅下降；只有 MCU 路径需要 codegen，且目标是精简格式。
 
@@ -34,7 +34,7 @@ easycon-ecs 前端（AST + Token[] + 诊断，已有）
         ▼
    能力门禁（调用图可达性 → 特征位/内建路由判定）
         ├─ 含 MCU 不支持能力 ──► 仅 PC 可执行；编译期拒绝生成字节码（响亮诊断）
-        └─ 纯净 ──► MCU 降级编码器 ──► 精简字节码 ──► 新 lean C VM（数值 Call/Ret，无按名分发）
+        └─ 纯净 ──► MCU 降级编码器 ──► 精简字节码 ──►（历史）新 lean C VM（数值 Call/Ret，无按名分发）
 ```
 
 - **共享 Binder 是两条路径的唯一公共底座**；分歧点在绑定 AST 之后。Binder 是本轮最大的新增语义工作量（前端 AST 无类型）。有 import 时 Binder 消费的是**解析后的模块图**（多模块 + 接口作用域），不是单个 `ParseResult`（§5.6）。
@@ -89,10 +89,10 @@ easycon-ecs 前端（AST + Token[] + 诊断，已有）
 - 沿用：位宽硬上限编译期失败、fail-closed 边界校验。来源抽象 `ecs_io`/XIP 零拷贝可沿用（定长指令利于 XIP 随机访问）。
 - 取舍：定长 4B 比变长略大（nested_for 958B / nqueens 核心 748B，仍 ≤1024B），换取解码/扫描简单与寄存器式更少指令数。
 
-### 5.3 新 lean C VM
+### 5.3 新 lean C VM（已迁出）
 
-- 参照现 `ecs_vm.c` 裁剪：**无 native/L3 回调、无 feats 降级、更小 arena**；**寄存器帧模型**（每帧 `regs[num_regs]` + ret_dst，全局共享）+ 数值 Call/Ret（参数拷入 callee 低位寄存器、返回值写回 caller 目标寄存器）+ 深度守卫；wait-yield tick 模型沿用。已落地 `native/ecs_lean.c`（C99，读 ECL2）。syscall 分发 `TIME`（1，`CLOCK_MONOTONIC`）/`AMIIBO`（2）；`RAND` 用 libc `rand()`，不在序列上与 PC 对齐。
-- budget 门禁（RAM/ROM）沿用 `ci/build-vm.sh` 模式（x86-64 PC 代理口径）。
+- 原设计参照 `ecs_vm.c` 裁剪：**无 native/L3 回调、无 feats 降级、更小 arena**；**寄存器帧模型**（每帧 `regs[num_regs]` + ret_dst，全局共享）+ 数值 Call/Ret（参数拷入 callee 低位寄存器、返回值写回 caller 目标寄存器）+ 深度守卫；wait-yield tick 模型沿用。历史实现 `native/ecs_lean.c`（C99，读 ECL2）已随 C VM 迁移移除；syscall 设计为 `TIME`（1，`CLOCK_MONOTONIC`）/`AMIIBO`（2），`RAND` 用 libc `rand()`。
+- budget 门禁（RAM/ROM）沿用传统 VM 构建脚本的预算校验模式（x86-64 PC 代理口径，该脚本已移除）。
 - 结果码/错误语义保留 MCU 相关子集（ERR_INDEX/ERR_TYPE/ERR_POOL/ERR_STACK 等）。
 
 ### 5.4 语义契约
@@ -101,12 +101,12 @@ easycon-ecs 前端（AST + Token[] + 诊断，已有）
 - 去掉 L3/FFI/能力降级相关（S-21 的 L3 部分）——MCU 能力固定，无降级。
 - S-18 是编号空洞，不臆造语义。
 - **FOR 循环变量语义（隐藏计数器）**：范围 `FOR $i = lo TO hi` 用**独立隐藏计数器**驱动迭代，循环变量每轮取计数器快照（`$i = counter`），body 改写 `$i` **不影响迭代序列**；上界入口固定，零迭代留 `$i = lo`，正常结束 `$i = hi`。依据：.NET 把 FOR 变量绑定为**只读**新局部（`Binder.Statements.cs:152` `isReadOnly:true, allowGlobal:false`），body 赋值它在 .NET 是只读编译错误（`Binder.Declarations.cs:188` `ReportReadOnlyVariable`），故合法程序迭代与变量 body 值无关。本实现**有意放宽**为允许 body 写但迭代不受影响（隐藏计数器），对合法程序与 .NET 观察等价；PC TreeWalk 与 MCU codegen 同此语义（`interp.rs` exec_for / `codegen.rs` for_loop）。回归 `tests/mcu.rs::for_loop_variable_writes_do_not_affect_iteration`。
-- **AST 优化管线与尾递归消除（TRE）**（PC/MCU 共享，`opt.rs`/`tailcall.rs`）：优化顺序为 常量折叠 → 结构化死代码消除 → 不可达函数剔除；`OptimizeOptions` 各 flag 默认全开，`ECS_OPT_DISABLE=1` 总开关。折叠仅用 `Interp::eval_binary/eval_unary` 折叠字面量标量，除零/类型错误不折叠以保留错误位置；顶层 `_NAME` 常量按执行序内联进后续顶层语句，函数体只做字面量折叠。TRE 仅消除**直接自尾调用** `RETURN f(args)`（共享谓词 `tailcall::self_call_args`；互递归与非尾位不消除）：PC 在 `call_user` 内 trampoline（`Flow::TailCall` 在当前帧求值实参、重绑参数并复用帧，locals 不重置）；MCU 编译为「实参入连续 temps → `Move` 入参数寄存器 `0..arity` → `Jump 0`」（C VM 零改动）。**语义变化**：被消除的尾调用不再受 PC `MAX_CALL_DEPTH`(1024) 限制，失控尾递归变为持续循环（与 .NET TRE 及不设深度上限的 C VM 一致）；深度 <1024 的良构脚本开/关逐位等价。历史进度条目中"FOR 改用循环变量本身作计数器"的描述已被隐藏计数器实现取代，以本节与代码为准。
+- **AST 优化管线与尾递归消除（TRE）**（PC/MCU 共享，`opt.rs`/`tailcall.rs`）：优化顺序为 常量折叠 → 结构化死代码消除 → 不可达函数剔除；`OptimizeOptions` 各 flag 默认全开，`ECS_OPT_DISABLE=1` 总开关。折叠仅用 `Interp::eval_binary/eval_unary` 折叠字面量标量，除零/类型错误不折叠以保留错误位置；顶层 `_NAME` 常量按执行序内联进后续顶层语句，函数体只做字面量折叠。TRE 仅消除**直接自尾调用** `RETURN f(args)`（共享谓词 `tailcall::self_call_args`；互递归与非尾位不消除）：PC 在 `call_user` 内 trampoline（`Flow::TailCall` 在当前帧求值实参、重绑参数并复用帧，locals 不重置）；MCU 编译为「实参入连续 temps → `Move` 入参数寄存器 `0..arity` → `Jump 0`」（原 C VM 无需改动）。**语义变化**：被消除的尾调用不再受 PC `MAX_CALL_DEPTH`(1024) 限制，失控尾递归变为持续循环（与 .NET TRE 一致）；深度 <1024 的良构脚本开/关逐位等价。历史进度条目中"FOR 改用循环变量本身作计数器"的描述已被隐藏计数器实现取代，以本节与代码为准。
 
-### 5.5 与现 ECX1 / C VM 的关系
+### 5.5 与历史 ECX1 / C VM 的关系
 
-- 现 ECX1 / C ecs-vm **直接弃用，不留兼容期**（本轮拍板）。生产 MCU 路径只认新精简格式 + 新 lean VM。
-- **语义 oracle 仍可用**现 .NET `EcxInterpreter` / 现 C VM（跑 ECX）做差分参照——那是开发期测试参照，不是运行兼容路径。新精简格式的语义必须与 ECS 语言语义一致，期望即规格。
+- 历史 ECX1 / C ecs-vm **直接弃用，不留兼容期**（本轮拍板）。当时生产 MCU 路径只认新精简格式 + 新 lean VM（二者现均已不在本仓库）。
+- **语义 oracle** 原可用 .NET `EcxInterpreter` / 原 C VM（跑 ECX）做差分参照——那是开发期测试参照，不是运行兼容路径；C VM 实现现已迁至 `easymcu_v5`。新精简格式的语义必须与 ECS 语言语义一致，期望即规格。
 
 ### 5.6 模块与 import（PC + MCU 必须支持）
 
@@ -128,10 +128,10 @@ easycon-ecs 前端（AST + Token[] + 诊断，已有）
 
 1. **corpus 复用**：`.expected`/`.events` 语言无关，直接复用；事件 TSV 协议（KEY/KEYST/STICK/STICKC/WAIT/AMIIBO/BEEP 按标签分组）照搬。
 2. **PC TreeWalk** 对 corpus 期望 / .NET TreeWalk。
-3. **MCU**：AST → ECL2 精简镜像 → C99 lean VM 实跑（测试内现场 cc 编译）；**差分 oracle** = PC TreeWalk 或 .NET EcxInterpreter（同脚本 .NET 编译→ECX→解释）。
+3. **MCU**：AST → ECL2 精简镜像 → 原 C99 lean VM 实跑（测试内现场 cc 编译；C VM 已迁出，现仅保留编码/wire 测试）；**差分 oracle** = PC TreeWalk 或 .NET EcxInterpreter（同脚本 .NET 编译→ECX→解释）。
 4. **能力门禁负例**：含识图/OCR/ONNX 的脚本必须拒绝字节码生成（guangshu/bdsp 是现成负例）。
 5. **体积门禁**：每期记录纯净子集镜像尺寸，对照 §7 基线与 512–1024B 现实。
-6. **差分模糊**：种子化随机纯净程序，C VM 镜像 vs PC TreeWalk 双跑差分；发现分歧先写回归再修。
+6. **差分模糊（历史）**：种子化随机纯净程序，原 C VM 镜像 vs PC TreeWalk 双跑差分；发现分歧先写回归再修。C VM 迁移后对应测试已移除。
 7. **parity 纪律**：新怪癖先写进回归测试再改实现（沿用 ecs 前端 dotnet_parity 纪律）。
 8. **stdlib 同步**：stdlib 是内嵌 ECS 源码（.NET `StdLib.cs` StdSource@:7/VisionSource@:66）；PC 全量需要，MCU 纯净脚本用 PRINT 时需 std 的 FWRITE 部分。Rust 侧 include_str! 等价物 + "与 .NET 同源"同步机制，避免漂移。
 
@@ -200,7 +200,7 @@ easycon-ecs 前端（AST + Token[] + 诊断，已有）
 
 1. **Binder 类型推断工作量**：共享底座，两条路径都依赖；前端 AST 无类型，是 M0–M2 主要语义工作量。
 2. **模块系统工作量（import 必选）**：模块图/接口合成/链接器是新增量（§5.6，参照 .NET ~2.9K 行），M3/M4 落地；导入规则 R1–R7 与编译序是格式外契约，必须对齐。
-3. **新 lean VM 语义锁步**：必须与 .NET oracle 差分一致；S-契约 MCU 子集逐条对齐。
+3. **新 lean VM 语义锁步（历史）**：必须与 .NET oracle 差分一致；S-契约 MCU 子集逐条对齐。C VM 已迁出本仓库。
 4. **体积**：纯净子集无优化仍超 flash（§7），优化（SCCP/内联/DCE/数组模板）需在 M4–M5 落地；真直编比 off 档更大，M4 落地后立即复测。
 5. **stdlib 源码同步**：避免两份 stdlib 漂移（§6.8）。
 6. **烧录通道未实施**：MCU 产物在 McuBytecodeDelivery 落地前只能对拍验证，无法真机验收。

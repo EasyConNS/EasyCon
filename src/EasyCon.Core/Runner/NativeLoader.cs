@@ -1,3 +1,4 @@
+using EasyCon.Native;
 using EasyCon.Script;
 using EasyCon.Script.Binding;
 using EasyCon.Script.Runtime;
@@ -44,10 +45,11 @@ internal sealed class NativeLoader
         var libName = symbol.LibraryName;
         var handle = s_loadedLibs.GetOrAdd(libName, name =>
         {
-            try { return NativeLibrary.Load(name); }
+            string loadTarget = NativeLibraryBootstrap.FindNativeLibrary(name) ?? name;
+            try { return NativeLibrary.Load(loadTarget); }
             catch (Exception ex)
             {
-                string detail = NativeLibraryLoadDetail(name, ex);
+                string detail = NativeLibraryLoadDetail(loadTarget, ex);
                 throw new ScriptException($"无法加载原生库 \"{name}\"。{detail} {ex.Message}", ex);
             }
         });

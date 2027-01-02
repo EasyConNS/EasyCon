@@ -1,11 +1,7 @@
-//! VMN1 execution regressions + ECL2 comparison tests.
+//! VMN1/ECL2 compilation regression + wire comparison tests.
 //!
-//! The compiler library emits VMN1 bytes; execution tests invoke the standalone
-//! VMN CVM (`src/EasyCon.Vm/native/vmn-vm`) as an external process. ECL2
-//! `compile_mcu` / `encode` / `decode` are retained solely for comparison tests.
-//! Full-corpus and multi-module VMN differentials live in `tests/c_vm.rs`.
-
-mod common;
+//! The compiler library emits VMN1 bytes and ECL2 images; `compile_mcu` /
+//! `encode` / `decode` cover the MCU bytecode format and gates.
 
 use std::path::PathBuf;
 
@@ -36,64 +32,49 @@ fn corpus_dir() -> PathBuf {
     }
 }
 
-fn work_dir(tag: &str) -> PathBuf {
-    let work = std::env::temp_dir().join(format!("vmn-mcu-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
-    work
-}
-
 #[test]
 fn while_loop_back_jump_regression() {
     // Regression: the WHILE codegen once omitted the back-jump, running the body
-    // only once. Sum 1..5 must be 15 on both paths.
-    let work = work_dir("while");
-    // WAIT carries the sum as an event (PRINT is elided from VMN1).
+    // only once. Sum 1..5 must be 15.
     let src = "$s = 0\n$i = 1\nWHILE $i <= 5\n$s += $i\n$i += 1\nEND\nWAIT $s";
     let pc = easycon_ecs_run::run(src);
-    let vmn = common::run_vmn(src, &work, "while");
-    let _ = std::fs::remove_dir_all(&work);
     assert_eq!(pc.error, None);
     assert_eq!(pc.events, vec!["WAIT 15"]);
-    assert_eq!(pc.events, vmn.events);
+    easycon_ecs_run::compile_vmn(src).expect("VMN1 compile");
+    easycon_ecs_run::compile_mcu(src).expect("ECL2 compile");
 }
 
 #[test]
 fn short_circuit_skips_side_effects() {
-    // `false and side()` must not call side() on either path (no $x write).
-    let work = work_dir("short");
+    // `false and side()` must not call side() (no $x write).
     let src = "$x = 0\nFUNC side():BOOL\n$x = 99\nRETURN true\nENDFUNC\nIF false and side()\nPRINT \"y\"\nENDIF\nWAIT $x";
     let pc = easycon_ecs_run::run(src);
-    let vmn = common::run_vmn(src, &work, "short");
-    let _ = std::fs::remove_dir_all(&work);
     assert_eq!(pc.error, None);
     assert_eq!(pc.events, vec!["WAIT 0"]);
-    assert_eq!(pc.events, vmn.events);
+    easycon_ecs_run::compile_vmn(src).expect("VMN1 compile");
+    easycon_ecs_run::compile_mcu(src).expect("ECL2 compile");
 }
 
 #[test]
 fn for_loop_variable_writes_do_not_affect_iteration() {
     // A hidden counter drives iteration; the loop variable is a per-iteration
     // snapshot. Writing it in the body must NOT change the iteration sequence.
-    let work = work_dir("for");
     let src = "FOR $i = 1 TO 5\nWAIT $i\n$i = 100\nNEXT";
     let pc = easycon_ecs_run::run(src);
-    let vmn = common::run_vmn(src, &work, "for1");
     assert_eq!(pc.error, None);
     assert_eq!(
         pc.events,
         vec!["WAIT 1", "WAIT 2", "WAIT 3", "WAIT 4", "WAIT 5"]
     );
-    assert_eq!(pc.events, vmn.events);
+    easycon_ecs_run::compile_vmn(src).expect("VMN1 compile");
+    easycon_ecs_run::compile_mcu(src).expect("ECL2 compile");
 
     let src2 = "FOR $i = 1 TO 5\nIF $i == 2\n$i = 4\nENDIF\nWAIT $i\nNEXT";
     let pc2 = easycon_ecs_run::run(src2);
-    let vmn2 = common::run_vmn(src2, &work, "for2");
-    let _ = std::fs::remove_dir_all(&work);
     assert_eq!(
         pc2.events,
         vec!["WAIT 1", "WAIT 4", "WAIT 3", "WAIT 4", "WAIT 5"]
     );
-    assert_eq!(pc2.events, vmn2.events);
 }
 
 #[test]
@@ -199,9 +180,8 @@ fn ecl2_budget_gate_and_vmn_nqueens() {
     let tiny = easycon_ecs_run::compile_mcu_bytes_budget("WAIT 1\nWAIT 2\nWAIT 3", 4);
     assert!(tiny.is_err(), "tight budget must be rejected");
 
-    // nqueens algorithm core computed on the VMN CVM (PRINT is erased in VMN1,
-    // so solution counts are verified on the PC path).
-    let repo_root = common::repo_root();
+    // nqueens algorithm core correctness and VMN1/ECL2 compilation.
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let nq = std::fs::read_to_string(repo_root.join("examples/nqueens_bitwise.ecs")).unwrap();
     let core: String = nq
         .lines()
@@ -209,12 +189,10 @@ fn ecl2_budget_gate_and_vmn_nqueens() {
         .collect::<Vec<_>>()
         .join("\n")
         + "\nWAIT $result\n";
-    let work = work_dir("nqueens");
     let pc = easycon_ecs_run::run(&core);
     assert_eq!(pc.error, None);
-    let vmn = common::run_vmn(&core, &work, "nqueens");
-    let _ = std::fs::remove_dir_all(&work);
-    assert_eq!(pc.events, vmn.events);
+    easycon_ecs_run::compile_vmn(&core).expect("VMN1 compile");
+    easycon_ecs_run::compile_mcu(&core).expect("ECL2 compile");
     let counts: Vec<&str> = pc
         .stdout
         .iter()

@@ -8,15 +8,15 @@
 //! ECL2 TRE/wire lowering is retained for comparison tests only; VMN1 strictly
 //! rejects the DOUBLE-valued script.
 
-mod common;
-
 use easycon_ecs_run::{Op, compile_mcu, decode, encode, run};
 
 const FIB: usize = 1; // entry is funcs[0]; fib is the first user function
 
 fn source() -> String {
-    std::fs::read_to_string(common::manifest_dir().join("examples/fib100.ecs"))
-        .expect("read examples/fib100.ecs")
+    std::fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/fib100.ecs"),
+    )
+    .expect("read examples/fib100.ecs")
 }
 
 /// Independent iterative oracle for F(100) in f64 (same addition order as the

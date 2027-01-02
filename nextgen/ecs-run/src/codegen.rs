@@ -547,8 +547,8 @@ impl Codegen {
                 // into temps, move them onto the param registers (0..arity), then
                 // jump back to the function entry instead of Call+Ret. Args are
                 // fully evaluated before any param register is overwritten, so
-                // `f(n-1, acc+n)` reads the old params. The C VM needs no change
-                // (Jump already exists); locals carry over (frame reuse).
+                // `f(n-1, acc+n)` reads the old params; locals carry over
+                // (frame reuse).
                 if self.tre
                     && let Some(args) =
                         crate::tailcall::self_call_args(e, self.current_func.as_deref())

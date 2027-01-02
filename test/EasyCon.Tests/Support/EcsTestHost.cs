@@ -49,7 +49,7 @@ internal sealed class RecordingPad : ICGamePad
 /// <summary>
 /// EcxHost 录制装配 + 事件日志归组（docs/Pipeline.md）。
 /// 事件组序与存储序恒为 KEY → KEYST → STICK → STICKC → WAIT → AMIIBO → BEEP，
-/// 与 .events 语料文件及 <see cref="CvmRunner.ParseEventLogs"/> 的 TSV 分组一致。
+/// 与 .events 语料文件的分组一致。
 /// </summary>
 internal static class EcsTestHost
 {

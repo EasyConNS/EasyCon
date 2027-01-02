@@ -2,7 +2,7 @@
 
 > 状态：✅ 现状规格（.NET 与 Rust 两侧编译器库共同输出的 MCU 字节格式）。
 >
-> ECX（VMN1）原样沿用存档规格的 8B 极简容器、RV32I+M + PAD/SYS 指令域与寄存器/栈 ABI；编译字节时仍对原始脚本有限制，不满足限制的脚本禁止生成。桌面执行继续使用 .NET SSA 解释器与 Rust TreeWalk 解释器，两侧均不调用 CVM；仓库内仅保留一份独立的 ECX（VMN1）CVM 作为准备移植给 MCU 的执行器，用于执行测试。SCS（10B ECX）大端定长原始指令流作为 GUI 离线烧录链路的独立导出保留（见 [EcxBytecodeGenerator.cs](../src/EasyCon.Script/Bytecode/Ecx/EcxBytecodeGenerator.cs)）；两侧 CLI 的 `ezcon compile` 均输出 ECX（VMN1）（默认 `同名.vmn`），由 `Vmn1AstEmitter`（.NET）与 `vmn.rs`（Rust）两套同构栈机编码器保证同一源码逐字节一致。
+> ECX（VMN1）原样沿用存档规格的 8B 极简容器、RV32I+M + PAD/SYS 指令域与寄存器/栈 ABI；编译字节时仍对原始脚本有限制，不满足限制的脚本禁止生成。桌面执行使用 .NET SSA 解释器与 Rust TreeWalk 解释器，两侧均不调用独立 C VM；独立 C99 CVM 实现已迁至 `easymcu_v5` 项目，本仓库不再保留其源码与测试。SCS（10B ECX）大端定长原始指令流作为 GUI 离线烧录链路的独立导出保留（见 [EcxBytecodeGenerator.cs](../src/EasyCon.Script/Bytecode/Ecx/EcxBytecodeGenerator.cs)）；两侧 CLI 的 `ezcon compile` 均输出 ECX（VMN1）（默认 `同名.vmn`），由 `Vmn1AstEmitter`（.NET）与 `vmn.rs`（Rust）两套同构栈机编码器保证同一源码逐字节一致。
 
 ---
 
@@ -80,7 +80,7 @@
 
 - **变量模型**：每个逻辑槽（参数槽、局部槽、全局映射槽）落在当前帧的 `s0 + 4*k` 处；`s0+4*k` 的偏移恒为正且小于 12 位有符号立即数上限（512 槽上限内），单条 `LW`/`SW` 即可寻址，无需 `LUI` 拼接。所有值统一为 32 位标量（无类型标签），复合类型编译期拒绝。
 - **栈帧布局**（帧大小 `frameStep` 按 8 字节对齐）：`0(sp)` 保存调用者 `s0`；`4(sp)` 保存本函数的返回地址 `ra`；`8(sp)` 起是局部槽区。
-- **`stack_bytes` 预算**：容器头 `stack_bytes` 为 `u16`（≤65535）。编译器按最多 1024 层活动帧估算数据栈容量（调用图按深度预算松弛，含递归回边），超界时二分收缩深度预算使 `stack_bytes` 落入 `u16`；ECX（VMN1）无 TCO trampoline，超出分配数据栈的原生递归在 CVM 中表现为内存越界错误。
+- **`stack_bytes` 预算**：容器头 `stack_bytes` 为 `u16`（≤65535）。编译器按最多 1024 层活动帧估算数据栈容量（调用图按深度预算松弛，含递归回边），超界时二分收缩深度预算使 `stack_bytes` 落入 `u16`；ECX（VMN1）无 TCO trampoline，超出分配数据栈的原生递归在 VMN1 执行器中表现为内存越界错误。
 - **传参**：调用方在压入被调方新帧后，把调用方槽 `a+i` 的值拷入新帧的 `8 + (ArgBase+i)*4 (sp)`（与被调方参数槽位置一一对应），随后 `JAL ra, target`。
 - **返回地址保存**：在**被调方函数入口序言**执行 `sw ra, 4(sp)`；不能在 `JAL` 之前用 `sw ra, 4(sp)` 保存“本次返回地址”，那时栈上存的是上一层旧 `ra`。
 - **返回**：恢复 `t0 = s0 - 8`（新帧基址），从 `4(t0)` 读 `ra`、从 `0(t0)` 读回调用者 `s0`、`sp = t0`，`jalr x0, 0(ra)`；返回值放 `a0`，调用方写回目标槽。入口函数无显式返回时落到 `.text` 末尾统一的 `HALT`。
@@ -106,12 +106,11 @@
 
 ---
 
-## 5. 独立 CVM 与两侧职责
+## 5. 两侧职责
 
 | 侧 | 角色 |
 |---|---|
 | .NET（`EasyCon.Script`） | 编译库输出 ECX（VMN1）字节；桌面执行仍为 SSA 解释器 |
-| Rust（`nextgen/ecs-run`） | 编译库输出 ECX（VMN1）字节，ECL2 仅作对比测试；PC 执行仍为 TreeWalk |
-| CVM（`src/EasyCon.Vm/native/`） | 唯一一份 ECX（VMN1）C99 执行器，准备移植给 MCU；仅用于执行测试，不被两侧生产代码调用 |
+| Rust（`nextgen/ecs-run`） | 编译库输出 ECX（VMN1）字节，ECL2 仅作 MCU 字节码测试；PC 执行仍为 TreeWalk |
 
-构建：`sh ci/build-vm.sh` 产出 `src/EasyCon.Vm/native/vmn-vm`，执行测试调用 `vmn-vm run <image.vmn> [--print] [--trace] [--max-steps N]`，`--trace` 在 stderr 输出 `WAIT`/`KEY`/`KEYST`/`STICK`/`STICKC`/`AMIIBO` 事件 TSV。
+独立 C99 CVM 执行器（原 `EasyCon.Vm` 及其构建/测试）已迁至 `easymcu_v5` 项目；本仓库只保留 VMN1 规格、两侧编译器与桌面解释器。

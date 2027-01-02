@@ -4,7 +4,7 @@
 //! interprets the AST directly — no bytecode, no SSA. The compiler-library path
 //! ([`compile_vmn`]) emits VMN1 byte images per `docs/VMNext.md` after a strict
 //! 32-bit integer scalar capability gate. The ECL2 encoder/decoder remains for
-//! comparison tests only; neither desktop path calls a C VM.
+//! MCU bytecode wire tests only.
 //!
 //! Unsupported constructs return a runtime error rather than being silently
 //! mis-executed; the capability gate ([`check_mcu`]) rejects PC-only scripts at
@@ -199,7 +199,7 @@ pub fn compile_mcu_with_options(
 }
 
 /// Compiles a script to the MCU lean **wire bytes** (M4 native stage). This is
-/// the image the C99 lean VM loads; its length is the MCU ROM footprint.
+/// the wire image an MCU executor loads; its length is the MCU ROM footprint.
 pub fn compile_mcu_bytes(source: &str) -> Result<Vec<u8>, CompileError> {
     Ok(encode::encode(&compile_mcu(source)?))
 }

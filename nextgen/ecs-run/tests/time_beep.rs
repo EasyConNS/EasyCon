@@ -6,8 +6,6 @@
 //! `BEEP` event; Windows Win32 `Beep`, silent elsewhere) and is **elided** from MCU
 //! bytecode like PRINT (silent, no buzzer).
 
-mod common;
-
 use easycon_ecs_run::{Host, Op, compile_mcu, run, syscall};
 
 #[test]
@@ -104,36 +102,4 @@ fn time_and_beep_compile_to_mcu() {
     }
     // TIME still takes no arguments.
     assert!(compile_mcu("$t = TIME(1)").is_err());
-}
-
-#[test]
-fn vmn_cvm_time_syscall_and_beep_elision() {
-    // TIME is not value-aligned (PC wall-clock vs CVM CLOCK_MONOTONIC), so the
-    // differential checks structure: each TIME draw becomes a non-negative WAIT
-    // event. BEEP is elided in VMN1 (no event) but recorded on PC.
-    let work = std::env::temp_dir().join(format!("vmn-cvm-time-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
-
-    // TIME()/__TIME__ -> elapsed ms carried as WAIT events.
-    let src = "$a = TIME()\nWAIT $a\n$b = __TIME__\nWAIT $b";
-    let pc = run(src);
-    assert_eq!(pc.error, None);
-    let vmn = common::run_vmn(src, &work, "time");
-    for ev in [&pc.events, &vmn.events] {
-        assert_eq!(ev.len(), 2, "expected 2 WAIT events: {ev:?}");
-        for e in ev {
-            let n: i32 = e.strip_prefix("WAIT ").unwrap().parse().unwrap();
-            assert!(n >= 0, "elapsed ms must be non-negative: {n}");
-        }
-    }
-
-    // BEEP is erased in VMN1: the CVM emits no BEEP event, PC does.
-    let bsrc = "BEEP(440, 100)\nWAIT 5";
-    let bpc = run(bsrc);
-    assert_eq!(bpc.error, None);
-    assert!(bpc.events.iter().any(|e| e == "BEEP 440 100"));
-    let bvmn = common::run_vmn(bsrc, &work, "beep");
-    assert_eq!(bvmn.events, vec!["WAIT 5"], "VMN1 must elide BEEP");
-
-    let _ = std::fs::remove_dir_all(&work);
 }

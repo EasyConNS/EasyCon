@@ -29,4 +29,27 @@
            Text="$(MSBuildProjectName) 未登记在 src/Directory.Build.targets 的分层矩阵中。新增 src/ 工程时，请在该文件的 _RegisteredLayeredProjects 里加上 '$(MSBuildProjectName)'，并在其下方补一条 _AllowedProjectReference（叶工程显式写空允许集）；同时把它加入 test/EasyCon.Tests/Architecture/RepoContractTests.cs 的 AllowedProjectReferences。" />
     <Error Condition="'@(_ForbiddenProjectReference)' != ''" Text="$(MSBuildProjectName) has forbidden project references: @(_ForbiddenProjectReference)" />
   </Target>
+
+  <!-- 发布布局：非托管共享库统一收拢到 native/；托管程序集、资源和 pdb 保持原位置。 -->
+  <Target Name="RelocateNativeSharedLibrariesToNativeDirectory" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <!-- AssetType=native 覆盖包内原生资产；ExcludeFromSingleFile 覆盖 Tesseract/Maa 这类
+           buildTransitive 以 Content 注入、AssetType 为空的项。 -->
+      <_NativeSharedLibraryToRelocate Include="@(ResolvedFileToPublish)"
+          Condition="('%(ResolvedFileToPublish.AssetType)' == 'native'
+              or ('%(ResolvedFileToPublish.ExcludeFromSingleFile)' == 'true'
+                and '%(ResolvedFileToPublish.AssetType)' != 'runtime'))
+            and ('%(ResolvedFileToPublish.Extension)' == '.dll'
+              or '%(ResolvedFileToPublish.Extension)' == '.so'
+              or '%(ResolvedFileToPublish.Extension)' == '.dylib'
+              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').Contains('.so.'))
+              or $([System.String]::Copy('%(ResolvedFileToPublish.Filename)').EndsWith('.so')))" />
+      <ResolvedFileToPublish Remove="@(_NativeSharedLibraryToRelocate)"
+                             MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <ResolvedFileToPublish Include="@(_NativeSharedLibraryToRelocate)"
+                             RelativePath="native/%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest"
+                             ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 </Project>

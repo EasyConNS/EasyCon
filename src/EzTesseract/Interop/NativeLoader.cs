@@ -12,7 +12,7 @@ namespace EzTesseract.Interop;
 /// （如 libtesseract.so.5 / libtesseract.dylib / tesseract55.dll）。
 /// </para>
 /// <para>
-/// 解析顺序：① 输出目录内 ② runtimes/&lt;rid&gt;/native/ ③ tools 内置库 ④ 系统兜底（NativeLibrary.Load 走 ldconfig/dyld）。
+/// 解析顺序：① 输出目录内 ② native/ ③ runtimes/&lt;rid&gt;/native/ ④ tools 内置库 ⑤ 系统兜底（NativeLibrary.Load 走 ldconfig/dyld）。
 /// </para>
 /// </summary>
 internal static class NativeLoader
@@ -62,11 +62,12 @@ internal static class NativeLoader
     private static IntPtr TryLoadFromAppPaths(string fileName, Assembly assembly, DllImportSearchPath? searchPath, List<string> failures)
     {
         var baseDir = AppContext.BaseDirectory;
-        // 候选目录：输出目录、runtimes/<rid>/native、tools 内置库
+        // 候选目录：输出目录、native、runtimes/<rid>/native、tools 内置库
         var rid = RuntimeInformation.RuntimeIdentifier;
         var dirs = new[]
         {
             baseDir,
+            Path.Combine(baseDir, "native"),
             Path.Combine(baseDir, "runtimes", rid, "native"),
             Path.Combine(baseDir, "runtimes", ArchitectureFolder(), "native"),
         };

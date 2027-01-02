@@ -48,11 +48,13 @@ if errorlevel 1 (
 :: ========== 重命名文件 ==========
 echo 正在重命名文件...
 
-:: 获取Git提交ID
-for /f %%i in ('git -C "%ROOT_DIR%" rev-parse --short HEAD') do set "COMMIT_ID=%%i"
-
-if exist "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" ren "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" "EasyCon2.Avalonia.!COMMIT_ID!.exe"
+if exist "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" ren "%PUBLISH_DIR%\EasyCon2.Avalonia.exe" "伊机控.exe"
 if exist "%PUBLISH_DIR%\EasyCon2.CLI.exe" ren "%PUBLISH_DIR%\EasyCon2.CLI.exe" "ezcon.exe"
+
+if not exist "%PUBLISH_DIR%\伊机控.exe" (
+    echo 错误: 未找到重命名后的 伊机控.exe
+    exit /b 1
+)
 
 :: ========== 复制额外资源 ==========
 echo 正在复制额外资源...
@@ -76,7 +78,11 @@ for %%f in ("%ROOT_DIR%\assets\*.zip") do (
 if exist "%PUBLISH_DIR%\*.pdb" del /q "%PUBLISH_DIR%\*.pdb"
 
 :: 在全新的暂存目录验证，避免旧 dist 中的 DLL 掩盖漏包。
-if not exist "%PUBLISH_DIR%\MaaFramework.dll" exit /b 1
+if not exist "%PUBLISH_DIR%\native\MaaFramework.dll" exit /b 1
+if exist "%PUBLISH_DIR%\*.dll" (
+    echo 错误: 发布目录根下仍存在动态库，应统一位于 native\
+    exit /b 1
+)
 "%PUBLISH_DIR%\ezcon.exe" maa doctor
 if errorlevel 1 (
     echo 错误: Maa 运行时自检失败

@@ -4,15 +4,12 @@
 //! structural assertions on the compiled image (self tail Call+Ret → Move+Jump 0).
 //!
 //! Scope mirrors .NET `SsaTailRecursionElimination`: only **direct self** tail
-//! calls are eliminated (no mutual recursion, no non-tail position). The C VM
-//! needs no change — `Jump` already exists.
+//! calls are eliminated (no mutual recursion, no non-tail position).
 //!
 //! Semantic note (documented in docs/Script.md): a tail call no longer counts
 //! against `MAX_CALL_DEPTH` (1024). Well-formed scripts (depth < 1024) are
 //! bit-identical on/off; a runaway tail recursion that *used* to error at the cap
 //! now runs (PC trampoline / MCU single-frame loop) instead of failing.
-
-mod common;
 
 use easycon_ecs_run::{
     Op, OptimizeOptions, RunOutput, compile_mcu_with_options, run_named_with_options,
@@ -212,39 +209,4 @@ RETURN sum($n - 1)\nENDFUNC\n$r = sum(5, 0)\nWAIT $r\n";
         on.error
     );
     assert_equivalent(src);
-}
-
-#[test]
-fn vmn_cvm_matches_pc_on_tail_recursion() {
-    // The VMN1 emitter must produce the same events as the PC trampoline,
-    // including a recursion deeper than the old PC cap.
-    let work = std::env::temp_dir().join(format!("vmn-cvm-tre-{}", std::process::id()));
-    std::fs::create_dir_all(&work).unwrap();
-    let scripts = [
-        (SUM_SRC, "WAIT 15"),
-        (
-            "FUNC sum($n:INT,$acc:INT):INT\nIF $n <= 0\nRETURN $acc\nENDIF\n\
-RETURN sum($n - 1, $acc + $n)\nENDFUNC\n$r = sum(100, 0)\nWAIT $r\n",
-            "WAIT 5050",
-        ),
-        (
-            "FUNC cnt($n:INT):INT\nIF $n <= 0\nRETURN 0\nENDIF\n\
-RETURN cnt($n - 1)\nENDFUNC\n$r = cnt(500)\nWAIT $r\n",
-            "WAIT 0",
-        ),
-    ];
-    for (src, expected) in scripts {
-        let pc = easycon_ecs_run::run(src);
-        assert_eq!(pc.error, None, "PC error: {:?}", pc.error);
-        assert_eq!(pc.events, vec![expected]);
-        let vmn = common::run_vmn(src, &work, "tre");
-        assert!(vmn.stdout.is_empty(), "VMN1 must elide PRINT");
-        assert_eq!(
-            pc.events, vmn.events,
-            "events divergence (VMN vs PC) for:\n{src}"
-        );
-    }
-    // Note: VMN1 has no TCO trampoline; recursion depth is bounded by the
-    // u16 `stack_bytes` budget (unlike PC's constant-stack trampoline).
-    let _ = std::fs::remove_dir_all(&work);
 }

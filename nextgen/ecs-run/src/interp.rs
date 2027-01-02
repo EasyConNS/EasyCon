@@ -562,7 +562,7 @@ impl<'h> Interp<'h> {
         self.depth += 1;
         // Function frames are lexically isolated: the callee sees only its own
         // locals plus the global scope, never the caller's locals (matches .NET
-        // binding and the C VM's per-frame registers). A dynamic chain let a
+        // binding). A dynamic chain let a
         // callee clobber same-named caller locals — e.g. recursive bitwise
         // nqueens, where `$avail` in the callee overwrote the caller's loop state.
         let mut caller = std::mem::take(&mut self.scopes);
