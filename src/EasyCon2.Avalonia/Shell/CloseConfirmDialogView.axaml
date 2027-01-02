@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             x:Class="EasyCon2.Avalonia.Shell.CloseConfirmDialogView"
+             x:DataType="vm:MainWindowViewModel"
+             IsVisible="{Binding IsCloseConfirmOpen}">
+
+    <UserControl.Styles>
+        <Style Selector="Button.confirm-danger">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchOnAccentBrush}" />
+        </Style>
+        <Style Selector="Button.confirm-danger:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchDangerBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchDangerBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <!-- 半透明遮罩：点击空白处取消关闭 -->
+        <Border Background="#66000000"
+                PointerPressed="OnScrimPointerPressed"/>
+
+        <Border Width="460"
+                MaxWidth="460"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Margin="24"
+                Padding="20"
+                Background="{DynamicResource WorkbenchPanelBrush}"
+                BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource WorkbenchControlRadius}"
+                BoxShadow="0 14 40 -10 #66000000">
+            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="12">
+                <TextBlock Classes="card-header-title"
+                           Text="{loc:Translate Text.Dialog.Unsaved.Title}"/>
+
+                <TextBlock Grid.Row="1"
+                           Text="{loc:Translate Text.Dialog.Unsaved.Message}"
+                           Foreground="{DynamicResource WorkbenchTextBrush}"
+                           TextWrapping="Wrap"/>
+
+                <StackPanel Grid.Row="2"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right"
+                            Spacing="8">
+                    <Button x:Name="CancelButton"
+                            Content="{loc:Translate Text.Btn.Cancel}"
+                            Command="{Binding CancelCloseConfirmCommand}"
+                            MinWidth="96"/>
+                    <Button Classes="confirm-danger"
+                            Content="{loc:Translate Text.Dialog.Unsaved.Discard}"
+                            Command="{Binding ConfirmCloseCommand}"
+                            MinWidth="128"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

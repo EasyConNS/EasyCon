@@ -5,9 +5,6 @@ namespace EasyCon.Script.Syntax;
 /// </summary>
 public static class RuntimeValues
 {
-    /// <summary>脚本运行时长（毫秒；syscall TIME）。</summary>
-    public const string Time = "__TIME__";
-
     /// <summary>应用目录（syscall APP）。</summary>
     public const string App = "__APP__";
 }

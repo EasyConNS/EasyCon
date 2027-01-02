@@ -1,0 +1,136 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             xmlns:shell="using:EasyCon2.Avalonia.Shell"
+             x:Class="EasyCon2.Avalonia.Shell.ConfigModalView"
+             x:DataType="vm:MainWindowViewModel"
+             IsVisible="{Binding IsConfigModalOpen}">
+
+    <UserControl.Styles>
+        <Style Selector="Button.config-nav">
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="CornerRadius" Value="{DynamicResource WorkbenchControlRadius}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchTextBrush}" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="Button.config-nav:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchButtonHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+        </Style>
+        <Style Selector="Button.config-nav.selected">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchOutlineAccentBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchAccentBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchAccentBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.config-nav.selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchOutlineAccentBackgroundBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchAccentBrush}" />
+        </Style>
+        <Style Selector="Button.config-close">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.config-close:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchButtonHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchControlBorderBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <!-- 半透明遮罩：点击空白处关闭 -->
+        <Border x:Name="ConfigModalScrim"
+                Background="#66000000"
+                PointerPressed="OnScrimPointerPressed"/>
+
+        <Border x:Name="ConfigModalPanel"
+                MaxWidth="980"
+                MaxHeight="680"
+                MinWidth="640"
+                MinHeight="460"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Stretch"
+                Margin="40,48"
+                Background="{DynamicResource WorkbenchPanelBrush}"
+                BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource WorkbenchControlRadius}"
+                BoxShadow="0 14 40 -10 #66000000">
+            <Grid ColumnDefinitions="190,1,*">
+                <!-- 左侧菜单栏 -->
+                <Border x:Name="ConfigSidebar"
+                        Grid.Column="0"
+                        Background="{DynamicResource WorkbenchLogBrush}">
+                    <Grid RowDefinitions="Auto,*"
+                          Margin="12">
+                        <Grid Grid.Row="0"
+                              ColumnDefinitions="*,Auto"
+                              Margin="4,2,0,12">
+                            <TextBlock Text="{loc:Translate Text.Config.Configuration}"
+                                       FontSize="15"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WorkbenchTextBrush}"
+                                       VerticalAlignment="Center"/>
+                            <Button Grid.Column="1"
+                                    x:Name="CloseConfigButton"
+                                    Classes="config-close"
+                                    Command="{Binding CloseConfigModalCommand}"
+                                    ToolTip.Tip="{loc:Translate Text.Btn.Close}">
+                                <PathIcon Data="M1,0 L8,7 L15,0 L16,1 L9,8 L16,15 L15,16 L8,9 L1,16 L0,15 L7,8 L0,1 Z"
+                                          Width="12"
+                                          Height="12"/>
+                            </Button>
+                        </Grid>
+
+                        <StackPanel Grid.Row="1"
+                                    Spacing="6">
+                            <Button x:Name="UserConfigNavButton"
+                                    Classes="config-nav"
+                                    Classes.selected="{Binding IsUserConfigSectionSelected}"
+                                    Command="{Binding SelectConfigSectionCommand}"
+                                    CommandParameter="user"
+                                    Content="{loc:Translate Text.Tab.UserConfig}"/>
+                            <Button x:Name="FeatureCenterNavButton"
+                                    Classes="config-nav"
+                                    Classes.selected="{Binding IsFeatureCenterSectionSelected}"
+                                    Command="{Binding SelectConfigSectionCommand}"
+                                    CommandParameter="feature"
+                                    Content="{loc:Translate Text.Tab.FeatureCenter}"/>
+                            <Button x:Name="AboutNavButton"
+                                    Classes="config-nav"
+                                    Classes.selected="{Binding IsAboutSectionSelected}"
+                                    Command="{Binding SelectConfigSectionCommand}"
+                                    CommandParameter="about"
+                                    Content="{loc:Translate Text.Config.About}"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border Grid.Column="1"
+                        Background="{DynamicResource WorkbenchBorderBrush}"/>
+
+                <!-- 右侧内容：按左侧菜单切换现有页面 -->
+                <Grid Grid.Column="2"
+                      ClipToBounds="True">
+                    <shell:UserConfigPage IsVisible="{Binding IsUserConfigSectionSelected}"
+                                          IdleLayoutGroupName="CardIdleLayoutOptions"
+                                          RunningLayoutGroupName="CardRunningLayoutOptions"/>
+                    <shell:FeatureCenterPage IsVisible="{Binding IsFeatureCenterSectionSelected}"/>
+                    <shell:AboutPage IsVisible="{Binding IsAboutSectionSelected}"/>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

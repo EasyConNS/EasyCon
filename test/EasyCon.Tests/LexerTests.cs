@@ -278,27 +278,20 @@ public class LexerTests
 
     #endregion
 
-    #region PRINT/ALERT 特殊解析
-
-    [Test]
-    public void Print_SpecialParsing()
+    [TestCase("PRINT")]
+    [TestCase("ALERT")]
+    public void Output_OnlyEvaluatesCompleteReferences(string name)
     {
-        // PRINT 触发 ReadPrintArguments，& 作为分隔符保留为 BitAnd
-        var t = Tokenize("PRINT hello & $count & !");
-        Assert.That(t[0].Type, Is.EqualTo(TokenType.IDENT));
-        Assert.That(t[0].Value, Is.EqualTo("PRINT"));
-        Assert.That(t.Any(tok => tok.Type == TokenType.BitAnd), Is.True);
+        var tokens = Tokenize(name + " RAND() & $count & $a[0] & _TOTAL & 1 + 2");
+        Assert.That(tokens.Take(10).Select(t => t.Type), Is.EqualTo(new[]
+        {
+            TokenType.IDENT, TokenType.STRING, TokenType.BitAnd, TokenType.VAR,
+            TokenType.BitAnd, TokenType.STRING, TokenType.BitAnd, TokenType.CONST,
+            TokenType.BitAnd, TokenType.STRING,
+        }));
+        Assert.That(tokens[1].Value, Is.EqualTo("RAND()"));
+        Assert.That(tokens[5].Value, Is.EqualTo("$a[0]"));
     }
-
-    [Test]
-    public void Alert_SpecialParsing()
-    {
-        var t = Tokenize("ALERT warning");
-        Assert.That(t[0].Type, Is.EqualTo(TokenType.IDENT));
-        Assert.That(t[0].Value, Is.EqualTo("ALERT"));
-    }
-
-    #endregion
 
     #region 边界情况
 

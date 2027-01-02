@@ -8,7 +8,6 @@ static class Formatter
     // 运行时常量：求值阶段通过 getter 获取
     internal static readonly Dictionary<string, ScriptType> SpecialConsts = new()
     {
-        [RuntimeValues.Time] = ScriptType.Int,
         [RuntimeValues.App] = ScriptType.String,
     };
 

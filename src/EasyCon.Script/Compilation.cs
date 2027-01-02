@@ -11,9 +11,20 @@ using System.Collections.Immutable;
 
 namespace EasyCon.Script;
 
-public class ScriptException(string message, int address = 0) : Exception(message)
+public class ScriptException : Exception
 {
-    public int Address { get; private set; } = address;
+    public ScriptException(string message, int address = 0) : base(message)
+    {
+        Address = address;
+    }
+
+    public ScriptException(string message, Exception innerException, int address = 0)
+        : base(message, innerException)
+    {
+        Address = address;
+    }
+
+    public int Address { get; private set; }
 }
 
 /// <summary>
@@ -28,18 +39,20 @@ public sealed class CompileResult
     public bool KeyAction { get; }
     public bool NeedIL { get; }
     public CompilationTiming? Timing { get; }
-    /// <summary>链接后的可执行镜像（统一链路产物：桌面 EcxInterpreter 与 MCU .ecx 共用；失败为 null）。</summary>
+    /// <summary>链接后的内存执行计划。编译失败时为 null。</summary>
     public EcxImage? Image { get; }
     /// <summary>链接序模块产物（std → vision → 依赖拓扑序 → main）。</summary>
     public List<ModuleArtifact> Artifacts { get; }
     /// <summary>主脚本语法树（format/ToCode 用）。</summary>
     public SyntaxTree? MainTree { get; }
+    /// <summary>本次编译读取的各模块源码（含缓存命中的模块），供链接计划诊断定位。</summary>
+    public ImmutableDictionary<string, SourceText> ModuleSources { get; }
     /// <summary>全项目 extern 符号并集（FFI 原生分发的签名来源）。</summary>
     public ImmutableArray<FunctionSymbol> NativeSymbols { get; }
 
     internal CompileResult(ImmutableArray<Diagnostic> diagnostics, SsaProgram? program, bool keyAction, bool needIL, CompilationTiming? timing = null,
         EcxImage? image = null, List<ModuleArtifact>? artifacts = null, SyntaxTree? mainTree = null,
-        ImmutableArray<FunctionSymbol> nativeSymbols = default)
+        ImmutableArray<FunctionSymbol> nativeSymbols = default, ImmutableDictionary<string, SourceText>? moduleSources = null)
     {
         Diagnostics = diagnostics;
         Program = program;
@@ -49,6 +62,7 @@ public sealed class CompileResult
         Image = image;
         Artifacts = artifacts ?? [];
         MainTree = mainTree;
+        ModuleSources = moduleSources ?? ImmutableDictionary<string, SourceText>.Empty;
         NativeSymbols = nativeSymbols.IsDefault ? [] : nativeSymbols;
     }
 
@@ -71,36 +85,16 @@ public sealed class CompileOptions
 {
     /// <summary>外部变量名集合（识图标签等）。</summary>
     public ImmutableHashSet<string>? ExtVars { get; set; }
-    /// <summary>启用 obj/ 磁盘缓存（默认 true：compile/MCU 分发路径收益）。
-    /// 桌面解释器路径应显式置 false 每次现编（与 v1 等价、无回归，ModuleSystem.md §7）。</summary>
-    public bool UseDiskCache { get; set; } = true;
+    /// <summary>编译期标签格式校验（标签名 → 错误消息，null = 合格）；不影响编译产物，仅产生诊断。</summary>
+    public Func<string, string?>? LabelFormatCheck { get; set; }
     /// <summary>false 时跳过 SSA 优化（DumpIr --raw 用）。</summary>
     public bool Optimize { get; set; } = true;
-    /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa（对拍/诊断用；不进 .ecm）。</summary>
-    public bool KeepSsa { get; set; }
-    /// <summary>obj/ 缓存目录覆盖（缺省 = 脚本同目录 obj/）。</summary>
-    public string? ObjDir { get; set; }
-    /// <summary>缓存 GC 文件超龄阈值（缺省 30 天）。</summary>
-    public TimeSpan? GcMaxAge { get; set; }
-    /// <summary>
-    /// 进程级产物缓存（仅 UseDiskCache=false 的现编路径生效）：同源码⊕依赖接口⊕选项的模块
-    /// 免重编，命中反序列化出新实例（无别名共享）。与磁盘缓存正交；统计见
-    /// ModuleProjectResult.ProcessCacheHits/Misses。
-    /// </summary>
-    public bool UseProcessCache { get; set; } = true;
-    /// <summary>旧版语法兼容（v1 PRINT/IF= 语义）。默认 true 保持行为；影响产物 → 进缓存键
-    /// （见 <see cref="ProductFingerprint"/>）。</summary>
-    public bool LegacySyntax { get; set; } = true;
+    /// <summary>保留各模块 SSA 于 Artifacts[i].Ssa。PC 抽象执行器（SsaVm）直接消费 SSA，默认开启。</summary>
+    public bool KeepSsa { get; set; } = true;
 
-    /// <summary>
-    /// 影响编译产物的选项指纹（缓存键成分，docs/ModuleSystem.md §7.2）。
-    /// 新增产物影响型选项时只需在此列出；KeepSsa（不写入序列化产物）与
-    /// UseDiskCache/UseProcessCache/ObjDir/GcMaxAge（与产物内容无关）恒不进键。
-    /// </summary>
+    /// <summary>影响编译产物的选项指纹（编译恒现编，无缓存；指纹供产物代数标记）。</summary>
     public string ProductFingerprint()
-    {
-        return $"O={(Optimize ? '1' : '0')}|L={(LegacySyntax ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}";
-    }
+        => $"O={(Optimize ? '1' : '0')}|E={Modules.ModuleCacheKeys.ExtVarsKey(ExtVars)}|B={Bytecode.EcsSyscall.AbiRevision}|M=11";
 }
 
 public sealed class Compilation
@@ -119,9 +113,21 @@ public sealed class Compilation
         return FromProject(project);
     }
 
+    /// <summary>统一链路编译内存源码并保留源文件路径与同目录 lib/ 上下文。</summary>
+    public static CompileResult CompileSource(string code, string fileName, CompileOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        options ??= new CompileOptions();
+        string fullPath = Path.GetFullPath(fileName);
+        SyntaxTree mainTree = SyntaxTree.Parse(SourceText.From(code, fullPath));
+        string scriptDir = Path.GetDirectoryName(fullPath)!;
+        var project = ProjectCompiler.CompileProject(mainTree, scriptDir, options);
+        return FromProject(project);
+    }
+
     /// <summary>
     /// 统一链路编译（脚本文件）：Parser → ProjectCompiler（模块图 + lib/ 自动加载）
-    /// → 逐模块独立编译（obj/ 缓存按 options.UseDiskCache）→ EcxPipeline.Link → EcxImage。
+    /// → 逐模块独立编译（恒现编）→ EcxPipeline.Link → EcxImage。
     /// </summary>
     public static CompileResult CompileFile(string path, CompileOptions? options = null)
     {
@@ -148,6 +154,7 @@ public sealed class Compilation
         // MD_AMBIGUOUS_EXPORT 等项目级警告并入诊断流（v1 诊断数组本就含警告）
         var noLocation = new TextLocation(SourceText.From("", ""), new SourceSpan(0, 0));
         diagnostics.AddRange(project.Warnings.Select(w => Diagnostic.Warning(noLocation, w)));
+        diagnostics = diagnostics.DistinctStable().ToList();
 
         var image = project.Image;
         return new CompileResult(
@@ -159,6 +166,7 @@ public sealed class Compilation
             image,
             project.Artifacts,
             project.MainTree,
-            project.NativeSymbols);
+            project.NativeSymbols,
+            project.ModuleSources);
     }
 }

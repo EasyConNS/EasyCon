@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Python 嵌入能力（Python.NET 桥接 CapabilitySet、生命周期租约与 .pyi 存根生成）</Description>
+    <LangVersion>latest</LangVersion>
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="pythonnet" />
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="pylib\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <InternalsVisibleTo Include="EasyCon.Tests" />
+  </ItemGroup>
+</Project>

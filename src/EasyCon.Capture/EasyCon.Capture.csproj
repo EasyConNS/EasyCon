@@ -1,8 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-	<PropertyGroup>
+  <PropertyGroup>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="EasyCon.Tests" />
+	</ItemGroup>
 
 	<ItemGroup>
 		<PackageReference Include="FlashCap" />
@@ -15,6 +19,8 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\EzTesseract\EzTesseract.csproj" />
-	</ItemGroup>
+		<ProjectReference Include="..\EasyCon.Audio\EasyCon.Audio.csproj" />
+	    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
 
 </Project>

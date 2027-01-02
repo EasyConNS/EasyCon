@@ -8,16 +8,17 @@
 
 	<!-- Tesseract/Leptonica 原生库分发：从本项目 runtimes 复制到输出目录。
 	     编译时按当前平台复制对应 native 文件；resolver 优先命中输出目录，再回落系统库。 -->
+	<!-- 非托管库不能进单文件捆绑包（.NET SDK 会静默丢弃未被标记的原生 DLL），必须与 exe 并列发布。 -->
 	<ItemGroup>
 		<None Include="runtimes\osx-arm64\native\*.dylib"
 			Condition="$([MSBuild]::IsOSPlatform('OSX'))"
-			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
 		<None Include="runtimes\win-x64\native\*.dll"
 			Condition="'$(OS)' == 'Windows_NT'"
-			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
 		<None Include="runtimes\linux-x64\native\*.so"
 			Condition="$([MSBuild]::IsOSPlatform('Linux'))"
-			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+			Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
 	</ItemGroup>
 
 </Project>

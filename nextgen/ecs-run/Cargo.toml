@@ -1,0 +1,15 @@
+[package]
+name = "easycon-ecs-run"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+easycon-ecs = { path = "../ecs" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+# Denied crate-wide; the only `allow` is the Windows Win32 `Beep` FFI in
+# `src/platform.rs` (a single audited system call).
+unsafe_code = "deny"

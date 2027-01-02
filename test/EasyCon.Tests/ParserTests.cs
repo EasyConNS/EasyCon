@@ -638,6 +638,22 @@ CAPTURE");
 
     #endregion
 
+    #region REBOOT
+
+    [Test]
+    public void Reboot_Statement()
+    {
+        ExpectParse("REBOOT");
+    }
+
+    [Test]
+    public void Reboot_RejectsParenthesizedStatement()
+    {
+        ExpectError("REBOOT()", "表达式");
+    }
+
+    #endregion
+
     #region 外部变量 @
 
     [Test]

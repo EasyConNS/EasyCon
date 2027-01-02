@@ -15,7 +15,7 @@ public class KeyActionFlagTests
 {
     private static CompileResult Compile(string code)
     {
-        return Compilation.CompileSource(code, new CompileOptions { UseDiskCache = false });
+        return Compilation.CompileSource(code, new CompileOptions { });
     }
 
     private static void AssertNoErrors(CompileResult result)

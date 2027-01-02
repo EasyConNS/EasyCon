@@ -16,7 +16,13 @@ sealed class LiteralExpr(Token keyword, object txt) : BaseExpr(keyword)
 {
     public readonly object Value = txt;
 
-    public override string GetCodeText() => $"{Value}";
+    public override string GetCodeText() => Syntax.Type switch
+    {
+        TokenType.TRUE => "true",
+        TokenType.FALSE => "false",
+        TokenType.Number => Syntax.Value,
+        _ => $"{Value}",
+    };
 }
 
 // 变量表达式
@@ -117,13 +123,24 @@ sealed class SliceExpression(Token syntax, BaseExpr baseExpr, BaseExpr start, Ba
     public override string GetCodeText() => $"{Base.GetCodeText()}[{(ommitstart ? "" : Start.GetCodeText())}:{End.GetCodeText()}]";
 }
 
-class Callv1Expression(Token identifier, Token lp, ImmutableArray<BaseExpr> arguments, Token rp) : BaseExpr(identifier)
+sealed class OutputTextExpr(Token keyword, ImmutableArray<BaseExpr> parts) : BaseExpr(keyword)
+{
+    public ImmutableArray<BaseExpr> Parts { get; } = parts;
+    public override string GetCodeText() => string.Join(" & ", Parts.Select(p => p.GetCodeText()));
+}
+
+sealed class CallExpression(Token identifier, ImmutableArray<BaseExpr> arguments, Token? ns = null, bool parenthesized = false) : BaseExpr(identifier)
 {
     public readonly Token Identifier = identifier;
-    public readonly Token Lp = lp;
+    public readonly Token? Namespace = ns;
     public ImmutableArray<BaseExpr> Arguments { get; } = arguments;
-    public readonly Token Rp = rp;
-    public override string GetCodeText() => $"{Identifier.Value}({string.Join(", ", Arguments.Select(arg => arg.GetCodeText()))})";
+
+    public override string GetCodeText()
+    {
+        string name = Namespace == null ? Binding.BuiltinFunctions.CanonicalName(Identifier.Value) : $"{Namespace.Value}.{Identifier.Value}";
+        string args = string.Join(", ", Arguments.Select(arg => arg.GetCodeText()));
+        return parenthesized ? $"{name}({args})" : $"{name} {args}".TrimEnd();
+    }
 }
 
 // 结构体定义表达式 ：右值
@@ -147,12 +164,4 @@ sealed class FieldAccessExpr(Token syntax, BaseExpr target) : TargetExpr(syntax)
 sealed class DiscardExpr(Token syntax) : TargetExpr(syntax)
 {
     public override string GetCodeText() => "_";
-}
-
-// 用于解析 namespace.func() 形式的表达式
-sealed class NamespaceCallExpr(Token ns, Token identifier, Token lp, ImmutableArray<BaseExpr> arguments, Token rp) : Callv1Expression(identifier, lp, arguments, rp)
-{
-    public Token Namespace { get; } = ns;      // 命名空间标识符
-
-    public override string GetCodeText() => $"{Namespace.Value}.{Identifier.Value}({string.Join(", ", Arguments.Select(arg => arg.GetCodeText()))})";
 }

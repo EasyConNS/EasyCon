@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>纯模型与端口契约（零包、零项目引用）</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EasyCon.Core" />
+    <InternalsVisibleTo Include="EasyCon.Tests" />
+  </ItemGroup>
+</Project>

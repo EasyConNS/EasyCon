@@ -1,0 +1,105 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             xmlns:conn="using:EasyCon2.Avalonia.Connection"
+             x:Class="EasyCon2.Avalonia.Shell.FeatureCenterPage"
+             x:DataType="vm:MainWindowViewModel">
+    <Grid RowDefinitions="*,Auto">
+    <ScrollViewer Grid.Row="0"
+                  Classes="settings-scroll"
+                  HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto"
+                  MinWidth="340">
+        <StackPanel Classes="settings-page">
+            <Border Classes="settings-card"
+                    x:Name="FeatureRemoteCard">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Feature.RemoteRun}"/>
+                    <Grid Classes="feature-row"
+                          ColumnDefinitions="*,*"
+                          ColumnSpacing="10">
+                        <Button Content="{loc:Translate Text.Feature.RemoteRun}"
+                                Command="{Binding Switch.RemoteRunCommand}"
+                                HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1"
+                                Content="{loc:Translate Text.Feature.RemoteStop}"
+                                Command="{Binding Switch.RemoteStopCommand}"
+                                HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="FeatureFirmwareCompileCard">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Feature.CompileFlash}"/>
+                    <Grid Classes="feature-row"
+                          ColumnDefinitions="*,*"
+                          ColumnSpacing="10">
+                        <Button Content="{loc:Translate Text.Feature.CompileFlash}"
+                                Command="{Binding Firmware.CompileFlashCommand}"
+                                HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1"
+                                Content="{loc:Translate Text.Feature.ClearFlash}"
+                                Command="{Binding Firmware.ClearFlashCommand}"
+                                HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <Border Classes="settings-card"
+                    x:Name="FeatureControllerCard">
+                <Grid Classes="feature-row"
+                      ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="card-title"
+                                   Text="{loc:Translate Text.Feature.ControllerBt}"/>
+                        <TextBlock Classes="setting-caption"
+                                   Text="{loc:Translate Text.Feature.ESPConfig}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            Content="配置"
+                            Command="{Binding OpenESPConfigCommand}"
+                            VerticalAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <Border Classes="settings-card dark-disabled-buttons"
+                    x:Name="FeatureDrawingCard">
+                <StackPanel Spacing="12">
+                    <TextBlock Classes="card-title"
+                               Text="{loc:Translate Text.Feature.Drawing}"/>
+                    <Grid Classes="feature-row"
+                          ColumnDefinitions="*,*"
+                          ColumnSpacing="10">
+                        <Button Content="{loc:Translate Text.Feature.Splatoon}"
+                                Command="{Binding OpenDrawingBoardCommand}"
+                                HorizontalAlignment="Stretch"/>
+                        <!-- 自由画板旧版（1.6.x）即未实际发送摇杆输入，暂不开放 -->
+                        <Button Grid.Column="1"
+                                Content="{loc:Translate Text.Feature.FreeDraw}"
+                                IsEnabled="False"
+                                HorizontalAlignment="Stretch"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+        <Border Grid.Row="1"
+                Background="{DynamicResource WorkbenchPanelBrush}"
+                BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="14,8">
+            <TextBlock x:Name="FeatureStatusText"
+                       Text="{Binding FeatureStatusText}"
+                       MinHeight="18"
+                       FontSize="12"
+                       Foreground="{DynamicResource WorkbenchMutedTextBrush}"
+                       TextWrapping="Wrap"/>
+        </Border>
+        <conn:ExportFormatDialogView Grid.RowSpan="2" DataContext="{Binding Firmware}"/>
+    </Grid>
+</UserControl>

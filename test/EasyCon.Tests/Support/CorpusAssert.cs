@@ -6,13 +6,13 @@ namespace EasyCon.Tests.Support;
 /// </summary>
 internal static class CorpusAssert
 {
-    /// <summary>仓库根目录（含 src/ 与 test/ 的祖先目录）。</summary>
+    /// <summary>仓库根目录（含 EasyCon2.slnx 的祖先目录）。</summary>
     public static string RepoRoot()
     {
         var dir = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
         for (int i = 0; i < 8 && dir != null; i++, dir = dir.Parent)
         {
-            if (Directory.Exists(Path.Combine(dir.FullName, "src", "EasyCon.Vm", "native")))
+            if (File.Exists(Path.Combine(dir.FullName, "EasyCon2.slnx")))
                 return dir.FullName;
         }
         throw new InvalidOperationException("仓库根目录未找到");

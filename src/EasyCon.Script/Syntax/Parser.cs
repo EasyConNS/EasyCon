@@ -19,11 +19,14 @@ internal sealed partial class Parser
         _diagnostics.AddRange(lexer.Diagnostics);
     }
 
+    /// <summary>IMPORT 解析基准：语法树携带的 lib/ 目录（R2 = 项目 lib/ 目录，
+    /// docs/ModuleImportRules.md）；缺省 = 本文件同目录的 lib/（单文件场景）。</summary>
+    string _importBase => _syntaxTree.ImportBase ?? Path.Combine(_filePath, "lib");
+
     public DiagnosticBag Diagnostics => _diagnostics;
 
     string _fullPath => _text.FileName != "" ? Path.GetFullPath(_text.FileName) : AppDomain.CurrentDomain.BaseDirectory;
     string _filePath => Path.GetDirectoryName(_fullPath) ?? "";
-    const string LibPath = "lib/";
 
     #region Token Cursor
 
@@ -55,10 +58,10 @@ internal sealed partial class Parser
         return now;
     }
 
-    private bool Check(TokenType type) => Current?.Type == type;
+    private bool Check(TokenType type) => !CursorEOF && Current.Type == type;
     private Token Match(TokenType type, string message = "")
     {
-        if (Current.Type == type)
+        if (Check(type))
         {
             return Advance();
         }
@@ -96,7 +99,7 @@ internal sealed partial class Parser
 
     #endregion
 
-    public CompicationUnit ParseProgram()
+    public CompilationUnit ParseProgram()
     {
         var unit = new Stack<List<Statement>>();
         unit.Push([]);
@@ -288,7 +291,7 @@ internal sealed partial class Parser
             _diagnostics.ReportBadStruct(first.Syntax.Location, "语句块没有正确结束");
         }
 
-        return new CompicationUnit([.. result]);
+        return new CompilationUnit([.. result]);
     }
 
     /// <summary>

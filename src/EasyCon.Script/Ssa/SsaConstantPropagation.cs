@@ -111,12 +111,6 @@ static class SsaConstantPropagation
         // meet 所有可执行边上的入参
         var result = LatticeValue.Top();
         bool hasIncoming = false;
-        var _tracePhi = Environment.GetEnvironmentVariable("ECX_PHI_TRACE") == "1" && true;
-        if (_tracePhi && block.Predecessors.Count > 1)
-        {
-            var ex = string.Join(",", block.Predecessors.Select(p => executableEdges.Contains((p, block)) ? $"{p.Id}✓" : $"{p.Id}✗"));
-            Console.Error.WriteLine($"[phi-eval] v{phi.Id} b{block.Id} preds=[{ex}] arms=[{string.Join(",", phi.ExtraArgs?.Select(a => $"v{a.Id}") ?? [])}]");
-        }
 
         if (phi.ExtraArgs != null)
         {
@@ -137,12 +131,6 @@ static class SsaConstantPropagation
         if (!hasIncoming)
             return;
 
-        if (_tracePhi)
-        {
-            var armLatts = string.Join(",", (phi.ExtraArgs ?? new List<SsaValue>()).Select(a =>
-                lattice.TryGetValue(a, out var al) ? $"v{a.Id}:{al.Tag}{(al.Tag == LatticeTag.Const ? $"({al.Value.GetInt()})" : "")}" : $"v{a.Id}:无"));
-            Console.Error.WriteLine($"[phi-eval] v{phi.Id} 结果={result.Tag}{(result.Tag == LatticeTag.Const ? $"({result.Value.GetInt()})" : "")} 臂lattice=[{armLatts}]");
-        }
         UpdateLattice(phi, result, lattice, ssaWorklist, useMap);
     }
 
@@ -171,8 +159,6 @@ static class SsaConstantPropagation
             or SsaOp.StoreLocal or SsaOp.StoreGlobal
             or SsaOp.StoreField or SsaOp.StoreIndex or SsaOp.StoreFieldIndex
             or SsaOp.Return or SsaOp.Nop
-            or SsaOp.Capture or SsaOp.Ocr or SsaOp.Roi
-            or SsaOp.Rand
             or SsaOp.RuntimeValue or SsaOp.ImageLabel
             or SsaOp.LoadIndex or SsaOp.LoadField or SsaOp.LoadFieldIndex
             or SsaOp.Slice or SsaOp.Contains
@@ -196,6 +182,15 @@ static class SsaConstantPropagation
         // Phi 不在这里处理
         if (inst.Op == SsaOp.Phi)
             return;
+
+        // ForStep：分支内嵌自增（SSA 值 = 新循环变量），其值运行期才知道 → 恒 unknown(Bottom)。
+        // 绝不能按二元操作折叠：两侧常量时会被折成常量，循环变量 phi 随之折叠成常量，
+        // ForStep 的自增写入孤立槽位 → 死循环
+        if (inst.Op == SsaOp.ForStep)
+        {
+            UpdateLattice(inst, LatticeValue.Bottom(), lattice, ssaWorklist, useMap);
+            return;
+        }
 
         // 二元操作
         if (inst.Arg0 != null && inst.Arg1 != null)
@@ -287,6 +282,15 @@ static class SsaConstantPropagation
     {
         if (block.BranchCondition != null)
         {
+            // ForStep（FOR 快速路径）是终结符专用值：lattice 恒为 Top，且语义上两条出边都可能执行
+            //（运行期由指令内比较决定走向）→ 必须标记双边，否则循环体被误判不可达而删除
+            if (block.BranchCondition.Op == SsaOp.ForStep)
+            {
+                MarkEdge(block, block.TrueSuccessor!, reachableBlocks, executableEdges, blockWorklist);
+                MarkEdge(block, block.FalseSuccessor!, reachableBlocks, executableEdges, blockWorklist);
+                return;
+            }
+
             var condLattice = GetLatticeOrBottom(block.BranchCondition, lattice);
 
             if (condLattice.Tag == LatticeTag.Const && condLattice.ConstKind == SsaOp.ConstBool)
@@ -984,6 +988,8 @@ static class SsaConstantPropagation
         {
             case SsaOp.LogicNot: SsaOptimizer.SetBoolResult(inst, !operand.Const.GetBool()); return true;
             case SsaOp.NotInt: SsaOptimizer.SetIntResult(inst, ~operand.Const.GetInt()); return true;
+            case SsaOp.NegInt: SsaOptimizer.SetIntResult(inst, -operand.Const.GetInt()); return true;
+            case SsaOp.NegDouble: SsaOptimizer.SetDoubleResult(inst, -operand.Const.GetDouble()); return true;
             case SsaOp.ConvBoolToInt: SsaOptimizer.SetIntResult(inst, operand.Const.GetBool() ? 1 : 0); return true;
             case SsaOp.ConvByteToInt: SsaOptimizer.SetIntResult(inst, operand.Const.GetInt()); return true;
             case SsaOp.ConvIntToDouble: SsaOptimizer.SetDoubleResult(inst, operand.Const.GetInt()); return true;

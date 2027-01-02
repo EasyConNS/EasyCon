@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <LangVersion>13.0</LangVersion>
@@ -8,6 +8,10 @@
 
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" />
+    <InternalsVisibleTo Include="EasyCon.Device.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
+  </ItemGroup>
 </Project>

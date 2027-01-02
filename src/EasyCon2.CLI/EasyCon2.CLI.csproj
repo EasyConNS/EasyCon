@@ -16,6 +16,19 @@
   <ItemGroup>
     <ProjectReference Include="..\EasyCon.Core\EasyCon.Core.csproj" />
     <ProjectReference Include="..\EasyCon.Lsp\EasyCon.Lsp.csproj" />
+    <ProjectReference Include="..\EasyCon.Server\EasyCon.Server.csproj" />
   </ItemGroup>
 
+  <!-- Maa 的 buildTransitive 目标将原生库当作 Content；发布时统一收拢到 native/ 并排除示例插件。 -->
+  <Target Name="PublishMaaRuntime" AfterTargets="ComputeResolvedFilesToPublishList">
+    <Error Condition="'@(_MaaFrameworkRuntime)' == ''" Text="Maa runtime files were not resolved." />
+    <ItemGroup>
+      <!-- 项目引用传递的路径已规范化，包内原始路径则含有 ..，按完整路径去重。 -->
+      <ResolvedFileToPublish Remove="@(_MaaFrameworkRuntime);@(_MaaFrameworkPlugins)"
+                             MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <ResolvedFileToPublish Include="@(_MaaFrameworkRuntime)"
+                             RelativePath="native/%(Filename)%(Extension)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
 </Project>

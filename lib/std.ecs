@@ -1,0 +1,39 @@
+# 标准文件句柄
+$STDIN = 0
+$STDOUT = 1
+$STDERR = 2
+
+# ---- 实用工具（std 定 API/语义，热路径打洞加速）----
+
+# JSON 路径查询（.a.b[0]）；查询语法演化经本层
+FUNC JQ($json: STRING, $query: STRING): STRING
+    RETURN __JQ__($json, $query)
+ENDFUNC
+
+# 字节→文本解码（UTF-8/UTF-16 多字节语义由宿主保证——std 无 CHR 原语不可自实现）。
+# 仅接受 byte 数组（byte[] 的脚本侧来源待后续宿主原语提供）。
+FUNC ENCODE($array: BYTE[], $type: STRING = "utf8"): STRING
+    RETURN __ENCODE__($array, $type)
+ENDFUNC
+
+# ---- 文件便捷件（std 组合低级句柄原语；IFileSystem 契约保证无效句柄安全：
+# FOPEN 失败 -1、FREAD 失败空串、FWRITE 失败 -1、FCLOSE 无效句柄 no-op，无需脚本守卫）----
+
+FUNC READFILE($path: STRING): STRING
+    $h = FOPEN($path, "r")
+    $s = FREAD($h, 0)
+    FCLOSE $h
+    RETURN $s
+ENDFUNC
+
+FUNC WRITEFILE($path: STRING, $data: STRING)
+    $h = FOPEN($path, "w")
+    FWRITE $h, $data
+    FCLOSE $h
+ENDFUNC
+
+FUNC APPENDFILE($path: STRING, $data: STRING)
+    $h = FOPEN($path, "a")
+    FWRITE $h, $data
+    FCLOSE $h
+ENDFUNC

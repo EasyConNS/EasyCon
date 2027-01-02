@@ -74,9 +74,19 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 运行 EasyCon 测试
+      - name: 安装并强制执行真实 Maa OCR 试点测试
+        shell: pwsh
+        run: ./ci/prepare-maa-ocr.ps1
+
+      - name: 运行 EasyCon 全量测试
         shell: cmd
         run: ci\test.bat
+
+      - name: 串行运行真实窗口保存快捷键回归
+        run: >-
+          dotnet test test/EasyCon2.Avalonia.UiTests/EasyCon2.Avalonia.UiTests.csproj
+          --configuration Release --no-build
+          --filter "FullyQualifiedName~MainWindowSaveTests.CtrlS_SavesLatestEditorTextFromTheFocusedEditor"
 
       - name: 发布 EasyCon2
         shell: cmd
@@ -113,9 +123,12 @@ jobs:
       - name: 还原 NuGet 包
         run: dotnet restore
 
-      - name: 构建 ecs-vm（无 C 工具链则跳过）
-        shell: bash
-        run: sh ci/build-vm.sh
+      - name: 安装并强制执行真实 Maa OCR 试点测试
+        shell: pwsh
+        run: ./ci/prepare-maa-ocr.ps1
+
+      - name: 运行 EasyCon 测试
+        run: dotnet test EasyCon2.slnx -c Release
 
       - name: 打包 macOS .app
         shell: bash

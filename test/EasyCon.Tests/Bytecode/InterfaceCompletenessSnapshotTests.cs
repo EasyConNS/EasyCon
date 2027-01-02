@@ -9,8 +9,6 @@ namespace EasyCon.Tests.Bytecode;
 /// ③默认值载荷 ④结构体字段 ⑤extern 元数据 ⑥IL 标签 ⑦HasInit），
 /// 以及「排除项变化 → 哈希不得变化」（行号、函数体实现、全局变量、依赖表）。
 /// 缺口处理约定：先补测试再修实现（上一轮 F5 缺陷即此类缺口）。
-/// 注：ECS 语法当前不支持参数默认值（ParameterSyntax 仅有名字+类型），③在接口模型层
-/// （InterfaceHasher + ECM 序列化 roundtrip）验证——接口模型已承载该完备性项（R2）。
 /// </summary>
 [TestFixture]
 public class InterfaceCompletenessSnapshotTests
@@ -77,7 +75,7 @@ public class InterfaceCompletenessSnapshotTests
     [Test]
     public void Completeness_3_DefaultValuePayload_ModelLevel()
     {
-        // 语言层暂无默认值语法；接口模型层验证：默认值载荷变化 → 哈希变化 + roundtrip 保留载荷（R2）
+        AssertHashChanges("FUNC show($x:INT = 1)\nENDFUNC", "FUNC show($x:INT = 2)\nENDFUNC", "默认值影响调用者");
         var iface = InterfaceOfFull("FUNC f($x:INT):INT\n    RETURN $x\nENDFUNC\n");
         Assert.That(iface.Functions.Single().Params.Single().HasDefault, Is.False);
 
@@ -223,7 +221,8 @@ public class InterfaceCompletenessSnapshotTests
     {
         // 固定哈希快照：接口模型任何意外变化（字段遗漏/排序漂移/编码变化）都会在此暴露；
         // 有意的规格演进应连同此快照一起更新并在 PR 说明中引用 §4.6 清单
-        var hash = InterfaceOf("""
+        // 版本也是哈希输入，固定为创建快照时的版本，避免发布版本变化干扰接口结构测试。
+        var hash = ModuleInterfaceBuilder.FromSyntaxTree(SyntaxTree.Parse("""
             _scale = 3
             STRUCT Point
                 $x:INT
@@ -242,7 +241,7 @@ public class InterfaceCompletenessSnapshotTests
             FUNC il():INT
                 RETURN @label1
             ENDFUNC
-            """);
+            """), "lib", compilerVersion: "1.7.0").InterfaceHash;
         Assert.That(hash, Is.EqualTo(ComputeExpectedSnapshotHash()),
             "接口哈希快照漂移：接口模型发生意外变化，或为有意的规格演进（请更新快照并引用 §4.6 清单）");
     }

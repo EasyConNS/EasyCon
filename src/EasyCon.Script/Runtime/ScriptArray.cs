@@ -68,31 +68,6 @@ public abstract class ScriptArray
         return new ValueArray(elements, elementType);
     }
 
-    /// <summary>
-    /// 从类型化数组直接构造，跳过 Value 中间层。用于编译期预计算。
-    /// 字符串元素以 int[] handle 形式提供（已通过 IStringHandleStore.Intern 驻留）。
-    /// </summary>
-    public static ScriptArray CreateDirect(ScriptType elementType, object typedData, IStringHandleStore? stringStore = null)
-    {
-        if (elementType.Equals(ScriptType.Int))
-            return new IntArray((int[])typedData, elementType);
-        if (elementType.Equals(ScriptType.Bool))
-            return new BoolArray((int[])typedData, elementType);
-        if (elementType.Equals(ScriptType.Byte))
-            return new ByteArray((byte[])typedData, elementType);
-        if (elementType.Equals(ScriptType.UInt))
-            return new UIntArray((uint[])typedData, elementType);
-        if (elementType.Equals(ScriptType.UInt64))
-            return new UInt64Array((ulong[])typedData, elementType);
-        if (elementType.Equals(ScriptType.Double))
-            return new DoubleArray((double[])typedData, elementType);
-        if (elementType.Equals(ScriptType.String))
-            return new StringArray((int[])typedData, elementType, stringStore ?? throw new ArgumentNullException(nameof(stringStore), "字符串数组需要 IStringHandleStore"));
-        if (elementType.Equals(ScriptType.Ptr))
-            return new LongArray((long[])typedData, elementType);
-        throw new InvalidOperationException($"无类型化数组实现: {elementType}");
-    }
-
     /// <summary>是否包含需要释放的嵌套 handle（如 StringArray 持有字符串 handle）。</summary>
     public virtual bool HasNestedHandles => false;
 
@@ -102,10 +77,6 @@ public abstract class ScriptArray
     /// </summary>
     public virtual void FreeNestedHandles() { }
 
-    internal static ScriptType InferElementType(IReadOnlyList<Value> elements)
-    {
-        return elements.Count > 0 ? elements[0].Type : ScriptType.Int;
-    }
 }
 
 public sealed class IntArray : ScriptArray

@@ -1,0 +1,16 @@
+# main.ecs — 伊机控脚本项目入口
+# 目录约定：
+#   lib/*.ecs      自动导入，可直接调用其中的 FUNC（本例 ADD 在 lib/mod1.ecs）
+#   ImgLabel/*.IL  识图标签（可留空）
+#   models/        本地模型/字典资产（可留空；脚本按项目相对路径引用）
+#
+# 运行：在项目根目录执行
+#   ezcon run main.ecs --port mock
+# 编译：ezcon compile main.ecs
+#
+# 如需 Python 脚本与插件，请额外运行：ezcon initpy
+
+$sum = ADD(1, 2)
+PRINT "欢迎使用伊机控"
+PRINT "ADD(1, 2) = " & $sum
+

@@ -1,0 +1,28 @@
+[package]
+name = "easycon-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "easycon_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ezcon"
+path = "src/main.rs"
+
+[dependencies]
+easycon-device = { path = "../device" }
+easycon-sense = { path = ".." }
+easycon-ecs-run = { path = "../ecs-run" }
+easycon-ecs = { path = "../ecs" }
+easycon-web = { path = "../web-host" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[lints.rust]
+unsafe_code = "forbid"

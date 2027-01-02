@@ -1,0 +1,160 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:loc="using:EasyCon2.Avalonia.Markup"
+             xmlns:vm="using:EasyCon2.Avalonia.Shell"
+             x:Class="EasyCon2.Avalonia.Shell.StatusBarView"
+             x:DataType="vm:MainWindowViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Border.status-pill.compact">
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="TextBlock.status-pill-label">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.save-state">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.status-copy">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{DynamicResource WorkbenchMutedTextBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.status-copy:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource WorkbenchButtonHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WorkbenchBorderBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Height="28"
+            Background="{DynamicResource WorkbenchTitleBrush}"
+            BorderBrush="{DynamicResource WorkbenchBorderBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="10,0">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <!-- 连接状态聚合：扫一眼就知道哪些设备已就绪 -->
+            <StackPanel Grid.Column="0"
+                        Orientation="Horizontal"
+                        Spacing="6"
+                        VerticalAlignment="Center">
+                <Border Classes="status-pill compact"
+                        Cursor="Hand"
+                        PointerPressed="OnDevicePillPressed"
+                        Classes.connected="{Binding Switch.IsNintendoSwitchConnected}"
+                        Classes.disconnected="{Binding !Switch.IsNintendoSwitchConnected}">
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Switch.NintendoSwitchStatus}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Switch.SelectedSerialPort}" FontSize="11" Opacity="0.8"/>
+                            <TextBlock Text="{loc:Translate Text.Device.OpenHint}" FontSize="11" Opacity="0.7"/>
+                        </StackPanel>
+                    </ToolTip.Tip>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Classes="connection-indicator"
+                                 Classes.connected="{Binding Switch.IsNintendoSwitchConnected}"
+                                 Classes.disconnected="{Binding !Switch.IsNintendoSwitchConnected}"/>
+                        <TextBlock Classes="status-pill-label" Text="{loc:Translate Text.Device.Switch}"/>
+                        <TextBlock Classes="status-pill-text" Text="{Binding Switch.NintendoSwitchStatus}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="status-pill compact"
+                        Cursor="Hand"
+                        PointerPressed="OnDevicePillPressed"
+                        Classes.connected="{Binding Capture.IsCaptureSourceConnected}"
+                        Classes.disconnected="{Binding !Capture.IsCaptureSourceConnected}">
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Capture.CaptureSourceStatus}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Capture.SelectedCaptureSource}" FontSize="11" Opacity="0.8"/>
+                            <TextBlock Text="{loc:Translate Text.Device.OpenHint}" FontSize="11" Opacity="0.7"/>
+                        </StackPanel>
+                    </ToolTip.Tip>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Classes="connection-indicator"
+                                 Classes.connected="{Binding Capture.IsCaptureSourceConnected}"
+                                 Classes.disconnected="{Binding !Capture.IsCaptureSourceConnected}"/>
+                        <TextBlock Classes="status-pill-label" Text="{loc:Translate Text.Device.Capture}"/>
+                        <TextBlock Classes="status-pill-text" Text="{Binding Capture.CaptureSourceStatus}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="status-pill compact"
+                        Cursor="Hand"
+                        PointerPressed="OnDevicePillPressed"
+                        Classes.connected="{Binding Audio.IsAudioSourceConnected}"
+                        Classes.disconnected="{Binding !Audio.IsAudioSourceConnected}">
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Audio.AudioSourceStatus}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Audio.SelectedAudioSource.Name}" FontSize="11" Opacity="0.8"/>
+                            <TextBlock Text="{loc:Translate Text.Device.OpenHint}" FontSize="11" Opacity="0.7"/>
+                        </StackPanel>
+                    </ToolTip.Tip>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Classes="connection-indicator"
+                                 Classes.connected="{Binding Audio.IsAudioSourceConnected}"
+                                 Classes.disconnected="{Binding !Audio.IsAudioSourceConnected}"/>
+                        <TextBlock Classes="status-pill-label" Text="{loc:Translate Text.Device.Audio}"/>
+                        <TextBlock Classes="status-pill-text" Text="{Binding Audio.AudioSourceStatus}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="status-pill compact"
+                        Cursor="Hand"
+                        PointerPressed="OnDevicePillPressed"
+                        Classes.connected="{Binding Controller.IsControllerConnected}"
+                        Classes.disconnected="{Binding !Controller.IsControllerConnected}">
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="{Binding Controller.ControlSourceStatus}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Controller.SelectedControlSource.DisplayName}" FontSize="11" Opacity="0.8"/>
+                            <TextBlock Text="{loc:Translate Text.Device.OpenHint}" FontSize="11" Opacity="0.7"/>
+                        </StackPanel>
+                    </ToolTip.Tip>
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Ellipse Classes="connection-indicator"
+                                 Classes.connected="{Binding Controller.IsControllerConnected}"
+                                 Classes.disconnected="{Binding !Controller.IsControllerConnected}"/>
+                        <TextBlock Classes="status-pill-label" Text="{loc:Translate Text.Device.Controller}"/>
+                        <TextBlock Classes="status-pill-text" Text="{Binding Controller.ControlSourceStatus}"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- 文档状态与诊断复制 -->
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Spacing="8"
+                        VerticalAlignment="Center">
+                <Button Classes="status-copy"
+                        x:Name="CopyDiagnosticButton"
+                        Content="{loc:Translate Text.Diagnostic.Copy}"
+                        Command="{Binding CopyDiagnosticStatusCommand}"
+                        ToolTip.Tip="{loc:Translate Text.Diagnostic.ToolTip}"/>
+                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsScriptModified}">
+                    <Ellipse Width="7" Height="7"
+                             Fill="{DynamicResource WorkbenchAmberBrush}"
+                             VerticalAlignment="Center"/>
+                    <TextBlock Classes="save-state"
+                               Text="{loc:Translate Text.Status.Unsaved}"
+                               Foreground="{DynamicResource WorkbenchAmberBrush}"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsScriptModified}">
+                    <TextBlock Classes="save-state"
+                               Text="{loc:Translate Text.Status.Saved}"
+                               Foreground="{DynamicResource WorkbenchMutedTextBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

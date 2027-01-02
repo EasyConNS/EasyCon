@@ -10,8 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\EasyCon.Core\EasyCon.Core.csproj" />
-    <ProjectReference Include="..\EasyCon.Device\EasyCon.Device.csproj" />
+    <ProjectReference Include="..\EasyCon.Schema\EasyCon.Schema.csproj" />
   </ItemGroup>
 
 </Project>

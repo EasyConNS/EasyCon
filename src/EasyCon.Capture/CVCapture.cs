@@ -1,9 +1,10 @@
-﻿using OpenCvSharp;
+using EasyCon.Capture.mac;
+using OpenCvSharp;
 using System.Diagnostics;
 
 namespace EasyCon.Capture;
 
-public class OpenCVCapture(int idx = 0, VideoCaptureAPIs apiRefs = VideoCaptureAPIs.ANY) : IDisposable
+public class OpenCVCapture(int idx = 0, VideoCaptureAPIs apiRefs = VideoCaptureAPIs.ANY) : IFrameSource
 {
     private readonly VideoCapture videoCapture = new();
 
@@ -11,12 +12,21 @@ public class OpenCVCapture(int idx = 0, VideoCaptureAPIs apiRefs = VideoCaptureA
     private VideoCaptureAPIs refs = apiRefs;
 
     public bool IsOpened => videoCapture.IsOpened();
+    public VideoCaptureAPIs Backend => (VideoCaptureAPIs)(int)videoCapture.Get(VideoCaptureProperties.Backend);
 
     public bool Open(int idx, int apiRefs = 0)
     {
         deviceId = idx;
         refs = (VideoCaptureAPIs)apiRefs;
-        return videoCapture.Open(deviceId, refs);
+        bool isMacAvFoundation = OperatingSystem.IsMacOS() && CaptureSourceCatalog.ResolveBackend(refs) == VideoCaptureAPIs.AVFOUNDATION;
+        // 首次连接时 OpenCV 的 AVFoundation 打开会因权限未决而立即失败；必须先请求并等待授权再 Open。
+        // Open() 由 FrameHub / CLI 在后台线程调用，阻塞等待弹窗回调不会卡 UI。
+        if (isMacAvFoundation)
+            AvFoundationDevices.EnsureAccess();
+        bool opened = videoCapture.Open(deviceId, refs);
+        if (!opened && isMacAvFoundation)
+            AvFoundationDevices.ThrowIfAccessUnavailable();
+        return opened;
     }
 
     public void SetProperties(int x, int y)

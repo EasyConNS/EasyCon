@@ -1,9 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <Nullable>warnings</Nullable>
-  </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="EmmyLua.LanguageServer.Framework" />
   </ItemGroup>

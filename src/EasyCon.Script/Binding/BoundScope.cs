@@ -10,6 +10,7 @@ internal sealed class BoundScope(BoundScope? parent)
     private readonly Dictionary<string, List<FunctionSymbol>> _fn_symbols = [];
     private readonly Dictionary<string, EcsStructDef> _structDefs = [];
     private ImmutableHashSet<string> _validExternalVariables = [];
+    private Func<string, string?>? _labelFormatCheck;
 
     public BoundScope? Parent { get; } = parent;
 
@@ -114,5 +115,13 @@ internal sealed class BoundScope(BoundScope? parent)
     public void SetValidExternalVariables(ImmutableHashSet<string> validNames)
     {
         _validExternalVariables = validNames;
+    }
+
+    /// <summary>编译期标签格式校验委托（标签名 → 错误消息，null = 合格）；沿作用域链继承，null = 不校验。</summary>
+    public Func<string, string?>? LabelFormatCheck => _labelFormatCheck ?? Parent?.LabelFormatCheck;
+
+    public void SetLabelFormatCheck(Func<string, string?>? check)
+    {
+        _labelFormatCheck = check;
     }
 }
